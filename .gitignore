@@ -1,0 +1,30 @@
+# Python / local tools
+__pycache__/
+*.py[cod]
+.venv/
+.venv*/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+.ipynb_checkpoints/
+
+# Secrets / local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets/
+
+# Local data / results
+outputs/local/
+datasets/**/cache/
+datasets/**/raw/
+.cache/
+.DS_Store

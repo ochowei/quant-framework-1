@@ -1,0 +1,18 @@
+[project]
+name = "quant-framework-1"
+version = "0.1.0"
+description = "Reusable quantitative research code and data definitions."
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
