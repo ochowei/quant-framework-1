@@ -18,19 +18,6 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: false
-      # Temporary bootstrap for IP-01 only. A missing committed lockfile
-      # fails the final check even if the other checks pass.
-      - name: Bootstrap lockfile if missing
-        id: bootstrap
-        shell: bash
-        run: |
-          if [[ ! -f uv.lock ]]; then
-            uv lock
-            echo 'missing=true' >> "$GITHUB_OUTPUT"
-            echo 'BEGIN_UV_LOCK'
-            cat uv.lock
-            echo 'END_UV_LOCK'
-          fi
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Verify Python
@@ -41,6 +28,3 @@ jobs:
         run: uv run --locked ruff check .
       - name: Ruff formatting
         run: uv run --locked ruff format --check .
-      - name: Require committed lockfile
-        if: always()
-        run: git ls-files --error-unmatch uv.lock
