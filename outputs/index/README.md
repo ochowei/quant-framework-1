@@ -1,6 +1,6 @@
 # Formal result indexes
 
-Local outputs belong under `outputs/local/<asset>/<execution-id>/`, which is ignored by Git. Preserve formal results in an immutable ZIP archive in private external storage, with a small Git-tracked index.
+Local outputs belong under `outputs/local/<asset>/<execution-id>/`, which is ignored by Git. Preserve complete formal results without overwriting earlier results, with a small Git-tracked index. No archive format, storage platform or location metadata field is mandated.
 
 Illustrative index fields (placeholders, not a real run):
 
@@ -12,10 +12,7 @@ datasets:
   - id: "<dataset-id>"
     snapshot: "<snapshot-id>"
 command: "<execution-command>"
-storage:
-  provider: google-drive
-  locator: "<file-id>"
 sha256: "<sha256>"
 ```
 
-Only register a real archive after verifying its content and hash. Include execution parameters, environment, applicable seeds, validation rules, performance, complete candidate search and failed runs in the archive. Preserve the original result. Do not publish private storage identifiers or links in a public repository.
+Only register actual results after verifying their content and hash. Retain execution parameters, environment, applicable seeds, validation rules, performance, complete candidate search and failed runs. Ensure authorized researchers can retrieve the preserved evidence without relying on chat history. Preserve the original result. Do not publish private storage identifiers or links in a public repository.

@@ -9,8 +9,8 @@ Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, 
 
 ## Add
 - Create datasets/<id>/dataset.yaml with stable ID, version, description, frequency, timezone, format, sources, frameworks and references. Include required price_adjustment, availability (timestamp and known_at), and schema per docs/asset-contract.md. Use explicit unknown/not_applicable only as specified; never equate a field description with verified point-in-time data. Use inline schema.fields or schema.path to a local YAML file.
-- Distinguish data source from storage. Add snapshots/<snapshot-id>.yaml only for real acquired data. Record source_id, dataset_version, acquired_at, coverage, storage, sha256, validation and member manifest for multi-file data. Derived data records upstream snapshots, code commit, parameters and transformation.
-- Keep large/restricted data out of Git; use one official storage location per snapshot. Never silently substitute a source or data version. Register Framework links in both directions (Framework is authoritative).
+- Distinguish data source from storage. Add snapshots/<snapshot-id>.yaml only for real acquired data. Record source_id, dataset_version, acquired_at, coverage, sha256, validation and member manifest for multi-file data. Derived data records upstream snapshots, code commit, parameters and transformation.
+- Keep large/restricted data out of Git; maintain one official copy per snapshot and verified backups as needed. Do not require a storage provider, locator or storage ID field; keep private storage identifiers out of Git. Never silently substitute a source or data version. Register Framework links in both directions (Framework is authoritative).
 
 ## Update / rename
 - Change the definition version for meaningful definition changes, including changes to price adjustment, availability or schema. Preserve historical definitions through pinned commits. Never overwrite a snapshot's bytes or identity; new content means a new snapshot. Relocation requires verified same hash and recorded migration.

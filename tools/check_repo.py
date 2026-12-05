@@ -262,8 +262,6 @@ class Audit:
                     datetime.fromisoformat(value)
             except (TypeError, ValueError):
                 self.error(path, f"coverage.{key} must be an ISO date or timestamp")
-        storage = self.mapping(path, data.get("storage"), "storage")
-        self.fields(path, storage, ("provider", "locator"))
         validation = self.mapping(path, data.get("validation"), "validation")
         for key in ("integrity", "point_in_time"):
             if validation.get(key) not in ("passed", "failed", "unverified"):

@@ -97,7 +97,7 @@ def test_bad_script_and_duplicate_yaml(repo):
     assert any("duplicate mapping key" in e for e in errors)
 
 
-def test_snapshot_manifest(repo):
+def test_snapshot_manifest_without_storage(repo):
     add_pair(repo)
     path = "datasets/ds/snapshots/SNAP-001.yaml"
     snapshot = {
@@ -106,7 +106,6 @@ def test_snapshot_manifest(repo):
         "source_id": "test",
         "acquired_at": "2025-01-01T00:00:00Z",
         "coverage": {"start": "2024-01-01", "end": "2024-12-31"},
-        "storage": {"provider": "fixture", "locator": "fixture"},
         "sha256": "a" * 64,
         "validation": {"integrity": "unverified", "point_in_time": "unverified"},
     }
@@ -187,3 +186,22 @@ def test_invalid_external_schema(repo):
     dump(repo, "datasets/ds/dataset.yaml", ds)
     dump(repo, "datasets/ds/schema.yaml", {"fields": {}})
     assert any("schema.fields" in error for error in Audit(repo).run())
+
+
+def test_snapshot_integrity_fields_still_required(repo):
+    add_pair(repo)
+    path = "datasets/ds/snapshots/SNAP-002.yaml"
+    dump(
+        repo,
+        path,
+        {
+            "id": "SNAP-002",
+            "dataset_version": "1.0",
+            "source_id": "test",
+            "acquired_at": "2025-01-01T00:00:00Z",
+            "coverage": {"start": "2024-01-01", "end": "2024-12-31"},
+        },
+    )
+    errors = Audit(repo).run()
+    assert any("sha256" in error for error in errors)
+    assert any("validation" in error for error in errors)
