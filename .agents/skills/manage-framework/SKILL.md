@@ -10,10 +10,10 @@ Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, 
 ## Add
 - Confirm purpose, stable ID, inputs/outputs and independence from other Frameworks. Inspect existing libs before extracting shared code.
 - Create frameworks/<id>/README.md, framework.yaml, pyproject.toml, src/<package_name>/ and tests/. Generate its own uv.lock with uv (never fabricate). Add examples only if useful.
-- Document the entry point, usage, limitations and dependencies. Set datasets and references lists; register each Dataset relationship on both sides. Do not create fake Datasets to satisfy references.
+- Document usage, limitations and dependencies. For executable frameworks set entrypoint in framework.yaml to the actual launch command from the framework root; library-only frameworks may omit it. Verify the command in the intended environment. Set datasets and references lists; register each Dataset relationship on both sides. Do not create fake Datasets to satisfy references.
 
 ## Update / rename
-- Preserve stable ID where possible. Update package, tests, callers and metadata together. If ID must change, update Dataset reverse links and current references. Retain historical pinned commits and output indexes.
+- Preserve stable ID where possible. Update package, tests, callers and metadata together, including entrypoint when the launch command changes. If ID must change, update Dataset reverse links and current references. Retain historical pinned commits and output indexes.
 - Regenerate the framework lockfile when dependencies change and test within its own environment. Do not add direct Framework-to-Framework dependencies.
 
 ## Delete
