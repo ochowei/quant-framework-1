@@ -1,0 +1,31 @@
+# Agent instructions
+
+## Scope
+
+Keep this repository small. The four core asset types are Framework, Dataset, Lib, and Script. Do not introduce a research-management platform, registry service, or mandatory project CLI without explicit approval.
+
+- Frameworks are independently usable packages; avoid direct dependencies between frameworks. Each can have its own dependencies, tests, configuration and entry point. Internal code need not be extracted unless reuse justifies it.
+- Datasets define data and provenance; keep definitions separate from immutable snapshots.
+- Libs are reusable modules. Libs may depend on other libs, but not cyclically or on frameworks/scripts.
+- Scripts remain single executable Python source files. They may use libs, datasets and one or more frameworks; use separate processes if environments conflict.
+
+## Development
+
+- Default to Python 3.12 and uv. Keep `pyproject.toml` and real generated `uv.lock` files consistent. Do not fabricate lockfiles. Run pytest, Ruff lint and Ruff formatting checks when possible.
+- Preserve existing behavior; use focused tests for changes. Avoid unnecessary abstractions and empty modules.
+- Work on a branch and open a PR. Do not merge, force-push, alter repository visibility or change the agreed architecture without authorization.
+- Never commit secrets, credentials, restricted data, personal note links or private research content to a public repository. Check data licensing and access permissions before committing or sharing files. Do not modify external documents without authorization.
+
+## Asset metadata
+
+Use stable IDs for Framework and Dataset. Framework metadata belongs in `framework.yaml`, Dataset metadata in `dataset.yaml`. Record both sides of Framework–Dataset relationships: `uses/used-by`, `produces/produced-by`, `supports/supported-by`. The framework side is authoritative; update the reverse index together. A support relationship is not evidence of actual execution. Dataset lineage is recorded separately in snapshot metadata.
+
+Use `references` in Framework/Dataset metadata and the per-directory `references.yaml` for libs/scripts. Record known external document title, type, locator, relationship, and optional version; include vault identity for Obsidian references. Do not fabricate or expose private references. Keep paths current after renames. Formal research references exact Git commits and actual snapshot IDs rather than mutable branches.
+
+## Research integrity
+
+- Formal research must record exact code commit, actual dataset snapshots, parameters, execution command and environment, applicable random seeds, validation rules, and result location.
+- Avoid look-ahead and survivorship bias. Verify point-in-time availability and distinguish in-sample, validation and out-of-sample periods. Include transaction costs and benchmark assumptions when relevant. A fixed data snapshot alone is not proof of point-in-time correctness.
+- Preserve failed runs and the full searched candidate set, not only winners. Never invent results or label unexecuted tests as passed. Do not overwrite formal results.
+- Keep snapshot content immutable. Record its source, acquisition time, coverage, integrity hash, validation status and one official storage location. If the official data is unavailable or its hash differs, report the problem; never substitute a different version silently.
+- Keep local outputs in `outputs/local/`, grouped by asset and unique execution ID. For formal results, archive complete output and reproducibility information privately; commit a safe, verified index in `outputs/index/`. Do not rely on external notes or chat history for execution.
