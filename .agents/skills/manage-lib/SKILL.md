@@ -1,0 +1,18 @@
+---
+name: manage-lib
+description: Create, update, rename or delete a reusable Python module or package in libs/; maintain callers, tests and references.yaml.
+---
+
+# manage-lib
+
+Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, relevant references and Git status before edits. Work on a branch, preserve unrelated changes, and never merge without authorization. Do not invent references, data, results or lockfiles. Do not publish private links, credentials or restricted data. After changes run `uv run --locked python tools/check_repo.py`, pytest and Ruff; report actual results and open a PR if requested.
+
+## Add
+- Search for existing functionality. Add a single .py module or a package directory containing __init__.py; provide a clear API, docstrings and focused tests. Record dependencies in the appropriate project and regenerate its lockfile when changed.
+- Do not depend on Framework or Script code; other Lib imports must be acyclic. Only register known public external references in libs/references.yaml using paths relative to libs/.
+
+## Update / rename
+- Inspect imports, tests, scripts and Framework callers. Preserve compatibility when feasible; update callers and the reference key when renamed. Record breaking changes. Historical commit/path references remain immutable.
+
+## Delete
+- Search active imports and callers, references and formal result indexes. Resolve dependencies before removal; do not delete callers or historical results automatically. Remove the matching current references.yaml key. Report external notes needing edits; do not edit them without authorization.

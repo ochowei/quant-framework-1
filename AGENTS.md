@@ -29,3 +29,7 @@ Use `references` in Framework/Dataset metadata and the per-directory `references
 - Preserve failed runs and the full searched candidate set, not only winners. Never invent results or label unexecuted tests as passed. Do not overwrite formal results.
 - Keep snapshot content immutable. Record its source, acquisition time, coverage, integrity hash, validation status and one official storage location. If the official data is unavailable or its hash differs, report the problem; never substitute a different version silently.
 - Keep local outputs in `outputs/local/`, grouped by asset and unique execution ID. For formal results, archive complete output and reproducibility information privately; commit a safe, verified index in `outputs/index/`. Do not rely on external notes or chat history for execution.
+
+## Asset maintenance skills
+
+Use the matching repo-local skill under .agents/skills/ for Framework, Dataset, Lib or Script additions, updates and deletions. Use audit-repo for read-only compliance review. Read docs/asset-contract.md for the machine-checkable contract. Run `uv run --locked python tools/check_repo.py` before submitting a PR; CI enforces this in addition to pytest and Ruff. Inspect active and historical dependencies before deletion; preserve formal results and snapshots. Never automatically delete remote files or edit external notes.

@@ -18,13 +18,32 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: false
+      # Temporary IP-02 bootstrap; remove after committing the generated lockfile.
+      - name: Bootstrap updated development lockfile
+        run: |
+          uv lock
+          echo BEGIN_UV_LOCK
+          cat uv.lock
+          echo END_UV_LOCK
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Verify Python
         run: uv run --locked python -c "import sys; assert sys.version_info[:2] == (3, 12); print(sys.version)"
+      - name: Repository audit
+        run: uv run --locked python tools/check_repo.py
       - name: Smoke tests
         run: uv run --locked pytest
       - name: Ruff lint
         run: uv run --locked ruff check .
+      - name: Bootstrap formatting
+        run: |
+          uv run --locked ruff format tools/check_repo.py tests/test_asset_audit.py
+          for file in tools/check_repo.py tests/test_asset_audit.py; do
+            echo "BEGIN_FORMATTED:$file"
+            cat "$file"
+            echo "END_FORMATTED:$file"
+          done
       - name: Ruff formatting
         run: uv run --locked ruff format --check .
+      - name: Require committed lock and formatting
+        run: git diff --exit-code

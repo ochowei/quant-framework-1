@@ -1,0 +1,22 @@
+---
+name: manage-framework
+description: Create, update, rename or delete a research Framework in frameworks/; maintain metadata, tests, dependencies and Dataset reverse links.
+---
+
+# manage-framework
+
+Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, relevant references and Git status before edits. Work on a branch, preserve unrelated changes, and never merge without authorization. Do not invent references, data, results or lockfiles. Do not publish private links, credentials or restricted data. After changes run `uv run --locked python tools/check_repo.py`, pytest and Ruff; report actual results and open a PR if requested.
+
+## Add
+- Confirm purpose, stable ID, inputs/outputs and independence from other Frameworks. Inspect existing libs before extracting shared code.
+- Create frameworks/<id>/README.md, framework.yaml, pyproject.toml, src/<package_name>/ and tests/. Generate its own uv.lock with uv (never fabricate). Add examples only if useful.
+- Document the entry point, usage, limitations and dependencies. Set datasets and references lists; register each Dataset relationship on both sides. Do not create fake Datasets to satisfy references.
+
+## Update / rename
+- Preserve stable ID where possible. Update package, tests, callers and metadata together. If ID must change, update Dataset reverse links and current references. Retain historical pinned commits and output indexes.
+- Regenerate the framework lockfile when dependencies change and test within its own environment. Do not add direct Framework-to-Framework dependencies.
+
+## Delete
+- Search usages (imports, calls, metadata, docs, external-reference indexes) and formal result indexes first. Explain impact; delete only the requested asset after resolving live dependencies or obtaining explicit approval for the migration.
+- Remove matching Dataset reverse links. Do not cascade-delete Datasets, snapshots, archives or historical result indexes. Keep history; do not rewrite Git or delete external documents.
+- Verify no active references remain, report any external references requiring manual updates.
