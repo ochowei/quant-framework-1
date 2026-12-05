@@ -22,6 +22,8 @@ jobs:
         run: uv sync --locked
       - name: Verify Python
         run: uv run --locked python -c "import sys; assert sys.version_info[:2] == (3, 12); print(sys.version)"
+      - name: Repository audit
+        run: uv run --locked python tools/check_repo.py
       - name: Smoke tests
         run: uv run --locked pytest
       - name: Ruff lint

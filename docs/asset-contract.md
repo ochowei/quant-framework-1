@@ -1,0 +1,21 @@
+# Asset contract
+
+This is the initial machine-checkable subset of AGENTS.md. It does not replace research integrity or manual review. No registry service is required.
+
+## Layout and metadata
+
+- Frameworks: one folder per stable ID with README.md, framework.yaml, pyproject.toml, uv.lock, src/ and tests/. Examples are optional. Use the folder name as ID (lowercase letters, digits, hyphens or underscores). Metadata requires id, description, datasets and references; version is optional. Relationship entries use id and relation.
+- Datasets: one folder per stable ID; dataset.yaml requires id, version, description, frequency, timezone, format, sources, frameworks and references. sources is a nonempty list of mappings with unique id and provider. Optional schema.yaml describes columns; optional snapshots/ contains YAML manifests (one per snapshot ID); no actual data is required at registration. Record price adjustment and point-in-time semantics. 
+- A snapshot manifest requires id (matching filename stem), dataset_version, source_id (registered source), acquired_at (timezone-aware ISO timestamp), coverage.start/end, storage.provider/locator, sha256 (64 hex digits), validation.integrity and validation.point_in_time. Use passed, failed or unverified for validation values. Coverage uses ISO dates or timestamps; preserve original version metadata, even after a definition changes. For multiple files, record member paths and hashes; for derived data, record upstream snapshot IDs, code commit, parameters and transformation. Those extra semantics require manual review.
+- Framework datasets relation uses/produces/supports maps to Dataset frameworks relation used-by/produced-by/supported-by respectively. Both lists must contain matching pairs; no dangling IDs or duplicates. The Framework side is authoritative.
+- Libs: .py modules or package directories with __init__.py; no cyclic or reverse dependencies. Scripts: individual .py files directly under scripts/. README.md, AGENTS.md and references.yaml are permitted directory support files. A script can be executable via module invocation or directly; do not require a specific main-guard style.
+- References: framework/dataset references is a list of mappings; libs/references.yaml and scripts/references.yaml are mappings from asset-relative path to such a list. Each entry requires title and locator; type, relation, version are optional; type obsidian also requires vault. No absolute or escaping paths as asset keys. Only existing Lib/Script paths can be indexed. Private references belong outside the public repo.
+- Formal result indexes are historical evidence. Never remove them merely because current assets were renamed/deleted; preserve exact commit and snapshot references.
+
+## Validation
+
+Run `uv run --locked python tools/check_repo.py` at root (or pass `--root PATH`). The checker reads metadata using safe YAML, rejects duplicate keys, validates asset shapes, Python syntax, links and local reference targets. It checks static structure only: it cannot prove execution, private/public status of URLs, licensing, historical immutability, dynamic dependency behavior, actual remote file hashes or absence of bias. Review those separately. CI also runs root pytest and Ruff. Independent Framework tests/lockfiles must be checked in their own environments when affected.
+
+## Lifecycle
+
+Use the five repo-local skills in .agents/skills/. Add, update or delete only the requested assets. Inspect active and historical references before a deletion; resolve live dependencies, preserve formal snapshots/results and report external note changes. Do not cascade-delete, rewrite history or delete remote data. If uncertain whether an asset is still needed, stop and report the blocker.
