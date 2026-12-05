@@ -152,6 +152,8 @@ class Audit:
             self.fields(path, data, ("description",))
             self.refs(path, data.get("references"))
             if kind == "framework":
+                if "entrypoint" in data:
+                    self.fields(path, data, ("entrypoint",))
                 for name in ("README.md", "pyproject.toml", "uv.lock"):
                     self.required_file(folder / name)
                 for name in ("src", "tests"):
@@ -159,6 +161,7 @@ class Audit:
                 result[folder.name] = self.links(path, data.get("datasets"), RELATIONS)
             else:
                 self.fields(path, data, ("version", "frequency", "timezone", "format"))
+                self.dataset_semantics(path, data)
                 sources = set()
                 for item in self.entries(path, data.get("sources"), "sources"):
                     self.fields(path, item, ("id", "provider"))
@@ -187,6 +190,48 @@ class Audit:
                     else:
                         self.snapshot(snap, sources)
         return result
+
+    def schema_fields(self, path, fields):
+        if not isinstance(fields, dict) or not fields:
+            self.error(path, "schema.fields must be a nonempty mapping")
+            return
+        for name, description in fields.items():
+            if not nonempty(name) or not nonempty(description):
+                self.error(path, "schema field names and descriptions must be strings")
+
+    def dataset_semantics(self, path, data):
+        self.fields(path, data, ("price_adjustment",))
+        availability = self.mapping(path, data.get("availability"), "availability")
+        for key in ("timestamp", "known_at"):
+            if not nonempty(availability.get(key)):
+                self.error(path, f"availability.{key} must be a nonempty string")
+        schema = data.get("schema")
+        if schema == "not_applicable":
+            return
+        if not isinstance(schema, dict) or set(schema) not in ({"fields"}, {"path"}):
+            self.error(path, "schema must specify fields or path, or not_applicable")
+            return
+        if "fields" in schema:
+            self.schema_fields(path, schema["fields"])
+            return
+        value = schema["path"]
+        if not nonempty(value):
+            self.error(path, "schema.path must be a relative YAML path")
+            return
+        relative = Path(value)
+        target = path.parent / relative
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or relative.suffix != ".yaml"
+            or target == path
+            or not target.resolve().is_relative_to(path.parent.resolve())
+            or target.is_symlink()
+            or not target.is_file()
+        ):
+            self.error(path, "schema.path must reference a local dataset YAML file")
+            return
+        self.schema_fields(target, self.load(target).get("fields"))
 
     def snapshot(self, path, sources):
         data = self.load(path)

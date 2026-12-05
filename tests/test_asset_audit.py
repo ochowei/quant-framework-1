@@ -45,6 +45,9 @@ def add_pair(root):
         "frequency": "1d",
         "timezone": "UTC",
         "format": "csv",
+        "price_adjustment": "not_applicable",
+        "availability": {"timestamp": "UTC day", "known_at": "unknown"},
+        "schema": {"fields": {"date": "date", "value": "float"}},
         "sources": [{"id": "test", "provider": "fixture"}],
         "frameworks": [{"id": "fw", "relation": "used-by"}],
         "references": [],
@@ -127,3 +130,60 @@ def test_reference_paths_and_skill_manifest(repo):
     assert Audit(repo).run() == []
     write(repo, ".agents/skills/manage-lib/SKILL.md", "missing header")
     assert any("invalid skill" in e for e in Audit(repo).run())
+
+
+@pytest.mark.parametrize("entrypoint", ["uv run python -m fw", "", 42, None])
+def test_framework_entrypoint(repo, entrypoint):
+    fw, _ = add_pair(repo)
+    fw["entrypoint"] = entrypoint
+    dump(repo, "frameworks/fw/framework.yaml", fw)
+    errors = Audit(repo).run()
+    if entrypoint == "uv run python -m fw":
+        assert errors == []
+    else:
+        assert any("entrypoint" in error for error in errors)
+
+
+@pytest.mark.parametrize("key", ["price_adjustment", "availability", "schema"])
+def test_dataset_semantics_required(repo, key):
+    _, ds = add_pair(repo)
+    del ds[key]
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    assert any(key in error for error in Audit(repo).run())
+
+
+def test_dataset_availability_and_inline_schema(repo):
+    _, ds = add_pair(repo)
+    ds["availability"] = {"timestamp": "session date"}
+    ds["schema"] = {"fields": {"date": ""}}
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    errors = Audit(repo).run()
+    assert any("availability.known_at" in error for error in errors)
+    assert any("schema field names" in error for error in errors)
+
+
+def test_external_schema_and_unstructured_dataset(repo):
+    _, ds = add_pair(repo)
+    ds["schema"] = {"path": "schema.yaml"}
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    dump(repo, "datasets/ds/schema.yaml", {"fields": {"value": "float"}})
+    assert Audit(repo).run() == []
+    ds["schema"] = "not_applicable"
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    assert Audit(repo).run() == []
+
+
+@pytest.mark.parametrize("value", ["../schema.yaml", "/tmp/schema.yaml", "absent.yaml"])
+def test_invalid_schema_path(repo, value):
+    _, ds = add_pair(repo)
+    ds["schema"] = {"path": value}
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    assert any("schema.path" in error for error in Audit(repo).run())
+
+
+def test_invalid_external_schema(repo):
+    _, ds = add_pair(repo)
+    ds["schema"] = {"path": "schema.yaml"}
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    dump(repo, "datasets/ds/schema.yaml", {"fields": {}})
+    assert any("schema.fields" in error for error in Audit(repo).run())

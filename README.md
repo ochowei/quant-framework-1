@@ -21,16 +21,16 @@ Install [uv](https://docs.astral.sh/uv/), then from the repository root:
 
 ```sh
 uv python install 3.12
-uv sync
-uv run python tools/check_repo.py
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
+uv sync --locked
+uv run --locked python tools/check_repo.py
+uv run --locked pytest
+uv run --locked ruff check .
+uv run --locked ruff format --check .
 ```
 
-The default Python version is 3.12. Commit the generated `uv.lock`; once it exists, use `uv sync --locked` for reproducible setup. Independent frameworks may use their own `pyproject.toml` and lockfile. Do not force conflicting dependencies into one environment.
+The default Python version is 3.12. The repository includes a committed `uv.lock`. Use locked installs and runs for routine work. If dependencies intentionally change, run `uv lock`, review the updated lockfile, and submit it with `pyproject.toml` in the same PR. Independent frameworks may use their own `pyproject.toml` and lockfile. Do not force conflicting dependencies into one environment.
 
-For a script using repository libraries, run from the repository root with `uv run python -m scripts.<module_name>`. A standalone script with PEP 723 inline dependencies may instead use `uv run scripts/<name>.py`.
+For a script using repository libraries, run from the repository root with `uv run --locked python -m scripts.<module_name>`. A standalone script with PEP 723 inline dependencies has its own environment; deliberately generate its script lockfile using `uv lock --script scripts/<name>.py`, then use `uv run --locked scripts/<name>.py` for routine runs.
 
 ## Scope of initialization
 
@@ -38,4 +38,4 @@ The initial layout and development conventions do not include a trading strategy
 
 ## Repository skills and audit
 
-The five repo-local skills live in .agents/skills/: manage-framework, manage-dataset, manage-lib, manage-script and audit-repo. See [asset contract](docs/asset-contract.md). Use the matching skill for additions, updates or deletions. Run `uv run --locked python tools/check_repo.py` for read-only structural validation; CI runs it automatically. Manual checks of licensing, provenance, private information and research correctness remain necessary.
+The five repo-local skills live in .agents/skills/: manage-framework, manage-dataset, manage-lib, manage-script and audit-repo. See [asset contract](docs/asset-contract.md). Use the matching skill for additions, updates or deletions. All formal repository changes go through a branch and PR; no automatic merge. A read-only audit requires no PR. Run `uv run --locked python tools/check_repo.py` for read-only structural validation; CI runs it automatically. Manual checks of licensing, provenance, private information and research correctness remain necessary.
