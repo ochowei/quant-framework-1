@@ -14,7 +14,7 @@ Keep this repository small. The four core asset types are Framework, Dataset, Li
 - Default to Python 3.12 and uv. Keep `pyproject.toml` and real generated `uv.lock` files consistent. Use locked installs and runs for routine work; regenerate the lockfile deliberately when dependencies change and review it in the PR. Do not fabricate lockfiles. Run pytest, Ruff lint and Ruff formatting checks when possible.
 - Preserve existing behavior; use focused tests for changes. Avoid unnecessary abstractions and empty modules.
 - Submit every formal repository change through a PR: work on a branch, open or update the task PR, and do not commit directly to main. Read-only work needs no PR. Never merge automatically; merge only with explicit authorization. If unable to submit a PR, report the blocker. Do not force-push, alter repository visibility or change the agreed architecture without authorization.
-- Never commit secrets, credentials, restricted data, personal note links or private research content to a public repository. Check data licensing and access permissions before committing or sharing files. Do not modify external documents without authorization.
+- Never commit secrets, credentials, restricted data, personal note links, private storage identifiers or private research content to a public repository. Check data licensing and access permissions before committing or sharing files. Do not modify external documents without authorization.
 
 ## Asset metadata
 
@@ -27,8 +27,8 @@ Use `references` in Framework/Dataset metadata and the per-directory `references
 - Formal research must record exact code commit, actual dataset snapshots, parameters, execution command and environment, applicable random seeds, validation rules, and result location.
 - Avoid look-ahead and survivorship bias. Verify point-in-time availability and distinguish in-sample, validation and out-of-sample periods. Include transaction costs and benchmark assumptions when relevant. A fixed data snapshot alone is not proof of point-in-time correctness.
 - Preserve failed runs and the full searched candidate set, not only winners. Never invent results or label unexecuted tests as passed. Do not overwrite formal results.
-- Keep snapshot content immutable. Record its source, acquisition time, coverage, integrity hash, validation status and one official storage location. If the official data is unavailable or its hash differs, report the problem; never substitute a different version silently.
-- Keep local outputs in `outputs/local/`, grouped by asset and unique execution ID. For formal results, archive complete output and reproducibility information privately; commit a safe, verified index in `outputs/index/`. Do not rely on external notes or chat history for execution.
+- Keep snapshot content immutable. Record its source, acquisition time, coverage, integrity hash, validation status and retain one official copy with verified backups as needed. No storage platform, archive format, storage identifier or location metadata field is prescribed. If the official data is unavailable or its hash differs, report the problem; never substitute a different version silently.
+- Keep local outputs in `outputs/local/`, grouped by asset and unique execution ID. For formal results, preserve complete output and reproducibility information, verify SHA-256, and commit a safe, verified index in `outputs/index/`. Preserve access to the actual evidence without publishing private storage details; no specific storage platform or location field is required. Do not rely on external notes or chat history for execution.
 
 ## Asset maintenance skills
 
