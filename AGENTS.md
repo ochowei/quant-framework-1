@@ -11,9 +11,9 @@ Keep this repository small. The four core asset types are Framework, Dataset, Li
 
 ## Development
 
-- Default to Python 3.12 and uv. Keep `pyproject.toml` and real generated `uv.lock` files consistent. Do not fabricate lockfiles. Run pytest, Ruff lint and Ruff formatting checks when possible.
+- Default to Python 3.12 and uv. Keep `pyproject.toml` and real generated `uv.lock` files consistent. Use locked installs and runs for routine work; regenerate the lockfile deliberately when dependencies change and review it in the PR. Do not fabricate lockfiles. Run pytest, Ruff lint and Ruff formatting checks when possible.
 - Preserve existing behavior; use focused tests for changes. Avoid unnecessary abstractions and empty modules.
-- Work on a branch and open a PR. Do not merge, force-push, alter repository visibility or change the agreed architecture without authorization.
+- Submit every formal repository change through a PR: work on a branch, open or update the task PR, and do not commit directly to main. Read-only work needs no PR. Never merge automatically; merge only with explicit authorization. If unable to submit a PR, report the blocker. Do not force-push, alter repository visibility or change the agreed architecture without authorization.
 - Never commit secrets, credentials, restricted data, personal note links or private research content to a public repository. Check data licensing and access permissions before committing or sharing files. Do not modify external documents without authorization.
 
 ## Asset metadata

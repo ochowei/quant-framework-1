@@ -5,7 +5,7 @@ description: Create, update, rename or delete a standalone executable Python res
 
 # manage-script
 
-Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, relevant references and Git status before edits. Work on a branch, preserve unrelated changes, and never merge without authorization. Do not invent references, data, results or lockfiles. Do not publish private links, credentials or restricted data. After changes run `uv run --locked python tools/check_repo.py`, pytest and Ruff; report actual results and open a PR if requested.
+Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, relevant references and Git status before edits. Work on a branch, preserve unrelated changes, and never merge without authorization. Do not invent references, data, results or lockfiles. Do not publish private links, credentials or restricted data. After changes run `uv run --locked python tools/check_repo.py`, `uv run --locked pytest`, `uv run --locked ruff check .` and `uv run --locked ruff format --check .`. Report actual results. Submit every formal repository change through a PR (open one or update the existing PR for the task); do not commit directly to main or merge automatically. Read-only work needs no PR. If unable to submit a PR, report the blocker.
 
 ## Add
 - Add exactly one directly runnable .py file per Script in scripts/; prefer a main entry point and documented command/arguments. Reuse libs and Frameworks instead of copying shared functionality. Use root uv environment or optional PEP 723 for genuinely isolated scripts. Do not use sys.path hacks.

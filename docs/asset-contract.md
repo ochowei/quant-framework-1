@@ -43,4 +43,4 @@ Run `uv run --locked python tools/check_repo.py` at root (or pass `--root PATH`)
 
 ## Lifecycle
 
-Use the five repo-local skills in .agents/skills/. Add, update or delete only the requested assets. Inspect active and historical references before a deletion; resolve live dependencies, preserve formal snapshots/results and report external note changes. Do not cascade-delete, rewrite history or delete remote data. If uncertain whether an asset is still needed, stop and report the blocker.
+Use the five repo-local skills in .agents/skills/. Add, update or delete only the requested assets. Submit formal changes through a branch and PR in accordance with AGENTS.md; do not merge automatically. Read-only audits require no PR; requested fixes do. Inspect active and historical references before a deletion; resolve live dependencies, preserve formal snapshots/results and report external note changes. Do not cascade-delete, rewrite history or delete remote data. If uncertain whether an asset is still needed, stop and report the blocker.

@@ -5,7 +5,7 @@ description: Create, update, rename or delete a Dataset definition or register a
 
 # manage-dataset
 
-Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, relevant references and Git status before edits. Work on a branch, preserve unrelated changes, and never merge without authorization. Do not invent references, data, results or lockfiles. Do not publish private links, credentials or restricted data. After changes run `uv run --locked python tools/check_repo.py`, pytest and Ruff; report actual results and open a PR if requested.
+Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, relevant references and Git status before edits. Work on a branch, preserve unrelated changes, and never merge without authorization. Do not invent references, data, results or lockfiles. Do not publish private links, credentials or restricted data. After changes run `uv run --locked python tools/check_repo.py`, `uv run --locked pytest`, `uv run --locked ruff check .` and `uv run --locked ruff format --check .`. Report actual results. Submit every formal repository change through a PR (open one or update the existing PR for the task); do not commit directly to main or merge automatically. Read-only work needs no PR. If unable to submit a PR, report the blocker.
 
 ## Add
 - Create datasets/<id>/dataset.yaml with stable ID, version, description, frequency, timezone, format, sources, frameworks and references. Include required price_adjustment, availability (timestamp and known_at), and schema per docs/asset-contract.md. Use explicit unknown/not_applicable only as specified; never equate a field description with verified point-in-time data. Use inline schema.fields or schema.path to a local YAML file.
