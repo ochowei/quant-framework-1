@@ -3,7 +3,7 @@
 import pytest
 import yaml
 
-from tools.check_repo import Audit, SKILLS
+from tools.check_repo import SKILLS, Audit
 
 
 def write(root, path, content):
@@ -119,7 +119,11 @@ def test_snapshot_manifest(repo):
 
 def test_reference_paths_and_skill_manifest(repo):
     write(repo, "libs/metrics.py", "def metric():\n    return 1\n")
-    dump(repo, "libs/references.yaml", {"metrics.py": [{"title": "public", "locator": "x"}]})
+    dump(
+        repo,
+        "libs/references.yaml",
+        {"metrics.py": [{"title": "public", "locator": "x"}]},
+    )
     assert Audit(repo).run() == []
     write(repo, ".agents/skills/manage-lib/SKILL.md", "missing header")
     assert any("invalid skill" in e for e in Audit(repo).run())

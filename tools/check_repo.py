@@ -8,12 +8,17 @@ from pathlib import Path
 
 import yaml
 
-
 ID = re.compile(r"[a-z0-9][a-z0-9_-]*\Z")
 HASH = re.compile(r"[0-9a-fA-F]{64}\Z")
 RELATIONS = {"uses": "used-by", "produces": "produced-by", "supports": "supported-by"}
 SUPPORT = {"README.md", "AGENTS.md", "references.yaml"}
-SKILLS = ("manage-framework", "manage-dataset", "manage-lib", "manage-script", "audit-repo")
+SKILLS = (
+    "manage-framework",
+    "manage-dataset",
+    "manage-lib",
+    "manage-script",
+    "audit-repo",
+)
 
 
 class UniqueLoader(yaml.SafeLoader):
@@ -46,7 +51,9 @@ def children(path):
     if not path.is_dir():
         return []
     return sorted(
-        p for p in path.iterdir() if not p.name.startswith(".") and p.name != "__pycache__"
+        p
+        for p in path.iterdir()
+        if not p.name.startswith(".") and p.name != "__pycache__"
     )
 
 
@@ -171,7 +178,11 @@ class Audit:
                 for snap in children(snapshots):
                     if snap.name in {"README.md", "AGENTS.md"} and snap.is_file():
                         continue
-                    if snap.suffix != ".yaml" or not snap.is_file() or snap.is_symlink():
+                    if (
+                        snap.suffix != ".yaml"
+                        or not snap.is_file()
+                        or snap.is_symlink()
+                    ):
                         self.error(snap, "expected snapshot YAML manifest")
                     else:
                         self.snapshot(snap, sources)
@@ -189,7 +200,11 @@ class Audit:
             self.error(path, "sha256 must be 64 hex digits")
         try:
             acquired = data.get("acquired_at")
-            parsed = acquired if isinstance(acquired, datetime) else datetime.fromisoformat(acquired)
+            parsed = (
+                acquired
+                if isinstance(acquired, datetime)
+                else datetime.fromisoformat(acquired)
+            )
             if parsed.utcoffset() is None:
                 raise ValueError("missing timezone")
         except (TypeError, ValueError):
@@ -207,7 +222,9 @@ class Audit:
         validation = self.mapping(path, data.get("validation"), "validation")
         for key in ("integrity", "point_in_time"):
             if validation.get(key) not in ("passed", "failed", "unverified"):
-                self.error(path, f"validation.{key} must be passed, failed or unverified")
+                self.error(
+                    path, f"validation.{key} must be passed, failed or unverified"
+                )
 
     def modules(self, kind):
         base = self.root / kind
@@ -224,7 +241,9 @@ class Audit:
                 self.required_file(path / "__init__.py")
                 targets.add(path.name)
                 for module in path.rglob("*.py"):
-                    if not any(part.startswith(".") for part in module.relative_to(path).parts):
+                    if not any(
+                        part.startswith(".") for part in module.relative_to(path).parts
+                    ):
                         self.python(module)
             else:
                 self.error(path, f"unexpected entry in {kind}")
@@ -276,7 +295,9 @@ class Audit:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument(
+        "--root", type=Path, default=Path(__file__).resolve().parents[1]
+    )
     args = parser.parse_args()
     errors = Audit(args.root.resolve()).run()
     if errors:
