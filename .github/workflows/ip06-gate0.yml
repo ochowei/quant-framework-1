@@ -1,17 +1,19 @@
-name: IP-06A Gate 0 pilot
+name: IP-06A lifecycle acceptance
 
 on:
   pull_request:
     paths:
       - '.github/workflows/ip06-gate0.yml'
+      - 'tests/ip06a_lifecycle.sh'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  isolated-skill-pilot:
+  lifecycle:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,56 +23,12 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: false
-      - name: Execute isolated agent-authored Lib operation
-        shell: bash
-        run: |
-          set -euxo pipefail
-          base=3b25e7fc7def23c3c33fa9773e6abb4e1ee5ecb0
-          scratch=$(mktemp -d)
-          original="$PWD"
-          cleanup() {
-            cd "$original"
-            git worktree remove --force "$scratch/worktree"
-            rmdir "$scratch"
-          }
-          git worktree add --detach "$scratch/worktree" "$base"
-          trap cleanup EXIT
-          cd "$scratch/worktree"
-          test "$(git rev-parse HEAD)" = "$base"
-          test -z "$(git status --porcelain)"
-          git --version
-          uv --version
-          uv sync --locked
-          uv run --locked python -c 'import sys; assert sys.version_info[:2] == (3, 12); print(sys.version)'
-          cat AGENTS.md docs/asset-contract.md .agents/skills/manage-lib/SKILL.md .agents/skills/audit-repo/SKILL.md
-          # Add a unique Lib and focused test, with no external references or dependencies.
-          test ! -e libs/ip06_gate0_pilot.py
-          test ! -e tests/test_ip06_gate0_pilot.py
-          git grep -n ip06_gate0_pilot -- libs scripts frameworks datasets outputs/index && exit 1 || test "$?" = 1
-          cat > libs/ip06_gate0_pilot.py <<'PY'
-          """Synthetic Gate 0 smoke operation."""
-
-
-          def total_return(first: int, last: int) -> float:
-              """Return the simple fractional change."""
-              return (last - first) / first
-          PY
-          cat > tests/test_ip06_gate0_pilot.py <<'PY'
-          from libs.ip06_gate0_pilot import total_return
-
-
-          def test_synthetic_total_return():
-              assert total_return(100, 99) == -0.01
-          PY
-          git add libs/ip06_gate0_pilot.py tests/test_ip06_gate0_pilot.py
-          git diff --cached --stat
-          git diff --cached
-          before=$(git diff --cached --binary | sha256sum)
-          uv run --locked python tools/check_repo.py --base "$base"
-          uv run --locked pytest
-          uv run --locked ruff check .
-          uv run --locked ruff format --check .
-          test "$before" = "$(git diff --cached --binary | sha256sum)"
-          git diff --exit-code
-          uv run --locked python -c 'from libs.ip06_gate0_pilot import total_return; assert total_return(100,99) == -0.01; print("Lib entrypoint result: -0.01")'
-          echo 'GATE0_PILOT_PASS: actual isolated agent-authored Lib addition and read-only audit; not full IP-06A acceptance'
+      - name: Execute isolated agent-authored lifecycle operations
+        run: bash tests/ip06a_lifecycle.sh 3b25e7fc7def23c3c33fa9773e6abb4e1ee5ecb0 "$RUNNER_TEMP/ip06a-evidence"
+      - name: Preserve synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ip06a-lifecycle-evidence
+          path: ${{ runner.temp }}/ip06a-evidence/
+          if-no-files-found: warn
