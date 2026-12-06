@@ -37,3 +37,7 @@ Use the matching repo-local skill under .agents/skills/ for Framework, Dataset, 
 ## Implementation plan skill
 
 When creating, updating, reviewing, restructuring or tracking an implementation plan, read and follow `.agents/skills/manage-implementation-plan/SKILL.md`. Its complete versioned standard is authoritative for plan documents; external drafts or backups are not required for execution. Plan maintenance does not authorize execution of the plan, scope expansion, or changes to acceptance criteria. Preserve the four core asset types and existing asset maintenance skills.
+
+## Repository audit
+
+Run static and dependency checks with `uv run --locked python tools/check_repo.py`. For history-sensitive changes, also supply `--base <exact-base-commit>`; CI compares the actual merge tree or main push against the event base. Preserve immutable result indexes, Snapshot identity and lineage. Review evidence and private-link/ambiguous-import findings manually. Do not grant or assume a Snapshot-removal exception without explicit authorization. See docs/asset-contract.md for detailed rules.

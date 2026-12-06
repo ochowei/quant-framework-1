@@ -9,7 +9,7 @@ Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, 
 
 ## Add
 - Create datasets/<id>/dataset.yaml with stable ID, version, description, frequency, timezone, format, sources, frameworks and references. Include required price_adjustment, availability (timestamp and known_at), and schema per docs/asset-contract.md. Use explicit unknown/not_applicable only as specified; never equate a field description with verified point-in-time data. Use inline schema.fields or schema.path to a local YAML file.
-- Distinguish data source from storage. Add snapshots/<snapshot-id>.yaml only for real acquired data. Record source_id, dataset_version, acquired_at, coverage, sha256, validation and member manifest for multi-file data. Derived data records upstream snapshots, code commit, parameters and transformation.
+- Distinguish data source from storage. Add snapshots/<snapshot-id>.yaml only for real acquired data. Record source_id, dataset_version, acquired_at, coverage, sha256, validation and member manifest for multi-file data. Use the optional members list and lineage mapping specified in docs/asset-contract.md for multi-file and derived data. Pin upstream Snapshot references to actual commits.
 - Keep large/restricted data out of Git; maintain one official copy per snapshot and verified backups as needed. Do not require a storage provider, locator or storage ID field; keep private storage identifiers out of Git. Never silently substitute a source or data version. Register Framework links in both directions (Framework is authoritative).
 
 ## Update / rename
@@ -19,3 +19,5 @@ Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, 
 ## Delete
 - Check Framework links, derived data lineage, scripts and formal output indexes. Block deletion of snapshots referenced by formal research; retain their manifests and official content. Prefer deprecating a dataset that still has historical dependencies.
 - Remove only the requested unused definition or unreferenced snapshot after impact review and explicit authorization; remove active links on both sides. Do not delete external stored files automatically. Report unresolved external notes.
+
+For history-sensitive changes run `uv run --locked python tools/check_repo.py --base <exact-base-commit>`. Do not edit protected Snapshot identity, content or lineage fields. Record new validation_evidence or change_reason for permitted metadata updates. A removal exception requires explicit authorization, verified historical impact and the scoped review procedure in the contract; never silently bypass CI.

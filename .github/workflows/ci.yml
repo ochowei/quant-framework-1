@@ -14,6 +14,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
@@ -23,10 +26,12 @@ jobs:
       - name: Verify Python
         run: uv run --locked python -c "import sys; assert sys.version_info[:2] == (3, 12); print(sys.version)"
       - name: Repository audit
-        run: uv run --locked python tools/check_repo.py
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: uv run --locked python tools/check_repo.py --base "$BASE_SHA"
       - name: Smoke tests
         run: uv run --locked pytest
       - name: Ruff lint
         run: uv run --locked ruff check .
       - name: Ruff formatting
-        run: uv run --locked ruff format --check .
+        run: uv run --locked ruff format --diff .
