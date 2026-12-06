@@ -608,12 +608,12 @@ def test_canonical_member_manifest(history):
     assert Audit(repo).run(base) == []
     data["sha256"] = "f" * 64
     dump(repo, path, data)
-    assert any(
-        "canonical manifest sha256 mismatch" in e for e in Audit(repo).run(base)
-    )
+    assert any("canonical manifest sha256 mismatch" in e for e in Audit(repo).run(base))
     del data["members"]
     dump(repo, path, data)
-    assert any("manifest hash_scope requires members" in e for e in Audit(repo).run(base))
+    assert any(
+        "manifest hash_scope requires members" in e for e in Audit(repo).run(base)
+    )
 
 
 def test_unreachable_historical_commit(history):

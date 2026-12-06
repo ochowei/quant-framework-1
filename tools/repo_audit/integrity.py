@@ -102,7 +102,10 @@ class Integrity:
                 self.trees[commit] = None
         tree = self.trees[commit]
         if tree is None:
-            self.error(path, "historical commit unavailable or not reachable from HEAD; NOT VERIFIED")
+            self.error(
+                path,
+                "historical commit unavailable or not reachable from HEAD; NOT VERIFIED",
+            )
         return tree
 
     def load_blob(self, tree, path, report_at):
