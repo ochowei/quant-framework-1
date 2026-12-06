@@ -11,6 +11,13 @@ from pathlib import Path
 
 import yaml
 
+if __package__:
+    from .repo_audit.dependencies import audit_dependencies
+    from .repo_audit.integrity import Integrity
+else:
+    from repo_audit.dependencies import audit_dependencies
+    from repo_audit.integrity import Integrity
+
 ID = re.compile(r"[a-z0-9][a-z0-9_-]*\Z")
 HASH = re.compile(r"[0-9a-fA-F]{64}\Z")
 RELATIONS = {"uses": "used-by", "produces": "produced-by", "supports": "supported-by"}
@@ -609,7 +616,7 @@ class Audit:
             except (OSError, UnicodeError, ValueError, yaml.YAMLError):
                 self.error(path, "invalid skill manifest or instructions")
 
-    def run(self):
+    def run(self, base=None, allowed_removals=(), removal_reason=None):
         self.layout_security()
         if self.errors:
             return self.errors
@@ -633,6 +640,13 @@ class Audit:
         self.modules("libs")
         self.modules("scripts")
         self.skills()
+        integrity = Integrity(self, UniqueLoader)
+        integrity.static()
+        if base is not None:
+            integrity.change(base, allowed_removals, removal_reason)
+        elif allowed_removals or removal_reason:
+            self.error(self.root, "snapshot removal exception requires --base")
+        audit_dependencies(self)
         return self.errors
 
 
@@ -641,9 +655,18 @@ def main():
     parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[1]
     )
+    parser.add_argument("--base", help="Exact Git base commit for Change Audit")
+    parser.add_argument(
+        "--allow-snapshot-removal",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="Explicit reviewed exception for an unreferenced Snapshot",
+    )
+    parser.add_argument("--removal-reason", help="Reason for approved removal")
     args = parser.parse_args()
     audit = Audit(args.root.resolve())
-    errors = audit.run()
+    errors = audit.run(args.base, args.allow_snapshot_removal, args.removal_reason)
     for review in audit.reviews:
         print(f"REVIEW: {review}")
     if errors:
@@ -652,6 +675,10 @@ def main():
         print(f"Repository audit failed: {len(errors)} violation(s).")
         return 1
     print("Repository static audit passed (manual review may still be required).")
+    if args.base is not None:
+        print("Repository Change Audit passed.")
+    else:
+        print("Repository Change Audit NOT RUN: no --base supplied.")
     return 0
 
 

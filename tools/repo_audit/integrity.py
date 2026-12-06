@@ -313,8 +313,14 @@ class Integrity:
                     self.review(path, "approved removal requested; verify authorization")
                 continue
             if result_candidate(path):
-                if previous != current:
-                    self.error(path, "formal result index is immutable")
+                try:
+                    old_bytes = git(self.root, "cat-file", "blob", tree[path][2])
+                    new_bytes = (self.root / path).read_bytes()
+                except (OSError, subprocess.CalledProcessError):
+                    self.error(path, "formal result comparison unavailable")
+                else:
+                    if old_bytes != new_bytes:
+                        self.error(path, "formal result index is immutable")
                 continue
             if any(
                 (key in previous, previous.get(key))
@@ -325,12 +331,13 @@ class Integrity:
             for key in (set(previous) | set(current)) - protected:
                 if previous.get(key) == current.get(key):
                     continue
-                if key == "validation":
+                if key in {"validation", "validation_evidence"}:
                     evidence = current.get("validation_evidence")
+                    if evidence == previous.get("validation_evidence"):
+                        evidence = None
                 else:
                     evidence = current.get("change_reason")
-                if key not in {"validation_evidence", "change_reason"}:
-                    if not nonempty(evidence):
-                        self.error(path, "metadata change needs evidence or reason")
-                    else:
-                        self.review(path, "verify metadata correction evidence")
+                if not nonempty(evidence):
+                    self.error(path, "metadata change needs evidence or reason")
+                else:
+                    self.review(path, "verify metadata correction evidence")
