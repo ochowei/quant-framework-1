@@ -49,11 +49,13 @@ ROOT_DIRS = {
     "docs",
     "outputs/index",
 }
-ROOT_ALLOWED = {Path(p).parts[0] for p in ROOT_FILES | ROOT_DIRS}
+ROOT_ALLOWED = {Path(p).parts[0] for p in ROOT_FILES | ROOT_DIRS} | {".env.example"}
 IGNORED_DIRS = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
 SECRET_RULES = {
     "private key header": re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"),
-    "GitHub credential": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b"),
+    "GitHub credential": re.compile(
+        r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b"
+    ),
     "AWS access key": re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
     "OpenAI project key": re.compile(r"\bsk-proj-[A-Za-z0-9_-]{40,}\b"),
     "Slack token": re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{20,}\b"),
@@ -165,7 +167,6 @@ class Audit:
         self.reviews = []
         self.paths = set()
 
-
     def layout_security(self):
         try:
             self.paths = candidate_paths(self.root)
@@ -220,7 +221,18 @@ class Audit:
             )
         ]
 
+    def selected_file(self, path):
+        rel = path.relative_to(self.root)
+        if rel not in self.paths or not path.is_file() or any(
+            (self.root / p).is_symlink() for p in [rel, *rel.parents]
+        ):
+            self.error(path, "expected a selected regular file")
+            return False
+        return True
+
     def toml(self, path, label):
+        if not self.selected_file(path):
+            return {}
         try:
             with path.open("rb") as handle:
                 return tomllib.load(handle)
@@ -240,7 +252,8 @@ class Audit:
         packages = [
             p
             for p in self.children(src)
-            if p.is_dir() and (p / "__init__.py").is_file()
+            if p.is_dir()
+            and (p / "__init__.py").is_file()
             and (p / "__init__.py").relative_to(self.root) in self.paths
         ]
         if not packages:
@@ -305,15 +318,20 @@ class Audit:
         elif type(self.toml(lock, "script lock").get("version")) is not int:
             self.error(lock, "missing integer lock version")
 
-
     def error(self, path, message):
         self.errors.append(f"{path.relative_to(self.root)}: {message}")
 
     def load(self, path):
+        if not self.selected_file(path):
+            return {}
         try:
             value = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueLoader)
         except (OSError, UnicodeError, yaml.YAMLError) as exc:
-            reason = "duplicate mapping key" if "duplicate mapping key" in str(exc) else "invalid YAML or unreadable file"
+            reason = (
+                "duplicate mapping key"
+                if "duplicate mapping key" in str(exc)
+                else "invalid YAML or unreadable file"
+            )
             self.error(path, reason)
             return {}
         if not isinstance(value, dict):
@@ -369,12 +387,16 @@ class Audit:
     def required_file(self, path):
         if not path.is_file() or path.is_symlink():
             self.error(path, "required regular file is missing")
+        elif path.relative_to(self.root) not in self.paths:
+            self.error(path, "required file is outside candidate paths")
 
     def required_dir(self, path):
         if not path.is_dir() or path.is_symlink():
             self.error(path, "required directory is missing")
 
     def python(self, path):
+        if not self.selected_file(path):
+            return
         try:
             ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         except (OSError, UnicodeError, SyntaxError) as exc:
@@ -474,6 +496,7 @@ class Audit:
             or target == path
             or not target.resolve().is_relative_to(path.parent.resolve())
             or target.is_symlink()
+            or target.relative_to(self.root) not in self.paths
             or not target.is_file()
         ):
             self.error(path, "schema.path must reference a local dataset YAML file")
@@ -558,6 +581,9 @@ class Audit:
     def skills(self):
         for name in SKILLS:
             path = self.root / ".agents" / "skills" / name / "SKILL.md"
+            if not self.selected_file(path):
+                self.error(path, "invalid skill: missing regular manifest")
+                continue
             try:
                 raw = path.read_text(encoding="utf-8")
                 if not raw.startswith("---\n"):
