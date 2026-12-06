@@ -34,4 +34,4 @@ jobs:
       - name: Ruff lint
         run: uv run --locked ruff check .
       - name: Ruff formatting
-        run: uv run --locked ruff format --check .
+        run: uv run --locked ruff format --diff .

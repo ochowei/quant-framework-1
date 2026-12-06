@@ -345,3 +345,239 @@ def test_private_key_header_redaction(repo):
     errors = Audit(repo).run()
     assert any("private key header at line 1" in e for e in errors)
     assert all(marker not in e for e in errors)
+
+
+def commit_tree(repo):
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+        check=True,
+    )
+    return subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+
+
+def snapshot_record(ident="SNAP"):
+    return {
+        "id": ident,
+        "dataset_version": "1.0",
+        "source_id": "test",
+        "acquired_at": "2025-01-01T00:00:00Z",
+        "coverage": {"start": "2024-01-01", "end": "2024-01-02"},
+        "sha256": "a" * 64,
+        "validation": {"integrity": "unverified", "point_in_time": "unverified"},
+    }
+
+
+def stage_tree(repo):
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+
+
+@pytest.fixture
+def history(repo):
+    add_pair(repo)
+    snap = "datasets/ds/snapshots/SNAP.yaml"
+    dump(repo, snap, snapshot_record())
+    write(repo, "scripts/example.py", "print(1)\n")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    base = commit_tree(repo)
+    return repo, base, snap
+
+
+def result_record(base, execution="run-1"):
+    return {
+        "asset": "scripts/example.py",
+        "git_commit": base,
+        "execution_id": execution,
+        "datasets": [{"id": "ds", "snapshot": "SNAP"}],
+        "command": "uv run python -m scripts.example",
+        "sha256": "b" * 64,
+    }
+
+
+def test_result_history_and_rename(history):
+    repo, base, _ = history
+    record = result_record(base)
+    dump(repo, "outputs/index/run.yaml", record)
+    stage_tree(repo)
+    assert Audit(repo).run(base) == []
+    recorded = commit_tree(repo)
+    (repo / "scripts/example.py").rename(repo / "scripts/renamed.py")
+    stage_tree(repo)
+    assert Audit(repo).run(recorded) == []
+    (repo / "outputs/index/run.yaml").unlink()
+    stage_tree(repo)
+    assert any("result index removal" in e for e in Audit(repo).run(recorded))
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error"),
+    [
+        ("git_commit", "main", "full Git commit"),
+        ("git_commit", "0" * 40, "historical commit unavailable"),
+        ("asset", "../escape.py", "safe repository-relative"),
+        ("asset", "scripts/absent.py", "historical asset missing"),
+        ("sha256", "bad", "result sha256"),
+        ("datasets", [{"id": "ds", "snapshot": "MISSING"}], "metadata file missing"),
+    ],
+)
+def test_invalid_result_reference(history, field, value, error):
+    repo, base, _ = history
+    record = result_record(base)
+    record[field] = value
+    dump(repo, "outputs/index/run.yaml", record)
+    stage_tree(repo)
+    assert any(error in e for e in Audit(repo).run(base))
+
+
+def test_result_empty_datasets_and_duplicate_id(history):
+    repo, base, _ = history
+    record = result_record(base)
+    record["datasets"] = []
+    dump(repo, "outputs/index/run.yaml", record)
+    stage_tree(repo)
+    assert Audit(repo).run(base) == []
+    dump(repo, "outputs/index/duplicate.yaml", record)
+    stage_tree(repo)
+    assert any("duplicate execution_id" in e for e in Audit(repo).run(base))
+
+
+def test_result_bytes_immutable(history):
+    repo, base, _ = history
+    path = "outputs/index/run.yaml"
+    dump(repo, path, result_record(base))
+    recorded = commit_tree(repo)
+    original = (repo / path).read_text(encoding="utf-8")
+    write(repo, path, "# edited\n" + original)
+    stage_tree(repo)
+    assert any("result index is immutable" in e for e in Audit(repo).run(recorded))
+
+
+def test_change_missing_base(history):
+    repo, _, _ = history
+    assert any("historical commit unavailable" in e for e in Audit(repo).run("0" * 40))
+    assert any("full Git commit" in e for e in Audit(repo).run(""))
+
+
+def test_snapshot_change_and_evidence(history):
+    repo, base, path = history
+    data = snapshot_record()
+    data["sha256"] = "c" * 64
+    dump(repo, path, data)
+    assert any("Snapshot identity/content" in e for e in Audit(repo).run(base))
+    data = snapshot_record()
+    data["validation"]["integrity"] = "passed"
+    dump(repo, path, data)
+    assert any("metadata change needs evidence" in e for e in Audit(repo).run(base))
+    data["validation_evidence"] = "Fixture verified by independent hash comparison"
+    dump(repo, path, data)
+    audit = Audit(repo)
+    assert audit.run(base) == []
+    assert any("verify metadata correction evidence" in e for e in audit.reviews)
+    data["validation"]["point_in_time"] = "passed"
+    verified = commit_tree(repo)
+    data["validation"]["integrity"] = "failed"
+    dump(repo, path, data)
+    assert any("metadata change needs evidence" in e for e in Audit(repo).run(verified))
+
+
+def test_snapshot_removal_exception(history):
+    repo, base, path = history
+    (repo / path).unlink()
+    stage_tree(repo)
+    assert any("explicit approval" in e for e in Audit(repo).run(base))
+    assert Audit(repo).run(base, [path], "Approved fixture removal") == []
+    dump(repo, path, snapshot_record())
+    dump(repo, "outputs/index/run.yaml", result_record(base))
+    recorded = commit_tree(repo)
+    (repo / path).unlink()
+    stage_tree(repo)
+    errors = Audit(repo).run(recorded, [path], "Requested fixture removal")
+    assert any("referenced Snapshot removal" in e for e in errors)
+
+
+def test_members_and_lineage(history):
+    repo, base, source = history
+    path = "datasets/ds/snapshots/DERIVED.yaml"
+    data = snapshot_record("DERIVED")
+    data["members"] = [{"path": "part/one.csv", "sha256": "d" * 64}]
+    data["lineage"] = {
+        "git_commit": base,
+        "upstream": [{"id": "ds", "snapshot": "SNAP"}],
+        "parameters": {"window": 5},
+        "transformation": "Fixture transformation",
+    }
+    dump(repo, path, data)
+    stage_tree(repo)
+    assert Audit(repo).run(base) == []
+    derived = commit_tree(repo)
+    data["members"].append(data["members"][0].copy())
+    data["lineage"]["upstream"][0]["snapshot"] = "ABSENT"
+    dump(repo, path, data)
+    errors = Audit(repo).run(derived)
+    assert any("duplicate member path" in e for e in errors)
+    assert any("historical regular metadata file missing" in e for e in errors)
+    assert any("Snapshot identity/content" in e for e in errors)
+    (repo / source).unlink()
+    stage_tree(repo)
+    errors = Audit(repo).run(derived, [source], "Requested fixture removal")
+    assert any("referenced Snapshot removal" in e for e in errors)
+
+
+@pytest.mark.parametrize("name", ["../escape", "/absolute", "a/../b", "a//b"])
+def test_manifest_paths(history, name):
+    repo, base, path = history
+    data = snapshot_record()
+    data["members"] = [{"path": name, "sha256": "a" * 64}]
+    dump(repo, path, data)
+    assert any("invalid member path" in e for e in Audit(repo).run(base))
+
+
+def test_dependency_valid_and_reverse(repo):
+    add_pair(repo)
+    write(repo, "libs/a.py", "import json\nfrom libs import b\n")
+    write(repo, "libs/b.py", "import math\n")
+    write(repo, "scripts/strategy.py", "from libs import a\nimport fw\n")
+    write(repo, "frameworks/fw/src/fw/__init__.py", "from libs import a\n")
+    assert Audit(repo).run() == []
+    write(repo, "libs/b.py", "from scripts import strategy\nimport fw\n")
+    errors = Audit(repo).run()
+    assert any("forbidden Lib dependency on scripts.strategy" in e for e in errors)
+    assert any("forbidden Lib dependency on frameworks.fw" in e for e in errors)
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_dependency_cycles(repo, multi):
+    write(repo, "libs/a/__init__.py", "from .. import b\n")
+    write(repo, "libs/b.py", "from . import c\n" if multi else "import libs.a\n")
+    if multi:
+        write(repo, "libs/c.py", "from libs import a\n")
+    errors = Audit(repo).run()
+    assert any("Lib dependency cycle" in e for e in errors)
+
+
+def test_cross_framework_and_external_import(repo):
+    add_pair(repo)
+    data = {"id": "other", "description": "Fixture", "datasets": [], "references": []}
+    dump(repo, "frameworks/other/framework.yaml", data)
+    write(repo, "frameworks/other/README.md", "fixture")
+    write(repo, "frameworks/other/pyproject.toml", '[project]\nname = "other"\n')
+    write(repo, "frameworks/other/uv.lock", "version = 1\n")
+    write(repo, "frameworks/other/src/other/__init__.py", "import json\n")
+    write(repo, "frameworks/other/tests/test_other.py", "def test_other():\n    pass\n")
+    write(repo, "frameworks/fw/src/fw/__init__.py", "import external_missing\n")
+    assert Audit(repo).run() == []
+    write(repo, "frameworks/fw/src/fw/__init__.py", "from other import feature\n")
+    assert any("direct cross-Framework dependency" in e for e in Audit(repo).run())

@@ -51,7 +51,7 @@ def snapshot_candidate(path):
 def result_candidate(path):
     return (
         path.startswith("outputs/index/")
-        and path.rsplit("/", 1)[-1] not in SUPPORT
+        and path not in {f"outputs/index/{name}" for name in SUPPORT}
     )
 
 
@@ -132,10 +132,19 @@ class Integrity:
             self.error(report_at, "historical asset missing or invalid")
             return
         if parts[0] == "scripts" and (
-            len(parts) != 2 or not asset.endswith(".py")
+            len(parts) != 2
+            or not asset.endswith(".py")
+            or parts[-1] == "__init__.py"
             or entry[1] != "blob"
         ):
             self.error(report_at, "historical Script must be a Python file")
+        if parts[0] == "libs" and (
+            len(parts) != 2
+            or (entry[1] == "blob" and not asset.endswith(".py"))
+            or parts[-1] == "__init__.py"
+            or (entry[1] == "tree" and f"{asset}/__init__.py" not in tree)
+        ):
+            self.error(report_at, "historical Lib must be a module or package")
         if parts[0] == "frameworks" and (
             f"frameworks/{parts[1]}/framework.yaml" not in tree
         ):
@@ -249,6 +258,8 @@ class Integrity:
                 data = self.audit.load(self.root / rel)
                 self.current[path] = data
                 if snapshot_candidate(path):
+                    if not matches(SNAPSHOT_ID, rel.stem):
+                        self.error(path, "invalid Snapshot ID")
                     self.members(path, data)
                     self.lineage(path, data)
                 else:
@@ -264,7 +275,8 @@ class Integrity:
                 items = lineage.get("upstream") if isinstance(lineage, dict) else []
             if isinstance(items, list):
                 targets.update(
-                    target for item in items
+                    target
+                    for item in items
                     if (target := snapshot_path(item)) is not None
                 )
         return targets
@@ -337,6 +349,8 @@ class Integrity:
                         evidence = None
                 else:
                     evidence = current.get("change_reason")
+                    if evidence == previous.get("change_reason"):
+                        evidence = None
                 if not nonempty(evidence):
                     self.error(path, "metadata change needs evidence or reason")
                 else:

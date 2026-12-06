@@ -93,6 +93,7 @@ def audit_dependencies(audit):
             continue
         package = name if rel.name == "__init__.py" else name.rpartition(".")[0]
         for node in ast.walk(tree):
+            targets = set()
             for imported in imports(node, package):
                 candidates = resolve(imported)
                 if len(candidates) > 1:
@@ -103,8 +104,9 @@ def audit_dependencies(audit):
                 if not candidates:
                     continue
                 target = next(iter(candidates))
-                if source == target:
+                if source == target or target in targets:
                     continue
+                targets.add(target)
                 if source[0] == "libs" and target[0] in {"scripts", "frameworks"}:
                     audit.error(
                         audit.root / rel,
@@ -137,7 +139,9 @@ def audit_dependencies(audit):
                     continue
                 reported.add(key)
                 chain = " -> ".join(".".join(item) for item in cycle)
-                audit.error(audit.root / path, f"Lib dependency cycle: {chain} (line {line})")
+                audit.error(
+                    audit.root / path, f"Lib dependency cycle: {chain} (line {line})"
+                )
             else:
                 visit(target)
         active.pop()
