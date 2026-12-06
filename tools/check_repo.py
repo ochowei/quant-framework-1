@@ -84,9 +84,7 @@ def candidate_paths(root):
             name
             for name in dirs
             if name not in IGNORED_DIRS
-            and not (
-                parent.relative_to(root) == Path("outputs") and name == "local"
-            )
+            and not (parent.relative_to(root) == Path("outputs") and name == "local")
             and not (
                 parent.relative_to(root).parts[:1] == ("datasets",)
                 and name in {"raw", "cache"}
@@ -223,8 +221,10 @@ class Audit:
 
     def selected_file(self, path):
         rel = path.relative_to(self.root)
-        if rel not in self.paths or not path.is_file() or any(
-            (self.root / p).is_symlink() for p in [rel, *rel.parents]
+        if (
+            rel not in self.paths
+            or not path.is_file()
+            or any((self.root / p).is_symlink() for p in [rel, *rel.parents])
         ):
             self.error(path, "expected a selected regular file")
             return False
@@ -530,7 +530,9 @@ class Audit:
             try:
                 parsed_coverage[key] = coverage_value(coverage.get(key))
             except (TypeError, ValueError):
-                self.error(path, f"coverage.{key} must be an ISO date or aware timestamp")
+                self.error(
+                    path, f"coverage.{key} must be an ISO date or aware timestamp"
+                )
         if len(parsed_coverage) == 2:
             start_kind, start = parsed_coverage["start"]
             end_kind, end = parsed_coverage["end"]
@@ -560,7 +562,10 @@ class Audit:
                     targets.add(path.name)
             elif kind == "scripts" and path.name.endswith(".py.lock"):
                 script = path.with_suffix("")
-                if script.relative_to(self.root) not in self.paths or not script.is_file():
+                if (
+                    script.relative_to(self.root) not in self.paths
+                    or not script.is_file()
+                ):
                     self.error(path, "orphan script lock")
             elif kind == "libs" and path.is_dir() and not path.is_symlink():
                 self.required_file(path / "__init__.py")
