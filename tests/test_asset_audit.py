@@ -1,5 +1,7 @@
 """Regression tests for the repository audit's structural checks."""
 
+import hashlib
+import json
 import subprocess
 
 import pytest
@@ -581,3 +583,52 @@ def test_cross_framework_and_external_import(repo):
     assert Audit(repo).run() == []
     write(repo, "frameworks/fw/src/fw/__init__.py", "from other import feature\n")
     assert any("direct cross-Framework dependency" in e for e in Audit(repo).run())
+
+
+def test_canonical_member_manifest(history):
+    repo, base, _ = history
+    path = "datasets/ds/snapshots/COLLECTION.yaml"
+    data = snapshot_record("COLLECTION")
+    members = [
+        {"path": "b.csv", "sha256": "A" * 64},
+        {"path": "a.csv", "sha256": "b" * 64},
+    ]
+    data["members"] = members
+    data["hash_scope"] = "manifest"
+    canonical = [
+        {"path": "a.csv", "sha256": "b" * 64},
+        {"path": "b.csv", "sha256": "a" * 64},
+    ]
+    raw = json.dumps(
+        canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    data["sha256"] = hashlib.sha256(raw).hexdigest()
+    dump(repo, path, data)
+    stage_tree(repo)
+    assert Audit(repo).run(base) == []
+    data["sha256"] = "f" * 64
+    dump(repo, path, data)
+    assert any(
+        "canonical manifest sha256 mismatch" in e for e in Audit(repo).run(base)
+    )
+    del data["members"]
+    dump(repo, path, data)
+    assert any("manifest hash_scope requires members" in e for e in Audit(repo).run(base))
+
+
+def test_unreachable_historical_commit(history):
+    repo, base, _ = history
+    subprocess.run(
+        ["git", "-C", str(repo), "checkout", "-qb", "unmerged-fixture"], check=True
+    )
+    write(repo, "scripts/unmerged.py", "print(1)\n")
+    unreachable = commit_tree(repo)
+    subprocess.run(
+        ["git", "-C", str(repo), "checkout", "-q", "--detach", base], check=True
+    )
+    record = result_record(unreachable)
+    record["asset"] = "scripts/unmerged.py"
+    dump(repo, "outputs/index/run.yaml", record)
+    stage_tree(repo)
+    errors = Audit(repo).run(base)
+    assert any("not reachable from HEAD" in e for e in errors)

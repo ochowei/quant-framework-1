@@ -1,5 +1,7 @@
 """Read-only provenance and historical evidence checks."""
 
+import hashlib
+import json
 import re
 import subprocess
 from pathlib import PurePosixPath
@@ -49,10 +51,9 @@ def snapshot_candidate(path):
 
 
 def result_candidate(path):
-    return (
-        path.startswith("outputs/index/")
-        and path not in {f"outputs/index/{name}" for name in SUPPORT}
-    )
+    return path.startswith("outputs/index/") and path not in {
+        f"outputs/index/{name}" for name in SUPPORT
+    }
 
 
 def git(root, *args):
@@ -83,9 +84,12 @@ class Integrity:
             return None
         if commit not in self.trees:
             try:
+                if not (self.root / ".git").exists():
+                    raise ValueError("Git root required")
                 actual = git(self.root, "rev-parse", "--verify", commit + "^{commit}")
                 if actual.decode().strip() != commit:
                     raise ValueError("not an exact commit")
+                git(self.root, "merge-base", "--is-ancestor", commit, "HEAD")
                 raw = git(self.root, "ls-tree", "-r", "-t", "-z", commit)
                 entries = {}
                 for entry in raw.split(b"\0"):
@@ -98,7 +102,7 @@ class Integrity:
                 self.trees[commit] = None
         tree = self.trees[commit]
         if tree is None:
-            self.error(path, "historical commit unavailable; NOT VERIFIED")
+            self.error(path, "historical commit unavailable or not reachable from HEAD; NOT VERIFIED")
         return tree
 
     def load_blob(self, tree, path, report_at):
@@ -163,21 +167,26 @@ class Integrity:
             tree, f"datasets/{item['id']}/dataset.yaml", report_at
         )
         if data is not None and (
-            data.get("id") != item["snapshot"]
-            or not matches(HASH, data.get("sha256"))
+            data.get("id") != item["snapshot"] or not matches(HASH, data.get("sha256"))
         ):
             self.error(report_at, "historical Snapshot identity or hash invalid")
         if definition is not None and definition.get("id") != item["id"]:
             self.error(report_at, "historical Dataset identity invalid")
 
     def members(self, path, data):
+        scope = data.get("hash_scope", "content")
+        if scope not in ("content", "manifest"):
+            self.error(path, "invalid hash_scope")
         if "members" not in data:
+            if scope == "manifest":
+                self.error(path, "manifest hash_scope requires members")
             return
         members = data["members"]
         if not isinstance(members, list) or not members:
             self.error(path, "members must be a nonempty list")
             return
         seen = set()
+        canonical = []
         for item in members:
             if not isinstance(item, dict) or not safe_path(item.get("path")):
                 self.error(path, "invalid member path")
@@ -188,6 +197,17 @@ class Integrity:
             seen.add(name)
             if not matches(HASH, item.get("sha256")):
                 self.error(path, "invalid member SHA-256")
+            else:
+                canonical.append({"path": name, "sha256": item["sha256"].lower()})
+        if scope == "manifest" and len(canonical) == len(members):
+            raw = json.dumps(
+                sorted(canonical, key=lambda item: item["path"]),
+                sort_keys=True,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            if hashlib.sha256(raw).hexdigest() != str(data.get("sha256")).lower():
+                self.error(path, "canonical manifest sha256 mismatch")
 
     def lineage(self, path, data):
         if "lineage" not in data:
@@ -310,6 +330,7 @@ class Integrity:
             "coverage",
             "sha256",
             "members",
+            "hash_scope",
             "lineage",
         }
         for path, previous in before.items():
@@ -322,7 +343,9 @@ class Integrity:
                 elif path not in allowed or not nonempty(removal_reason):
                     self.error(path, "Snapshot removal requires explicit approval")
                 else:
-                    self.review(path, "approved removal requested; verify authorization")
+                    self.review(
+                        path, "approved removal requested; verify authorization"
+                    )
                 continue
             if result_candidate(path):
                 try:
