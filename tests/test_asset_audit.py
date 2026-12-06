@@ -1,5 +1,7 @@
 """Regression tests for the repository audit's structural checks."""
 
+import subprocess
+
 import pytest
 import yaml
 
@@ -311,3 +313,35 @@ def test_security_errors_redacted_and_review_separate(repo):
     assert any("GitHub credential" in e for e in errors)
     assert any("prohibited sensitive filename" in e for e in errors)
     assert all(token not in e for e in errors)
+
+
+def test_git_index_paths_and_untracked_files(repo):
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    write(repo, ".gitignore", "outputs/local/\n.venv/\n")
+    write(repo, "libs/example.py", "VALUE = 1\n")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    write(repo, "untracked.txt", "not a candidate")
+    write(repo, "outputs/local/result.txt", "ignored output")
+    write(repo, "scripts/.untracked", "not a candidate")
+    assert Audit(repo).run() == []
+    subprocess.run(["git", "-C", str(repo), "add", "scripts/.untracked"], check=True)
+    assert any("unexpected entry in scripts" in e for e in Audit(repo).run())
+    subprocess.run(["git", "-C", str(repo), "add", "untracked.txt"], check=True)
+    assert any("unexpected repository root entry" in e for e in Audit(repo).run())
+
+
+def test_invalid_pep723_metadata_and_lock(repo):
+    write(repo, "scripts/isolated.py", "# /// script\n# invalid\n# ///\n")
+    write(repo, "scripts/isolated.py.lock", "version = 1\n")
+    assert any("invalid PEP 723 metadata" in e for e in Audit(repo).run())
+    write(repo, "scripts/isolated.py", "# /// script\n# dependencies = []\n# ///\n")
+    write(repo, "scripts/isolated.py.lock", "invalid")
+    assert any("invalid script lock TOML" in e for e in Audit(repo).run())
+
+
+def test_private_key_header_redaction(repo):
+    marker = "-----BEGIN " + "PRIVATE KEY-----"
+    write(repo, "README.md", marker)
+    errors = Audit(repo).run()
+    assert any("private key header at line 1" in e for e in errors)
+    assert all(marker not in e for e in errors)

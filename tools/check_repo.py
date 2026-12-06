@@ -551,7 +551,14 @@ class Audit:
         base = self.root / kind
         self.required_dir(base)
         targets = set()
-        for path in self.children(base):
+        entries = sorted(
+            {
+                self.root / Path(*rel.parts[:2])
+                for rel in self.paths
+                if len(rel.parts) >= 2 and rel.parts[0] == kind
+            }
+        )
+        for path in entries:
             if path.is_file() and path.name in SUPPORT:
                 continue
             if path.is_file() and path.suffix == ".py" and not path.is_symlink():
