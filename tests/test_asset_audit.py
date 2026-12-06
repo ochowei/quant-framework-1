@@ -131,6 +131,15 @@ def test_reference_paths_and_skill_manifest(repo):
     assert any("invalid skill" in e for e in Audit(repo).run())
 
 
+def test_implementation_plan_skill_manifest(repo):
+    path = ".agents/skills/manage-implementation-plan/SKILL.md"
+    assert Audit(repo).run() == []
+    (repo / path).unlink()
+    assert any("manage-implementation-plan/SKILL.md" in e for e in Audit(repo).run())
+    write(repo, path, "missing header")
+    assert any("manage-implementation-plan/SKILL.md" in e for e in Audit(repo).run())
+
+
 @pytest.mark.parametrize("entrypoint", ["uv run python -m fw", "", 42, None])
 def test_framework_entrypoint(repo, entrypoint):
     fw, _ = add_pair(repo)
