@@ -3,7 +3,7 @@
 import pytest
 import yaml
 
-from tools.check_repo import SKILLS, Audit
+from tools.check_repo import ROOT_DIRS, ROOT_FILES, SKILLS, Audit
 
 
 def write(root, path, content):
@@ -18,8 +18,10 @@ def dump(root, path, data):
 
 @pytest.fixture
 def repo(tmp_path):
-    for name in ("frameworks", "datasets", "libs", "scripts"):
-        (tmp_path / name).mkdir()
+    for name in ROOT_DIRS:
+        (tmp_path / name).mkdir(parents=True, exist_ok=True)
+    for name in ROOT_FILES:
+        write(tmp_path, name, "fixture")
     for name in ("libs", "scripts"):
         dump(tmp_path, f"{name}/references.yaml", {})
     for name in SKILLS:
@@ -54,10 +56,11 @@ def add_pair(root):
     }
     dump(root, "frameworks/fw/framework.yaml", fw)
     dump(root, "datasets/ds/dataset.yaml", ds)
-    for name in ("README.md", "pyproject.toml", "uv.lock"):
-        write(root, f"frameworks/fw/{name}", "fixture")
-    for name in ("src", "tests"):
-        (root / "frameworks" / "fw" / name).mkdir()
+    write(root, "frameworks/fw/README.md", "fixture")
+    write(root, "frameworks/fw/pyproject.toml", '[project]\nname = "fw"\n')
+    write(root, "frameworks/fw/uv.lock", "version = 1\n")
+    write(root, "frameworks/fw/src/fw/__init__.py", "")
+    write(root, "frameworks/fw/tests/test_fw.py", "def test_fw():\n    pass\n")
     return fw, ds
 
 
@@ -214,3 +217,97 @@ def test_snapshot_integrity_fields_still_required(repo):
     errors = Audit(repo).run()
     assert any("sha256" in error for error in errors)
     assert any("validation" in error for error in errors)
+
+
+def test_root_layout_and_ignored_paths(repo):
+    write(repo, "outputs/local/result.txt", "local output")
+    write(repo, ".venv/ignore.txt", "local environment")
+    assert Audit(repo).run() == []
+    write(repo, "unapproved.txt", "unexpected")
+    assert any("unexpected repository root entry" in e for e in Audit(repo).run())
+    (repo / "AGENTS.md").unlink()
+    assert any("AGENTS.md" in e for e in Audit(repo).run())
+
+
+def test_symlink_ancestor_is_rejected(repo, tmp_path):
+    outside = tmp_path.parent / "outside.txt"
+    outside.write_text("test", encoding="utf-8")
+    (repo / "scripts" / "escape.py").symlink_to(outside)
+    assert any("symlink" in e for e in Audit(repo).run())
+
+
+def test_framework_structure(repo):
+    add_pair(repo)
+    assert Audit(repo).run() == []
+    (repo / "frameworks/fw/src/fw/__init__.py").unlink()
+    (repo / "frameworks/fw/tests/test_fw.py").unlink()
+    write(repo, "frameworks/fw/pyproject.toml", "not toml")
+    errors = Audit(repo).run()
+    assert any("Python package" in e for e in errors)
+    assert any("Python test file" in e for e in errors)
+    assert any("project TOML" in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "valid"),
+    [
+        ("2024-01-01", "2024-01-02", True),
+        ("2024-01-02", "2024-01-01", False),
+        ("2024-01-01", "2024-01-02T00:00:00Z", False),
+        ("2024-01-01T00:00:00", "2024-01-02T00:00:00", False),
+        ("2024-01-01T01:00:00+02:00", "2024-01-01T00:00:00Z", True),
+    ],
+)
+def test_coverage_order(repo, start, end, valid):
+    add_pair(repo)
+    dump(
+        repo,
+        "datasets/ds/snapshots/SNAP.yaml",
+        {
+            "id": "SNAP",
+            "dataset_version": "1.0",
+            "source_id": "test",
+            "acquired_at": "2025-01-01T00:00:00Z",
+            "coverage": {"start": start, "end": end},
+            "sha256": "a" * 64,
+            "validation": {"integrity": "unverified", "point_in_time": "unverified"},
+        },
+    )
+    errors = Audit(repo).run()
+    assert (not errors) == valid
+
+
+def test_script_lock_pair(repo):
+    write(repo, "scripts/plain.py", "print(1)\n")
+    assert Audit(repo).run() == []
+    write(
+        repo,
+        "scripts/isolated.py",
+        '# /// script\n# requires-python = ">=3.12"\n# dependencies = []\n# ///\n',
+    )
+    write(repo, "scripts/isolated.py.lock", "version = 1\n")
+    assert Audit(repo).run() == []
+    write(repo, "scripts/plain.py.lock", "version = 1\n")
+    write(repo, "scripts/orphan.py.lock", "version = 1\n")
+    errors = Audit(repo).run()
+    assert any("lock requires PEP 723" in e for e in errors)
+    assert any("orphan script lock" in e for e in errors)
+    (repo / "scripts/isolated.py.lock").unlink()
+    assert any("requires corresponding lock" in e for e in Audit(repo).run())
+
+
+def test_security_errors_redacted_and_review_separate(repo):
+    token = "gh" + "p_" + "A" * 36
+    write(repo, ".env.example", "TOKEN=example\n")
+    write(repo, "README.md", "https://example.org/public\n")
+    assert Audit(repo).run() == []
+    write(repo, "README.md", "https://" + "drive.google.com/file/d/example\n")
+    audit = Audit(repo)
+    assert audit.run() == []
+    assert any("possible private link" in e for e in audit.reviews)
+    write(repo, "README.md", token)
+    write(repo, ".env", "example")
+    errors = Audit(repo).run()
+    assert any("GitHub credential" in e for e in errors)
+    assert any("prohibited sensitive filename" in e for e in errors)
+    assert all(token not in e for e in errors)
