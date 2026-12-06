@@ -18,6 +18,7 @@ SKILLS = (
     "manage-lib",
     "manage-script",
     "audit-repo",
+    "manage-implementation-plan",
 )
 
 

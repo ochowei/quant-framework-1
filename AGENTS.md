@@ -33,3 +33,7 @@ Use `references` in Framework/Dataset metadata and the per-directory `references
 ## Asset maintenance skills
 
 Use the matching repo-local skill under .agents/skills/ for Framework, Dataset, Lib or Script additions, updates and deletions. Use audit-repo for read-only compliance review. Read docs/asset-contract.md for the machine-checkable contract. Run `uv run --locked python tools/check_repo.py` before submitting a PR; CI enforces this in addition to pytest and Ruff. Inspect active and historical dependencies before deletion; preserve formal results and snapshots. Never automatically delete remote files or edit external notes.
+
+## Implementation plan skill
+
+When creating, updating, reviewing, restructuring or tracking an implementation plan, read and follow `.agents/skills/manage-implementation-plan/SKILL.md`. Its complete versioned standard is authoritative for plan documents; external drafts or backups are not required for execution. Plan maintenance does not authorize execution of the plan, scope expansion, or changes to acceptance criteria. Preserve the four core asset types and existing asset maintenance skills.
