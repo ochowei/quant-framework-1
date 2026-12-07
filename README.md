@@ -10,10 +10,14 @@ Minimal quantitative research repository for reusable frameworks, datasets, libr
 | `datasets/` | Dataset definitions, schemas, and immutable snapshot manifests |
 | `libs/` | Shared Python modules |
 | `scripts/` | Single-file executable Python research programs |
+| `specs/` | Specification foundation and migration candidates |
+| `features/` | Optional shared behavior acceptance scenarios |
 | `outputs/local/` | Local run outputs (ignored by Git) |
 | `outputs/index/` | Versioned indexes of preserved formal research results |
 
 Research notes and long-form reports may live outside Git. The repository retains the information needed to reproduce formal research. Preserve actual snapshots and results with SHA-256 verification; no specific storage platform or location metadata is required. Keep private storage identifiers outside Git. See [AGENTS.md](AGENTS.md) for development and research conventions.
+
+The [architecture specification](specs/architecture.md) and [specification standard](specs/specification-standard.md) are migration candidates. The existing [agent instructions](AGENTS.md) and [asset contract](docs/asset-contract.md) remain effective until authorized cutover.
 
 ## Setup
 
