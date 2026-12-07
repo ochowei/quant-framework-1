@@ -733,11 +733,11 @@ def test_unique_requirements_ignore_references_and_examples(repo, request):
         specification_body("FIX-002").replace(
             "## Acceptance Criteria",
             "\nReferences FIX-001.\n"
-        + "\n````markdown\n## Acceptance Criteria\n"
-        + "```\n### FIX-001 — Example\n````\n"
-        + "\n~~~markdown\n### FIX-001 — Example\n~~~\n"
-        + "\n> ### FIX-001 — Quoted example\n"
-        + "\n## Acceptance Criteria",
+            + "\n````markdown\n## Acceptance Criteria\n"
+            + "```\n### FIX-001 — Example\n````\n"
+            + "\n~~~markdown\n### FIX-001 — Example\n~~~\n"
+            + "\n> ### FIX-001 — Quoted example\n"
+            + "\n## Acceptance Criteria",
         )
         + "\n### FIX-001 — Not a definition\n",
     )
