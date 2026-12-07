@@ -73,7 +73,11 @@ def evidence_case(tmp_path):
         }
         for i, method in enumerate(METHODS, 1)
     ]
-    return root, bundle, {"schema_version": 1, "subject_commit": commit, "records": records}
+    return (
+        root,
+        bundle,
+        {"schema_version": 1, "subject_commit": commit, "records": records},
+    )
 
 
 def run_import(case, *, pin=True, strict=False, corrupt_pin=False):
@@ -83,13 +87,19 @@ def run_import(case, *, pin=True, strict=False, corrupt_pin=False):
     path.write_bytes(data)
     report = bundle / "report.json"
     args = [
-        sys.executable, "-m", "pytest", "-q",
-        "-p", "tools.repo_audit.traceability",
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "tools.repo_audit.traceability",
         f"--traceability-report={report}",
         f"--non-test-evidence={path}",
     ]
     if pin:
-        args.append("--reviewed-evidence-sha256=" + ("0" * 64 if corrupt_pin else sha(data)))
+        args.append(
+            "--reviewed-evidence-sha256=" + ("0" * 64 if corrupt_pin else sha(data))
+        )
     if strict:
         args.append("--require-complete-verification")
     result = subprocess.run(
@@ -188,7 +198,12 @@ def test_nonpass_evidence_retains_status(evidence_case, status):
     manifest["records"][0]["status"] = status
     result, report = run_import(evidence_case, strict=True)
     assert result.returncode != 0
-    assert report["counts"] == {"A": 4, "T": 4, "E": 4 if status == "FAIL" else 3, "V": 3}
+    assert report["counts"] == {
+        "A": 4,
+        "T": 4,
+        "E": 4 if status == "FAIL" else 3,
+        "V": 3,
+    }
     assert report["requirements"]["FIX-001"]["criteria"][0]["status"] == status
 
 

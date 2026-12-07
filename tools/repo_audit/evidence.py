@@ -15,9 +15,20 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 NON_TEST_METHODS = {"manual-review", "static-audit", "data-validation", "reproduction"}
 STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT_RUN", "UNVERIFIED"}
 TEXT_FIELDS = (
-    "requirement", "spec_path", "method", "criterion", "status",
-    "executed_commit", "verification_id", "procedure", "environment",
-    "observed_result", "limitations", "verifier", "reviewer", "review_basis",
+    "requirement",
+    "spec_path",
+    "method",
+    "criterion",
+    "status",
+    "executed_commit",
+    "verification_id",
+    "procedure",
+    "environment",
+    "observed_result",
+    "limitations",
+    "verifier",
+    "reviewer",
+    "review_basis",
 )
 
 
@@ -57,7 +68,10 @@ def digest(data):
 
 def criterion_key(criterion):
     return (
-        criterion["id"], criterion["path"], criterion["method"], criterion["description"]
+        criterion["id"],
+        criterion["path"],
+        criterion["method"],
+        criterion["description"],
     )
 
 
@@ -97,7 +111,9 @@ def load_reviewed_evidence(root, path, pin, criteria, initial_commit):
         raise ValueError("manifest SHA-256 mismatch")
     manifest = json.loads(raw, object_pairs_hook=strict_object)
     if not isinstance(manifest, dict) or set(manifest) != {
-        "schema_version", "subject_commit", "records"
+        "schema_version",
+        "subject_commit",
+        "records",
     }:
         raise ValueError("invalid evidence manifest fields")
     if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1:
@@ -137,7 +153,9 @@ def load_reviewed_evidence(root, path, pin, criteria, initial_commit):
                 raise ValueError("invalid executed commit")
             result = subprocess.run(
                 ["git", "merge-base", "--is-ancestor", executed, commit],
-                cwd=root, capture_output=True, check=False,
+                cwd=root,
+                capture_output=True,
+                check=False,
             )
             if result.returncode:
                 raise ValueError("executed commit is not a reachable ancestor")

@@ -225,7 +225,9 @@ def pytest_configure(config):
         raise pytest.UsageError(f"cannot load traceability inventory: {exc}") from exc
     evidence_errors = []
     initial_commit = None
-    if config.getoption("non_test_evidence") or config.getoption("reviewed_evidence_sha256"):
+    if config.getoption("non_test_evidence") or config.getoption(
+        "reviewed_evidence_sha256"
+    ):
         try:
             if framework is not None:
                 raise ValueError("non-test evidence import requires root environment")
