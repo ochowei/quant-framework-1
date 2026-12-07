@@ -912,3 +912,20 @@ def test_requirement_history_allows_stable_identity_move(history):
     (repo / path).rename(repo / "specs/repository/renamed.md")
     stage_tree(repo)
     assert Audit(repo).run(before) == []
+
+@pytest.mark.requirement("ARCH-027")
+@pytest.mark.parametrize("name", ["manage-spec", "run-experiment"])
+def test_new_governance_skill_is_required(repo, name):
+    path = f".agents/skills/{name}/SKILL.md"
+    target = repo / path
+    if target.exists():
+        target.unlink()
+    assert any(path in error and "invalid skill" in error for error in Audit(repo).run())
+
+
+@pytest.mark.requirement("ARCH-027")
+@pytest.mark.parametrize("name", ["manage-spec", "run-experiment"])
+def test_new_governance_skill_manifest_must_match_name(repo, name):
+    path = f".agents/skills/{name}/SKILL.md"
+    write(repo, path, "---\nname: incorrect\ndescription: Fixture\n---\nInstructions.\n")
+    assert any(path in error and "invalid skill" in error for error in Audit(repo).run())
