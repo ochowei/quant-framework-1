@@ -111,13 +111,19 @@ def pytest_sessionfinish(session, exitstatus):
     if terminal is not None:
         if missing:
             terminal.write_line(
-                "Pilot Scenarios not collected or not started: " + ", ".join(sorted(missing))
+                "Pilot Scenarios not collected or not started: "
+                + ", ".join(sorted(missing))
             )
         if not_passed:
             terminal.write_line(
                 "Pilot Scenarios without PASS: " + ", ".join(sorted(not_passed))
             )
         else:
-            terminal.write_line(f"Pilot Scenario verification: {len(expected)}/{len(expected)} PASS")
-    if not_passed and exitstatus in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED):
+            terminal.write_line(
+                f"Pilot Scenario verification: {len(expected)}/{len(expected)} PASS"
+            )
+    if not_passed and exitstatus in (
+        pytest.ExitCode.OK,
+        pytest.ExitCode.NO_TESTS_COLLECTED,
+    ):
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
