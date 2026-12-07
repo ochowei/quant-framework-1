@@ -990,9 +990,7 @@ def test_asset_identity_rejects_mismatch_or_invalid_directory(
 
 
 @pytest.mark.requirement("ASSET-004")
-@pytest.mark.parametrize(
-    "field", ["id", "description", "datasets", "references"]
-)
+@pytest.mark.parametrize("field", ["id", "description", "datasets", "references"])
 def test_framework_missing_metadata_field(repo, field):
     fw, _ = add_pair(repo)
     del fw[field]
@@ -1125,7 +1123,11 @@ def test_dangling_and_duplicate_relationships(repo, side, duplicate):
         expected = "duplicate relationship"
     else:
         records[0]["id"] = "missing"
-        expected = "missing Dataset reverse link" if side == "framework" else "missing Framework forward link"
+        expected = (
+            "missing Dataset reverse link"
+            if side == "framework"
+            else "missing Framework forward link"
+        )
     dump(repo, path, data)
     assert any(path in e and expected in e for e in Audit(repo).run())
 
@@ -1166,14 +1168,23 @@ def test_reference_container_shape(repo, kind):
         dump(repo, path, {"valid.py": [ref]})
         assert Audit(repo).run() == []
         dump(repo, path, {"valid.py": ref})
-    assert any(path in e and "references must be a list" in e for e in Audit(repo).run())
+    assert any(
+        path in e and "references must be a list" in e for e in Audit(repo).run()
+    )
 
 
 @pytest.mark.requirement("ASSET-021")
 def test_reference_required_and_optional_fields(repo):
     write(repo, "libs/valid.py", "VALUE = 1\n")
     path = "libs/references.yaml"
-    ref = {"title": "fixture", "locator": "note", "type": "obsidian", "vault": "fixture", "relation": "documents", "version": "1"}
+    ref = {
+        "title": "fixture",
+        "locator": "note",
+        "type": "obsidian",
+        "vault": "fixture",
+        "relation": "documents",
+        "version": "1",
+    }
     dump(repo, path, {"valid.py": [ref]})
     assert Audit(repo).run() == []
     for field in ("title", "locator", "vault"):
@@ -1190,11 +1201,15 @@ def test_invalid_reference_key(repo, kind, key):
     write(repo, f"{kind}/valid.py", "VALUE = 1\n")
     path = f"{kind}/references.yaml"
     dump(repo, path, {key: [{"title": "fixture", "locator": "note"}]})
-    assert any(path in e and "unknown or invalid asset path" in e for e in Audit(repo).run())
+    assert any(
+        path in e and "unknown or invalid asset path" in e for e in Audit(repo).run()
+    )
 
 
 @pytest.mark.requirement("DATA-003")
-@pytest.mark.parametrize("schema", [None, {}, {"fields": {}, "path": "schema.yaml"}, {"fields": {}}])
+@pytest.mark.parametrize(
+    "schema", [None, {}, {"fields": {}, "path": "schema.yaml"}, {"fields": {}}]
+)
 def test_missing_or_ambiguous_schema(repo, schema):
     _, ds = add_pair(repo)
     if schema is None:
