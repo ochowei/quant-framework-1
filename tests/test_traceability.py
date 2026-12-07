@@ -227,6 +227,6 @@ def test_framework_scope_verifies_local_scenarios(tmp_path, omit_row):
     assert report["scenario_counts"] == {
         "expected": 2,
         "passed": 1 if omit_row else 2,
-    }
+    }, result.stdout + result.stderr + json.dumps(report, indent=2)
     assert report["framework"] == "fixture"
     assert result.returncode == (1 if omit_row else 0), result.stdout + result.stderr
