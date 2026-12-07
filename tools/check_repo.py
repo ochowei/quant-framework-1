@@ -31,6 +31,8 @@ SKILLS = (
     "manage-script",
     "audit-repo",
     "manage-implementation-plan",
+    "manage-spec",
+    "run-experiment",
 )
 
 
