@@ -1,0 +1,25 @@
+id: treasury-debt-to-penny
+version: '1.0'
+description: Official daily US Treasury Debt to the Penny accounting balances in USD.
+frequency: daily publication dates
+timezone: UTC (date only, exact publication time unknown)
+format: JSON
+price_adjustment: not_applicable
+availability:
+  timestamp: Provider record_date, published date
+  known_at: unknown
+schema:
+  fields:
+    record_date: ISO date
+    debt_held_public_amt: Decimal USD string
+    intragov_hold_amt: Decimal USD string
+    tot_pub_debt_out_amt: Decimal USD string
+sources:
+  - id: fiscal-data
+    provider: US Department of the Treasury Bureau of the Fiscal Service
+    url: https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/
+frameworks: []
+references:
+  - title: Fiscal Data API license and documentation
+    locator: https://fiscaldata.treasury.gov/api-documentation/
+    type: documentation
