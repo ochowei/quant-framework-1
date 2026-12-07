@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -73,11 +74,13 @@ def test_empty_repository_is_valid(repo):
     assert Audit(repo).run() == []
 
 
+@pytest.mark.requirement("ASSET-001", "ASSET-004", "ASSET-008", "ASSET-012")
 def test_linked_assets_are_valid(repo):
     add_pair(repo)
     assert Audit(repo).run() == []
 
 
+@pytest.mark.requirement("ASSET-012")
 def test_missing_reverse_link(repo):
     _, ds = add_pair(repo)
     ds["frameworks"] = []
@@ -85,6 +88,7 @@ def test_missing_reverse_link(repo):
     assert any("missing Dataset reverse link" in e for e in Audit(repo).run())
 
 
+@pytest.mark.requirement("ASSET-012")
 def test_missing_forward_link(repo):
     fw, _ = add_pair(repo)
     fw["datasets"] = []
@@ -92,6 +96,7 @@ def test_missing_forward_link(repo):
     assert any("missing Framework forward link" in e for e in Audit(repo).run())
 
 
+@pytest.mark.requirement("ASSET-020", "ASSET-022")
 def test_dangling_external_reference(repo):
     dump(repo, "scripts/references.yaml", {"gone.py": [{"title": "x", "locator": "x"}]})
     assert any("unknown or invalid asset path" in e for e in Audit(repo).run())
@@ -149,6 +154,7 @@ def test_implementation_plan_skill_manifest(repo):
 
 
 @pytest.mark.parametrize("entrypoint", ["uv run python -m fw", "", 42, None])
+@pytest.mark.requirement("ASSET-005")
 def test_framework_entrypoint(repo, entrypoint):
     fw, _ = add_pair(repo)
     fw["entrypoint"] = entrypoint
@@ -161,6 +167,7 @@ def test_framework_entrypoint(repo, entrypoint):
 
 
 @pytest.mark.parametrize("key", ["price_adjustment", "availability", "schema"])
+@pytest.mark.requirement("ASSET-009")
 def test_dataset_semantics_required(repo, key):
     _, ds = add_pair(repo)
     del ds[key]
@@ -168,6 +175,7 @@ def test_dataset_semantics_required(repo, key):
     assert any(key in error for error in Audit(repo).run())
 
 
+@pytest.mark.requirement("DATA-003")
 def test_dataset_availability_and_inline_schema(repo):
     _, ds = add_pair(repo)
     ds["availability"] = {"timestamp": "session date"}
@@ -178,6 +186,7 @@ def test_dataset_availability_and_inline_schema(repo):
     assert any("schema field names" in error for error in errors)
 
 
+@pytest.mark.requirement("DATA-003")
 def test_external_schema_and_unstructured_dataset(repo):
     _, ds = add_pair(repo)
     ds["schema"] = {"path": "schema.yaml"}
@@ -190,6 +199,7 @@ def test_external_schema_and_unstructured_dataset(repo):
 
 
 @pytest.mark.parametrize("value", ["../schema.yaml", "/tmp/schema.yaml", "absent.yaml"])
+@pytest.mark.requirement("DATA-003")
 def test_invalid_schema_path(repo, value):
     _, ds = add_pair(repo)
     ds["schema"] = {"path": value}
@@ -197,6 +207,7 @@ def test_invalid_schema_path(repo, value):
     assert any("schema.path" in error for error in Audit(repo).run())
 
 
+@pytest.mark.requirement("DATA-003")
 def test_invalid_external_schema(repo):
     _, ds = add_pair(repo)
     ds["schema"] = {"path": "schema.yaml"}
@@ -259,6 +270,7 @@ def test_symlink_ancestor_is_rejected(repo, tmp_path):
     assert any("symlink" in e for e in Audit(repo).run())
 
 
+@pytest.mark.requirement("ASSET-002")
 def test_framework_structure(repo):
     add_pair(repo)
     assert Audit(repo).run() == []
@@ -936,3 +948,273 @@ def test_new_governance_skill_manifest_must_match_name(repo, name):
     assert any(
         path in error and "invalid skill" in error for error in Audit(repo).run()
     )
+
+
+@pytest.mark.requirement("ASSET-001")
+@pytest.mark.parametrize(
+    "relative",
+    ["README.md", "framework.yaml", "pyproject.toml", "uv.lock", "src", "tests"],
+)
+def test_framework_required_path(repo, relative):
+    add_pair(repo)
+    path = repo / "frameworks/fw" / relative
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+    errors = Audit(repo).run()
+    assert any(f"frameworks/fw/{relative}" in error for error in errors), errors
+
+
+@pytest.mark.requirement("ASSET-003")
+@pytest.mark.parametrize("kind", ["framework", "dataset"])
+@pytest.mark.parametrize("invalid_directory", [False, True])
+def test_asset_identity_rejects_mismatch_or_invalid_directory(
+    repo, kind, invalid_directory
+):
+    fw, ds = add_pair(repo)
+    data, name = (fw, "fw") if kind == "framework" else (ds, "ds")
+    folder = repo / f"{kind}s" / name
+    if invalid_directory:
+        target = folder.with_name("Invalid ID")
+        folder.rename(target)
+        folder = target
+        data["id"] = target.name
+    else:
+        data["id"] = "different"
+    dump(repo, folder.relative_to(repo) / f"{kind}.yaml", data)
+    assert any(
+        "id must match the stable directory name" in error
+        for error in Audit(repo).run()
+    )
+
+
+@pytest.mark.requirement("ASSET-004")
+@pytest.mark.parametrize("field", ["id", "description", "datasets", "references"])
+def test_framework_missing_metadata_field(repo, field):
+    fw, _ = add_pair(repo)
+    del fw[field]
+    dump(repo, "frameworks/fw/framework.yaml", fw)
+    errors = Audit(repo).run()
+    expected = {
+        "id": "id must match",
+        "description": "description must",
+        "datasets": "relationships must be a list",
+        "references": "references must be a list",
+    }[field]
+    assert any("frameworks/fw/framework.yaml" in e and expected in e for e in errors)
+
+
+@pytest.mark.requirement("ASSET-005")
+def test_library_only_framework_can_omit_entrypoint(repo):
+    fw, _ = add_pair(repo)
+    assert "entrypoint" not in fw
+    assert Audit(repo).run() == []
+
+
+@pytest.mark.requirement("ASSET-008")
+def test_dataset_registration_without_snapshot_or_data(repo):
+    _, ds = add_pair(repo)
+    assert not (repo / "datasets/ds/snapshots").exists()
+    assert not (repo / "datasets/ds/data").exists()
+    assert Audit(repo).run() == []
+    (repo / "datasets/ds/dataset.yaml").unlink()
+    assert any("datasets/ds/dataset.yaml" in e for e in Audit(repo).run())
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    assert Audit(repo).run() == []
+
+
+@pytest.mark.requirement("ASSET-009")
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("id", "id must match"),
+        ("version", "version must"),
+        ("description", "description must"),
+        ("frequency", "frequency must"),
+        ("timezone", "timezone must"),
+        ("format", "format must"),
+        ("sources", "sources must be a list"),
+        ("frameworks", "relationships must be a list"),
+        ("references", "references must be a list"),
+        ("price_adjustment", "price_adjustment must"),
+        ("availability", "availability must be a mapping"),
+        ("schema", "schema must specify"),
+    ],
+)
+def test_dataset_missing_metadata_field(repo, field, expected):
+    _, ds = add_pair(repo)
+    del ds[field]
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    assert any(
+        "datasets/ds/dataset.yaml" in e and expected in e for e in Audit(repo).run()
+    )
+
+
+@pytest.mark.requirement("ASSET-010")
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        ([], "at least one source"),
+        ({}, "sources must be a list"),
+        (["fixture"], "sources entries must be mappings"),
+        ([{"provider": "fixture"}], "id must be a nonempty string"),
+        ([{"id": "test", "provider": ""}], "provider must be a nonempty string"),
+        (
+            [{"id": "test", "provider": "a"}, {"id": "test", "provider": "b"}],
+            "duplicate source id",
+        ),
+    ],
+)
+def test_invalid_dataset_source_records(repo, sources, expected):
+    _, ds = add_pair(repo)
+    ds["sources"] = sources
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    assert any(
+        "datasets/ds/dataset.yaml" in e and expected in e for e in Audit(repo).run()
+    )
+
+
+@pytest.mark.requirement("ASSET-011", "ASSET-012")
+@pytest.mark.parametrize(
+    ("forward", "reverse"),
+    [("uses", "used-by"), ("produces", "produced-by"), ("supports", "supported-by")],
+)
+def test_valid_relationship_pairs(repo, forward, reverse):
+    fw, ds = add_pair(repo)
+    fw["datasets"] = [{"id": "ds", "relation": forward}]
+    ds["frameworks"] = [{"id": "fw", "relation": reverse}]
+    dump(repo, "frameworks/fw/framework.yaml", fw)
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    assert Audit(repo).run() == []
+
+
+@pytest.mark.requirement("ASSET-011")
+@pytest.mark.parametrize(
+    ("relationships", "expected"),
+    [
+        ({}, "relationships must be a list"),
+        (["ds"], "relationships entries must be mappings"),
+        ([{"relation": "uses"}], "relationship id is invalid"),
+        ([{"id": "ds"}], "invalid relationship relation"),
+        ([{"id": "ds", "relation": "unknown"}], "invalid relationship relation"),
+    ],
+)
+def test_malformed_relationships(repo, relationships, expected):
+    fw, _ = add_pair(repo)
+    fw["datasets"] = relationships
+    dump(repo, "frameworks/fw/framework.yaml", fw)
+    assert any(expected in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("ASSET-012")
+@pytest.mark.parametrize("side", ["framework", "dataset"])
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_dangling_and_duplicate_relationships(repo, side, duplicate):
+    fw, ds = add_pair(repo)
+    if side == "framework":
+        records = fw["datasets"]
+        path, data = "frameworks/fw/framework.yaml", fw
+    else:
+        records = ds["frameworks"]
+        path, data = "datasets/ds/dataset.yaml", ds
+    if duplicate:
+        records.append(records[0].copy())
+        expected = "duplicate relationship"
+    else:
+        records[0]["id"] = "missing"
+        expected = (
+            "missing Dataset reverse link"
+            if side == "framework"
+            else "missing Framework forward link"
+        )
+    dump(repo, path, data)
+    assert any(path in e and expected in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("ASSET-014")
+def test_lib_shape(repo):
+    write(repo, "libs/valid.py", "VALUE = 1\n")
+    write(repo, "libs/package/__init__.py", "VALUE = 1\n")
+    assert Audit(repo).run() == []
+    write(repo, "libs/invalid/data.txt", "fixture")
+    assert any("libs/invalid/__init__.py" in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("ASSET-016")
+def test_script_shape(repo):
+    write(repo, "scripts/valid.py", "print(1)\n")
+    assert Audit(repo).run() == []
+    write(repo, "scripts/package/__init__.py", "print(1)\n")
+    assert any("unexpected entry in scripts" in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("ASSET-020")
+@pytest.mark.parametrize("kind", ["framework", "dataset", "libs", "scripts"])
+def test_reference_container_shape(repo, kind):
+    fw, ds = add_pair(repo)
+    ref = {"title": "fixture", "locator": "https://example.invalid"}
+    if kind in {"framework", "dataset"}:
+        data, name = (fw, "fw") if kind == "framework" else (ds, "ds")
+        path = f"{kind}s/{name}/{kind}.yaml"
+        data["references"] = [ref]
+        dump(repo, path, data)
+        assert Audit(repo).run() == []
+        data["references"] = ref
+        dump(repo, path, data)
+    else:
+        write(repo, f"{kind}/valid.py", "VALUE = 1\n")
+        path = f"{kind}/references.yaml"
+        dump(repo, path, {"valid.py": [ref]})
+        assert Audit(repo).run() == []
+        dump(repo, path, {"valid.py": ref})
+    assert any(
+        path in e and "references must be a list" in e for e in Audit(repo).run()
+    )
+
+
+@pytest.mark.requirement("ASSET-021")
+def test_reference_required_and_optional_fields(repo):
+    write(repo, "libs/valid.py", "VALUE = 1\n")
+    path = "libs/references.yaml"
+    ref = {
+        "title": "fixture",
+        "locator": "note",
+        "type": "obsidian",
+        "vault": "fixture",
+        "relation": "documents",
+        "version": "1",
+    }
+    dump(repo, path, {"valid.py": [ref]})
+    assert Audit(repo).run() == []
+    for field in ("title", "locator", "vault"):
+        invalid = ref.copy()
+        del invalid[field]
+        dump(repo, path, {"valid.py": [invalid]})
+        assert any(f"{field} must be a nonempty string" in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("ASSET-022")
+@pytest.mark.parametrize("kind", ["libs", "scripts"])
+@pytest.mark.parametrize("key", ["/valid.py", "../valid.py", "absent.py"])
+def test_invalid_reference_key(repo, kind, key):
+    write(repo, f"{kind}/valid.py", "VALUE = 1\n")
+    path = f"{kind}/references.yaml"
+    dump(repo, path, {key: [{"title": "fixture", "locator": "note"}]})
+    assert any(
+        path in e and "unknown or invalid asset path" in e for e in Audit(repo).run()
+    )
+
+
+@pytest.mark.requirement("DATA-003")
+@pytest.mark.parametrize(
+    "schema", [None, {}, {"fields": {}, "path": "schema.yaml"}, {"fields": {}}]
+)
+def test_missing_or_ambiguous_schema(repo, schema):
+    _, ds = add_pair(repo)
+    if schema is None:
+        del ds["schema"]
+    else:
+        ds["schema"] = schema
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    assert any("schema" in e for e in Audit(repo).run())
