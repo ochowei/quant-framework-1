@@ -1,0 +1,8 @@
+asset: scripts/treasury_debt_study.py
+git_commit: '61a2b8803c1b574c7dec925b575aef751dbfb76e'
+execution_id: push-47749231783-1
+datasets:
+  - id: treasury-debt-to-penny
+    snapshot: 2024-01-acquired-20261207
+command: uv run --locked python -m scripts.treasury_debt_study --input datasets/treasury-debt-to-penny/data/2024-01.json --sha256 e6f74b163190525dc5b99634694c535f72bcfb12c8bb1cf78e35f2afb41af4b3 --output outputs/local/treasury_debt_study/push-47749231783-1/result.json
+sha256: '5777e3cc52297d4062c7bc01a4787a230cba818b3f8807edd1105345a691e0a5'
