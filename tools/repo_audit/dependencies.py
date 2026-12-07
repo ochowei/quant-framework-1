@@ -147,7 +147,8 @@ def audit_dependencies(audit):
                 chain = " -> ".join(".".join(item) for item in cycle)
                 label = "Lib" if all(item[0] == "libs" for item in cycle) else "Asset"
                 audit.error(
-                    audit.root / path, f"{label} dependency cycle: {chain} (line {line})"
+                    audit.root / path,
+                    f"{label} dependency cycle: {chain} (line {line})",
                 )
             else:
                 visit(target)
