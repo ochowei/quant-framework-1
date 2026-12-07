@@ -2,7 +2,9 @@
 
 import re
 
-DEFINITION = re.compile(r"### ([A-Z][A-Z0-9]*-(?:00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,})) — \S.*")
+DEFINITION = re.compile(
+    r"### ([A-Z][A-Z0-9]*-(?:00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,})) — \S.*"
+)
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 SECTION = re.compile(r"#{1,2}(?:\s|$)")
 

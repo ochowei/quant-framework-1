@@ -1,0 +1,28 @@
+name: IP-07D lock candidate (temporary)
+on:
+  pull_request:
+    paths:
+      - pyproject.toml
+      - .github/workflows/ip07d-lock-preview.yml
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: Generate actual lock
+        run: |
+          uv --version
+          uv lock --python 3.12
+          uv sync --locked
+          uv run --locked python -c "import importlib.metadata as m; print('PYTEST', m.version('pytest')); print('BDD', m.version('pytest-bdd'))"
+          sha256sum uv.lock
+          awk '{print "LOCK_LINE:" $0}' uv.lock
