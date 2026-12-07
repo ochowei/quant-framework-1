@@ -33,8 +33,15 @@ jobs:
         run: |
           uv run --locked python -c "import importlib.metadata as m; print('pytest', m.version('pytest')); print('pytest-bdd', m.version('pytest-bdd'))"
           sha256sum uv.lock
-      - name: Smoke tests
-        run: uv run --locked pytest --strict-markers --verify-pilot-scenarios
+      - name: Smoke tests and traceability
+        run: uv run --locked pytest --strict-markers --verify-scenarios --traceability-report="$RUNNER_TEMP/traceability.json"
+      - name: Preserve traceability evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: requirement-traceability
+          path: ${{ runner.temp }}/traceability.json
+          if-no-files-found: warn
       - name: Ruff lint
         run: uv run --locked ruff check .
       - name: Ruff formatting

@@ -15,6 +15,6 @@ package = false
 target-version = "py312"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "libs"]
 pythonpath = ["."]
 markers = ["requirement(*ids): formal Requirement references"]
