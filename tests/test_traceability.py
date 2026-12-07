@@ -179,3 +179,55 @@ def test_general_guard_rejects_deselected_outline_row(tmp_path):
     assert result.returncode != 0
     report = json.loads((tmp_path / "trace.json").read_text())
     assert report["scenario_counts"] == {"expected": 2, "passed": 1}
+
+
+@pytest.mark.requirement("SPEC-019", "SPEC-020")
+@pytest.mark.parametrize("omit_row", [False, True])
+def test_framework_scope_verifies_local_scenarios(tmp_path, omit_row):
+    root = tmp_path
+    specs = root / "specs/repository"
+    specs.mkdir(parents=True)
+    (specs / "fixture.md").write_text(SPEC, encoding="utf-8")
+    shared = root / "features/repository"
+    shared.mkdir(parents=True)
+    (shared / "other.feature").write_text(FEATURE, encoding="utf-8")
+    fw = root / "frameworks/fixture"
+    features = fw / "features"
+    features.mkdir(parents=True)
+    (features / "local.feature").write_text(FEATURE, encoding="utf-8")
+    (fw / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (fw / "test_local.py").write_text(
+        BIND.replace("features/repository/other.feature", "features/local.feature"),
+        encoding="utf-8",
+    )
+    args = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-p",
+        "tools.repo_audit.traceability",
+        "-q",
+        "--strict-markers",
+        "--verify-scenarios",
+        f"--traceability-repository={root}",
+        "--traceability-framework=fixture",
+        "--traceability-report=trace.json",
+    ]
+    if omit_row:
+        args += ["-k", "one"]
+    result = subprocess.run(
+        args,
+        cwd=fw,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    report = json.loads((fw / "trace.json").read_text())
+    assert report["scenario_counts"] == {
+        "expected": 2,
+        "passed": 1 if omit_row else 2,
+    }, result.stdout + result.stderr + json.dumps(report, indent=2)
+    assert report["framework"] == "fixture"
+    assert result.returncode == (1 if omit_row else 0), result.stdout + result.stderr

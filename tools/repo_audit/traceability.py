@@ -9,10 +9,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import pytest
-from gherkin.parser import Parser
-from pytest_bdd.scenario import scenario_wrapper_template_registry
 
-from tools.check_repo import candidate_paths
+from tools.repo_audit.paths import candidate_paths
 from tools.repo_audit.specifications import (
     REQUIREMENT_ID,
     is_specification,
@@ -36,7 +34,7 @@ def is_feature(path):
     )
 
 
-def load_inventory(root):
+def load_inventory(root, framework=None):
     """Use the same selected candidate paths as the repository checker."""
     requirements = {}
     criteria = defaultdict(list)
@@ -61,7 +59,9 @@ def load_inventory(root):
                 requirements[ident] = {**entry, "path": rel.as_posix()}
             for entry in declared:
                 criteria[entry["id"]].append({**entry, "path": rel.as_posix()})
-        else:
+        elif framework is None or rel.parts[:2] == ("frameworks", framework):
+            from gherkin.parser import Parser
+
             features[rel.as_posix()] = Parser().parse(text)["feature"]
     for ident in criteria:
         validate_reference(ident, requirements)
@@ -147,6 +147,7 @@ def case_key(path, line, context, ids):
     return (path, line, tuple(sorted(context.items())), tuple(sorted(ids)))
 
 
+@pytest.hookimpl(optionalhook=True, tryfirst=True)
 def pytest_bdd_apply_tag(tag, function):
     if REQUIREMENT_ID.fullmatch(tag):
         pytest.mark.requirement(tag)(function)
@@ -163,6 +164,8 @@ def pytest_addoption(parser):
         help="Require actual passing executions of every in-scope Scenario row.",
     )
     parser.addoption("--traceability-report", default=None)
+    parser.addoption("--traceability-repository", default=None)
+    parser.addoption("--traceability-framework", default=None)
     parser.addoption("--require-complete-traceability", action="store_true")
 
 
@@ -176,9 +179,22 @@ def pytest_configure(config):
         )
     ):
         return
-    root = config.rootpath.resolve()
+    framework = config.getoption("traceability_framework")
+    repository = config.getoption("traceability_repository")
+    root = Path(repository).resolve() if repository else config.rootpath.resolve()
+    config.addinivalue_line(
+        "markers", "requirement(*ids): formal Requirement references"
+    )
     try:
-        requirements, criteria, features = load_inventory(root)
+        if framework is not None and (
+            not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", framework)
+            or not repository
+            or config.rootpath.resolve() != root / "frameworks" / framework
+        ):
+            raise ValueError("invalid independent Framework verification scope")
+        if repository and framework is None:
+            raise ValueError("repository override requires Framework scope")
+        requirements, criteria, features = load_inventory(root, framework)
         expected = Counter()
         labels = {}
         deferred = []
@@ -188,15 +204,17 @@ def pytest_configure(config):
                 config.addinivalue_line(
                     "markers", f"{mark}: Gherkin Examples Requirement"
                 )
-            if path.startswith("frameworks/"):
+            if framework is None and path.startswith("frameworks/"):
                 deferred.append(path)
                 continue
             for key, name in cases:
                 expected[key] += 1
                 labels[key] = name
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, ImportError) as exc:
         raise pytest.UsageError(f"cannot load traceability inventory: {exc}") from exc
     config.stash[STATE] = {
+        "root": root,
+        "framework": framework,
         "requirements": requirements,
         "criteria": criteria,
         "expected": expected,
@@ -229,7 +247,7 @@ def item_ids(item, bdd=False):
 
 
 def relative_feature(config, filename):
-    return Path(filename).resolve().relative_to(config.rootpath.resolve()).as_posix()
+    return Path(filename).resolve().relative_to(config.stash[STATE]["root"]).as_posix()
 
 
 def item_case(item, template, ids):
@@ -248,6 +266,14 @@ def pytest_collection_modifyitems(config, items):
     state = config.stash.get(STATE, None)
     if state is None:
         return
+    try:
+        from pytest_bdd.scenario import scenario_wrapper_template_registry
+    except ImportError:
+        scenario_wrapper_template_registry = {}
+        if state["expected"]:
+            state["errors"].append(
+                "Framework Feature requires compatible locked pytest-bdd"
+            )
     for item in items:
         try:
             template = scenario_wrapper_template_registry.get(item.obj)
@@ -270,6 +296,7 @@ def pytest_collection_modifyitems(config, items):
             state["errors"].append(str(exc))
 
 
+@pytest.hookimpl(optionalhook=True)
 def pytest_bdd_before_scenario(request, feature, scenario):
     state = request.config.stash.get(STATE, None)
     if state is None:
@@ -425,7 +452,12 @@ def pytest_sessionfinish(session, exitstatus):
         check=False,
     )
     report["commit"] = commit.stdout.strip() if commit.returncode == 0 else None
-    report["scope"] = "candidate repository requirements; root and Lib test environment"
+    report["framework"] = state["framework"]
+    report["scope"] = (
+        f"candidate repository requirements; independent Framework {state['framework']}"
+        if state["framework"]
+        else "candidate repository requirements; root and Lib test environment"
+    )
     report["command"] = sys.argv
     report["python"] = platform.python_version()
     report["pytest_exit_before_gate"] = int(exitstatus)
@@ -433,7 +465,7 @@ def pytest_sessionfinish(session, exitstatus):
         "Structural mapping only; semantic sufficiency requires review.",
         "Non-test criteria declare a method but have no actual evidence in this report.",
         "Multiple criteria with the same method and ID require explicit review; no guessed mapping.",
-        "Independent Framework execution and reviewed inapplicability are not included.",
+        "Reports are environment-specific; other environments and reviewed inapplicability are not included.",
     ]
     failures = list(report["errors"])
     if config.getoption("verify_scenarios"):

@@ -4,8 +4,6 @@ import re
 import subprocess
 from pathlib import Path
 
-from .integrity import git
-
 ID_PATTERN = r"[A-Z][A-Z0-9]*-(?:00[1-9]|0[1-9][0-9]|[1-9][0-9]{2,})"
 REQUIREMENT_ID = re.compile(ID_PATTERN)
 DEFINITION = re.compile(rf"### ({ID_PATTERN}) — \S.*")
@@ -210,6 +208,8 @@ def audit_specification_ids(audit, integrity, base):
 
 def audit_requirement_history(audit, integrity, base, current):
     """Prevent silent removal and reactivation; allow stable IDs to move."""
+    from .integrity import git
+
     tree = integrity.tree(base, ".")
     if tree is None:
         return

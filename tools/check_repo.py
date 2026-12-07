@@ -2,7 +2,6 @@
 
 import argparse
 import ast
-import os
 import re
 import subprocess
 import tomllib
@@ -14,10 +13,12 @@ import yaml
 if __package__:
     from .repo_audit.dependencies import audit_dependencies
     from .repo_audit.integrity import Integrity
+    from .repo_audit.paths import candidate_paths
     from .repo_audit.specifications import audit_specification_ids
 else:
     from repo_audit.dependencies import audit_dependencies
     from repo_audit.integrity import Integrity
+    from repo_audit.paths import candidate_paths
     from repo_audit.specifications import audit_specification_ids
 
 ID = re.compile(r"[a-z0-9][a-z0-9_-]*\Z")
@@ -66,7 +67,6 @@ ROOT_ALLOWED = (
     | OPTIONAL_ROOT_DIRS
     | {".env.example"}
 )
-IGNORED_DIRS = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
 SECRET_RULES = {
     "private key header": re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"),
     "GitHub credential": re.compile(
@@ -82,33 +82,6 @@ PRIVATE_LINK = re.compile(
     r"|obsidian://)",
     re.IGNORECASE,
 )
-
-
-def candidate_paths(root):
-    """Use tracked paths in Git, or an explicitly supplied standalone tree."""
-    if (root / ".git").exists():
-        result = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "--cached", "-z"],
-            capture_output=True,
-            check=True,
-        )
-        return {Path(os.fsdecode(p)) for p in result.stdout.split(b"\0") if p}
-    paths = set()
-    for directory, dirs, files in os.walk(root, followlinks=False):
-        parent = Path(directory)
-        dirs[:] = [
-            name
-            for name in dirs
-            if name not in IGNORED_DIRS
-            and not (parent.relative_to(root) == Path("outputs") and name == "local")
-            and not (
-                parent.relative_to(root).parts[:1] == ("datasets",)
-                and name in {"raw", "cache"}
-            )
-        ]
-        for name in [*dirs, *files]:
-            paths.add((parent / name).relative_to(root))
-    return paths
 
 
 def forbidden_filename(path):
