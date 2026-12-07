@@ -153,8 +153,7 @@ Feature: Input validation
 
 ```python
 @pytest.mark.requirement("EXAMPLE-001")
-def test_invalid_boundary():
-    ...
+def test_invalid_boundary(): ...
 ```
 
 These examples are illustrative, not real requirement definitions or tests. Gherkin steps describe observable behavior; step definitions implement test operations. Multiple IDs may be tagged or passed to the marker. Feature and Rule inheritance must be verified by the selected tool. Use positive, negative and boundary cases according to risk, and no dependencies on other Scenario outcomes. Avoid universal steps and duplicating identical verification across layers. Ordinary internal tests need no requirement marker.

@@ -246,8 +246,7 @@ def test_optional_specification_roots(repo, path):
 def test_specification_root_must_be_directory(repo, name):
     write(repo, name, "not a directory")
     assert any(
-        name in error and "expected directory" in error
-        for error in Audit(repo).run()
+        name in error and "expected directory" in error for error in Audit(repo).run()
     )
 
 
