@@ -649,3 +649,73 @@ def test_unreachable_historical_commit(history):
     stage_tree(repo)
     errors = Audit(repo).run(base)
     assert any("not reachable from HEAD" in e for e in errors)
+
+
+def specification_body(ident, title="Observable behavior", *, retired=False):
+    body = f"# Fixture\n\n## Requirements\n\n### {ident} — {title}\n\n"
+    if retired:
+        body += "Status: RETIRED\n\nReason: Fixture retirement.\n\n"
+    return body + "The fixture MUST satisfy its contract.\n"
+
+
+@pytest.mark.requirement("SPEC-009")
+@pytest.mark.parametrize("retired", [False, True])
+def test_duplicate_requirement_definitions(repo, retired):
+    first = "specs/repository/first.md"
+    second = "specs/repository/second.md"
+    write(repo, first, specification_body("FIX-001", retired=retired))
+    write(repo, second, specification_body("FIX-001"))
+    errors = Audit(repo).run()
+    assert any(
+        "duplicate Requirement ID FIX-001" in error
+        and first in error
+        and second in error
+        for error in errors
+    ), errors
+
+
+@pytest.mark.requirement("SPEC-009")
+def test_duplicate_requirement_in_one_file(repo):
+    path = "specs/repository/duplicate.md"
+    write(
+        repo,
+        path,
+        specification_body("FIX-001") + "\n### FIX-001 — Reused identity\n",
+    )
+    assert any(
+        "duplicate Requirement ID FIX-001" in error and path in error
+        for error in Audit(repo).run()
+    )
+
+
+@pytest.mark.requirement("SPEC-009")
+def test_duplicate_requirement_across_asset_scope(repo):
+    add_pair(repo)
+    first = "specs/repository/first.md"
+    second = "datasets/ds/specs/second.md"
+    write(repo, first, specification_body("FIX-001"))
+    write(repo, second, specification_body("FIX-001"))
+    assert any(
+        "duplicate Requirement ID FIX-001" in error
+        and first in error
+        and second in error
+        for error in Audit(repo).run()
+    )
+
+
+@pytest.mark.requirement("SPEC-009")
+def test_unique_requirements_ignore_references_and_examples(repo):
+    write(repo, "specs/repository/first.md", specification_body("FIX-001"))
+    write(
+        repo,
+        "specs/repository/second.md",
+        specification_body("FIX-002")
+        + "\nReferences FIX-001.\n"
+        + "\n````markdown\n## Acceptance Criteria\n"
+        + "```\n### FIX-001 — Example\n````\n"
+        + "\n~~~markdown\n### FIX-001 — Example\n~~~\n"
+        + "\n> ### FIX-001 — Quoted example\n"
+        + "\n## Acceptance Criteria\n### FIX-001 — Not a definition\n",
+    )
+    write(repo, "docs/example.md", specification_body("FIX-001"))
+    assert Audit(repo).run() == []
