@@ -112,7 +112,7 @@ Asset maintenance SHOULD preserve stable IDs where feasible; when changed, updat
 
 ### ASSET-025 — Compatible asset changes
 
-When updating or renaming an asset, maintain applicable callers, package, metadata, tests, entrypoint, reference keys and output provenance. Lib compatibility SHOULD be preserved where feasible; record breaking changes.
+When updating or renaming an asset, maintainers MUST keep applicable callers, package, metadata, tests, entrypoint, reference keys and output provenance consistent. Lib compatibility SHOULD be preserved where feasible; record breaking changes.
 
 ### ASSET-026 — Deletion impact
 

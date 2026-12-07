@@ -80,7 +80,7 @@ A correction to a non-protected Snapshot metadata field MUST have new nonempty c
 
 ### SNAP-017 — Official copy
 
-Maintain one official copy per Snapshot with verified backups or caches as needed. No storage provider, archive format, storage ID or location field is prescribed; preserve actual authorized access and do not publish private locators.
+Each Snapshot MUST have one official copy with verified backups or caches as needed. No storage provider, archive format, storage ID or location field is prescribed; actual authorized access MUST be preserved and private locators MUST NOT be published.
 
 ### SNAP-018 — Relocation
 

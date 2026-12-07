@@ -32,7 +32,7 @@ For applicable model or strategy selection, MUST distinguish training/in-sample,
 
 ### EXP-005 — Complete search record
 
-Preserve the full searched candidate set, parameter search range and failed runs rather than only selected winners.
+Formal experiment records MUST preserve the full searched candidate set, parameter search range and failed runs rather than only selected winners.
 
 ### EXP-006 — Comparable evaluation
 

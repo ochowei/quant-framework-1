@@ -4,7 +4,7 @@ This is non-normative historical migration evidence, not a manual Requirement re
 
 ## Source-to-requirement map
 
-Each independently testable obligation is represented by an identified requirement in the referenced domain spec or existing B foundation. Multiple IDs per source line reflect distinct clauses. Some procedural or explanatory source text remains in its original file until E/G. Original source controls on any discrepancy. A inventory group numbers remain stable; supplementary Skill rows reference exact source lines.
+The candidate map assigns identified domain requirements or existing B foundation IDs to independently testable source obligations; semantic equivalence still requires review. Multiple IDs per source line reflect distinct clauses. Some procedural or explanatory source text remains in its original file until E/G. Original source controls on any discrepancy. A inventory group numbers remain stable; supplementary Skill rows reference exact source lines.
 
 | Source unit | Pinned source | Coverage | Requirement IDs | Disposition |
 | --- | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ Each independently testable obligation is represented by an identified requireme
 ## Preserved source material
 
 - A inventory's illustrative YAML blocks are examples, not separate requirements. The complete plan Skill V1.3 remains authoritative for plan documents; its detailed clauses are RETAINED verbatim, not duplicated.
-- The four historical IP-06 workflow/study/evidence documents and workflows, actual Dataset definition, Snapshot manifest and bytes, formal index, reference indexes, project/lock configuration, checker and tests, and Treasury script are retained as concrete implementation or evidence, not new general contracts. In particular docs/ip06b-study.md, docs/ip06b-formal-execution.md and docs/ip06c-reproduction.md remain unchanged. The F workflow pilot verifies the historical experiment under pinned conditions.
+- The historical IP-06 study/evidence documents and workflows, actual Dataset definition, Snapshot manifest and bytes, formal index, reference indexes, project/lock configuration, checker and tests, and Treasury script are retained as concrete implementation or evidence, not new general contracts. In particular docs/ip06b-study.md, docs/ip06b-formal-execution.md and docs/ip06c-reproduction.md remain unchanged. The F workflow pilot verifies the historical experiment under pinned conditions.
 - The README initialization-only statements are historical, not claims that the current repository has no data or scripts. All original Skills remain in place during C. Operational routing and updates occur in E, subject to authority cutover in G.
 
 ## Approved design extensions represented in this migration

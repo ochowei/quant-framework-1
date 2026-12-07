@@ -28,7 +28,7 @@ Before asset changes, MUST read applicable authority, inspect current tree, rele
 
 ### GOV-004 — Skill routing
 
-Use the applicable repo-local Framework, Dataset, Lib or Script maintenance Skill for asset changes; audit-repo performs read-only compliance review. Add, update or delete only requested assets.
+Agents MUST use the applicable repo-local Framework, Dataset, Lib or Script maintenance Skill for asset changes; audit-repo performs read-only compliance review. Asset changes MUST be limited to requested assets.
 
 ### GOV-005 — Publication safeguards
 
@@ -52,7 +52,7 @@ Plan maintenance MUST NOT authorize plan execution, expansion of scope or change
 
 ### GOV-010 — Governance transition
 
-During migration maintain effective legacy authority per SPEC-026; do not remove or weaken legacy rules. Final switch requires completed mapping, necessary evidence and human acceptance.
+Migration MUST preserve effective legacy authority per SPEC-026 without removing or weakening legacy rules. Final switch requires completed mapping, necessary evidence and human acceptance.
 
 ## Acceptance Criteria
 
