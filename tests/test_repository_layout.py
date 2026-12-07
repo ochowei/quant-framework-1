@@ -48,7 +48,13 @@ def test_local_output_directory_is_git_ignored():
     import subprocess
 
     result = subprocess.run(
-        ["git", "-C", str(ROOT), "check-ignore", "outputs/local/fixture/run-1/result.json"],
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "check-ignore",
+            "outputs/local/fixture/run-1/result.json",
+        ],
         capture_output=True,
         text=True,
         check=False,

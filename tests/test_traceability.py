@@ -70,7 +70,15 @@ def step():
 """
 
 
-def run_case(tmp_path, tests, feature=None, *, strict=False, extra_args=(), feature_path="features/repository/other.feature"):
+def run_case(
+    tmp_path,
+    tests,
+    feature=None,
+    *,
+    strict=False,
+    extra_args=(),
+    feature_path="features/repository/other.feature",
+):
     (tmp_path / "conftest.py").write_text(
         (ROOT / "tests/conftest.py").read_text(encoding="utf-8"), encoding="utf-8"
     )

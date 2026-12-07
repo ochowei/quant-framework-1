@@ -1248,6 +1248,7 @@ def test_missing_or_ambiguous_schema(repo, schema):
     dump(repo, "datasets/ds/dataset.yaml", ds)
     assert any("schema" in e for e in Audit(repo).run())
 
+
 @pytest.mark.requirement("DATA-001")
 @pytest.mark.parametrize("value", [None, "", "   ", 1])
 def test_adjustment_missing_or_invalid(repo, value):
@@ -1293,16 +1294,22 @@ def test_framework_toml_validation(repo, file, content, expected):
 
 
 @pytest.mark.requirement("RESULT-003")
-@pytest.mark.parametrize("path", ["outputs/index/nested/run.yaml", "outputs/index/run.json"])
+@pytest.mark.parametrize(
+    "path", ["outputs/index/nested/run.yaml", "outputs/index/run.json"]
+)
 def test_invalid_result_index_location(history, path):
     repo, base, _ = history
     dump(repo, path, result_record(base))
     stage_tree(repo)
-    assert any("expected a flat formal result YAML index" in e for e in Audit(repo).run(base))
+    assert any(
+        "expected a flat formal result YAML index" in e for e in Audit(repo).run(base)
+    )
 
 
 @pytest.mark.requirement("RESULT-004")
-@pytest.mark.parametrize("field", ["asset", "git_commit", "execution_id", "command", "sha256"])
+@pytest.mark.parametrize(
+    "field", ["asset", "git_commit", "execution_id", "command", "sha256"]
+)
 @pytest.mark.parametrize("missing", [False, True])
 def test_result_required_field(history, field, missing):
     repo, base, _ = history
@@ -1427,7 +1434,9 @@ def test_snapshot_aware_acquisition(repo, value):
 
 @pytest.mark.requirement("SNAP-004")
 @pytest.mark.parametrize("key", ["integrity", "point_in_time"])
-@pytest.mark.parametrize("value", ["passed", "failed", "unverified", "PASS", None, True])
+@pytest.mark.parametrize(
+    "value", ["passed", "failed", "unverified", "PASS", None, True]
+)
 def test_snapshot_validation_vocabulary(repo, key, value):
     add_pair(repo)
     data = snapshot_record()
@@ -1440,7 +1449,10 @@ def test_snapshot_validation_vocabulary(repo, key, value):
     if value in ("passed", "failed", "unverified"):
         assert errors == []
     else:
-        assert any(f"validation.{key} must be passed, failed or unverified" in e for e in errors)
+        assert any(
+            f"validation.{key} must be passed, failed or unverified" in e
+            for e in errors
+        )
 
 
 @pytest.mark.requirement("SNAP-006")
@@ -1522,7 +1534,9 @@ def test_lineage_requires_mapping(history):
 
 
 @pytest.mark.requirement("SNAP-012")
-@pytest.mark.parametrize("case", ["self", "duplicate", "missing_commit", "missing_snapshot"])
+@pytest.mark.parametrize(
+    "case", ["self", "duplicate", "missing_commit", "missing_snapshot"]
+)
 def test_lineage_rejects_unresolved_or_repeated_inputs(history, case):
     repo, base, _ = history
     data = snapshot_record("DERIVED")
@@ -1554,7 +1568,9 @@ def test_snapshot_other_metadata_correction(history):
     data = snapshot_record()
     data["description"] = "Corrected description"
     dump(repo, path, data)
-    assert any("metadata change needs evidence or reason" in e for e in Audit(repo).run(base))
+    assert any(
+        "metadata change needs evidence or reason" in e for e in Audit(repo).run(base)
+    )
     data["change_reason"] = "First fixture correction"
     dump(repo, path, data)
     audit = Audit(repo)
@@ -1563,7 +1579,10 @@ def test_snapshot_other_metadata_correction(history):
     recorded = commit_tree(repo)
     data["description"] = "Second correction"
     dump(repo, path, data)
-    assert any("metadata change needs evidence or reason" in e for e in Audit(repo).run(recorded))
+    assert any(
+        "metadata change needs evidence or reason" in e
+        for e in Audit(repo).run(recorded)
+    )
     data["change_reason"] = "Second fixture correction"
     dump(repo, path, data)
     audit = Audit(repo)
@@ -1575,7 +1594,9 @@ def test_snapshot_other_metadata_correction(history):
 @pytest.mark.parametrize("name", sorted(ROOT_FILES))
 def test_required_root_file_missing(repo, name):
     (repo / name).unlink()
-    assert any(name in e and "required regular file is missing" in e for e in Audit(repo).run())
+    assert any(
+        name in e and "required regular file is missing" in e for e in Audit(repo).run()
+    )
 
 
 @pytest.mark.requirement("VER-002")
@@ -1602,7 +1623,9 @@ def test_tracked_file_missing(repo):
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     commit_tree(repo)
     (repo / "scripts/valid.py").unlink()
-    assert any("tracked regular file missing or unsupported" in e for e in Audit(repo).run())
+    assert any(
+        "tracked regular file missing or unsupported" in e for e in Audit(repo).run()
+    )
 
 
 def run_checker(repo, *args):
