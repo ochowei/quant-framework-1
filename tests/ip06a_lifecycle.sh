@@ -438,14 +438,14 @@ start N06 manage-lib
 reference libs add nonexistent.py 'Python documentation' 'https://docs.python.org/3/'
 negative 'unknown or invalid asset path'
 start N07 manage-dataset
-sed -i "s/^sha256:.*/sha256: $(printf '%064d' 0)/" datasets/ip06-history/snapshots/S1.yaml
+sed -i "s/^sha256:.*/sha256: '$(printf '%064d' 0)'/" datasets/ip06-history/snapshots/S1.yaml
 negative 'Snapshot identity/content/lineage is immutable'
 start N08 audit-repo
 git rm outputs/index/ip06-synthetic.yaml
 negative 'formal result index removal is forbidden'
 start N09 audit-repo
 cp outputs/index/ip06-synthetic.yaml outputs/index/ip06-invalid.yaml
-sed -i "s/^git_commit:.*/git_commit: $(printf '%040d' 1)/; s/execution_id: ip06-synthetic/execution_id: ip06-invalid/" outputs/index/ip06-invalid.yaml
+sed -i "s/^git_commit:.*/git_commit: '$(printf '%040d' 1)'/; s/execution_id: ip06-synthetic/execution_id: ip06-invalid/" outputs/index/ip06-invalid.yaml
 negative 'historical commit unavailable or not reachable'
 start N10 manage-dataset
 sed -i 's/^sha256:.*/sha256: bad/' datasets/ip06-history/snapshots/S2.yaml
