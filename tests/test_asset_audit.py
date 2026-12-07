@@ -849,7 +849,9 @@ def test_specification_structure_rejects_invalid_contract(repo, old, new, diagno
 
 @pytest.mark.requirement("SPEC-018", "SPEC-011")
 def test_retired_definition_without_active_criteria_is_valid(repo):
-    write(repo, "specs/repository/retired.md", specification_body("FIX-001", retired=True))
+    write(
+        repo, "specs/repository/retired.md", specification_body("FIX-001", retired=True)
+    )
     assert Audit(repo).run() == []
 
 
@@ -873,7 +875,10 @@ def test_retirement_requires_reason_and_valid_replacement(repo):
     write(
         repo,
         path,
-        body.replace("Reason: Fixture retirement.", "Reason: Fixture retirement.\nReplaced-by: FIX-999"),
+        body.replace(
+            "Reason: Fixture retirement.",
+            "Reason: Fixture retirement.\nReplaced-by: FIX-999",
+        ),
     )
     assert any("unknown replacement ID FIX-999" in e for e in Audit(repo).run())
 
@@ -892,7 +897,10 @@ def test_requirement_history_disallows_silent_deletion_or_reactivation(history):
     assert Audit(repo).run(before) == []
     retired = commit_tree(repo)
     write(repo, path, specification_body("FIX-001"))
-    assert any("retired Requirement ID reactivated: FIX-001" in e for e in Audit(repo).run(retired))
+    assert any(
+        "retired Requirement ID reactivated: FIX-001" in e
+        for e in Audit(repo).run(retired)
+    )
 
 
 @pytest.mark.requirement("SPEC-010")

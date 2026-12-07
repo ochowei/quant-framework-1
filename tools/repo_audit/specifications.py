@@ -136,7 +136,9 @@ def parse_specification(text):
             for line in body[1:]:
                 if line.startswith("Replaced-by:"):
                     replacements = [part.strip() for part in line[12:].split(",")]
-                    if any(not REQUIREMENT_ID.fullmatch(ident) for ident in replacements):
+                    if any(
+                        not REQUIREMENT_ID.fullmatch(ident) for ident in replacements
+                    ):
                         errors.append((requirement["line"], "invalid replacement ID"))
                     else:
                         requirement["replacements"].extend(replacements)
