@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 import yaml
+from pytest_bdd import given, scenario, then, when
 
 from tools.check_repo import ROOT_DIRS, ROOT_FILES, SKILLS, Audit
 
@@ -703,8 +704,13 @@ def test_duplicate_requirement_across_asset_scope(repo):
     )
 
 
-@pytest.mark.requirement("SPEC-009")
-def test_unique_requirements_ignore_references_and_examples(repo):
+@pytest.mark.requirement("SPEC-009", "SPEC-003")
+def test_unique_requirements_ignore_references_and_examples(repo, request):
+    assert {
+        ident
+        for mark in request.node.iter_markers("requirement")
+        for ident in mark.args
+    } == {"SPEC-009", "SPEC-003"}
     write(repo, "specs/repository/first.md", specification_body("FIX-001"))
     write(
         repo,
@@ -719,3 +725,75 @@ def test_unique_requirements_ignore_references_and_examples(repo):
     )
     write(repo, "docs/example.md", specification_body("FIX-001"))
     assert Audit(repo).run() == []
+
+
+PILOT_FEATURE = "../features/repository/snapshot-immutability.feature"
+
+
+@scenario(PILOT_FEATURE, "Reject an overwrite of the registered content hash")
+def test_reject_snapshot_hash_overwrite():
+    pass
+
+
+@scenario(PILOT_FEATURE, "Register changed content under a new Snapshot ID")
+def test_register_new_snapshot():
+    pass
+
+
+@scenario(PILOT_FEATURE, "Reject a change to the original Dataset version")
+def test_reject_original_dataset_version_change():
+    pass
+
+
+@given("a registered Snapshot", target_fixture="snapshot_case")
+def registered_snapshot(history):
+    repo, base, path = history
+    return repo, base, path, (repo / path).read_bytes()
+
+
+@when("its registered content hash is changed")
+def change_registered_hash(snapshot_case):
+    repo, _, path, _ = snapshot_case
+    data = snapshot_record()
+    data["sha256"] = "c" * 64
+    dump(repo, path, data)
+    stage_tree(repo)
+
+
+@when("changed content is registered under a new Snapshot ID")
+def register_changed_content(snapshot_case):
+    repo, _, path, _ = snapshot_case
+    data = snapshot_record("NEW")
+    data["sha256"] = "c" * 64
+    new_path = (repo / path).with_name("NEW.yaml")
+    dump(repo, new_path.relative_to(repo), data)
+    stage_tree(repo)
+
+
+@when("its original Dataset version is changed")
+def change_original_version(snapshot_case):
+    repo, _, path, _ = snapshot_case
+    data = snapshot_record()
+    data["dataset_version"] = "2.0"
+    dump(repo, path, data)
+    stage_tree(repo)
+
+
+@then("the change audit rejects the protected change")
+def reject_protected_change(snapshot_case):
+    repo, base, _, _ = snapshot_case
+    errors = Audit(repo).run(base)
+    assert any("Snapshot identity/content/lineage is immutable" in e for e in errors)
+
+
+@then("the change audit accepts the new Snapshot")
+def accept_new_snapshot(snapshot_case):
+    repo, base, path, _ = snapshot_case
+    assert Audit(repo).run(base) == []
+    assert (repo / path).with_name("NEW.yaml").is_file()
+
+
+@then("the original manifest remains unchanged")
+def preserve_original_manifest(snapshot_case):
+    repo, _, path, original = snapshot_case
+    assert (repo / path).read_bytes() == original
