@@ -35,6 +35,15 @@ jobs:
           sha256sum uv.lock
       - name: Smoke tests and traceability
         run: uv run --locked pytest --strict-markers --verify-scenarios --traceability-report="$RUNNER_TEMP/traceability.json"
+      - name: Independent Framework verification
+        run: uv run --locked python -m tools.repo_audit.framework_verification --output "$RUNNER_TEMP/framework-evidence"
+      - name: Preserve Framework evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: framework-verification
+          path: ${{ runner.temp }}/framework-evidence/
+          if-no-files-found: warn
       - name: Preserve traceability evidence
         if: always()
         uses: actions/upload-artifact@v4

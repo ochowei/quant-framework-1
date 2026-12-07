@@ -1,0 +1,84 @@
+"""Run all registered Framework tests in their own locked environments."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from .paths import candidate_paths
+
+
+def framework_paths(root):
+    """Use the candidate index, not an arbitrary local project."""
+    return sorted(
+        root / path.parent
+        for path in candidate_paths(root)
+        if len(path.parts) == 3
+        and path.parts[0] == "frameworks"
+        and path.name == "framework.yaml"
+    )
+
+
+def verify_frameworks(root, output):
+    output.mkdir(parents=True, exist_ok=True)
+    result = []
+    for framework in framework_paths(root):
+        name = framework.name
+        environment = framework / ".venv"
+        report = output / f"{name}.json"
+        env = os.environ.copy()
+        for key in ("VIRTUAL_ENV", "PYTHONHOME", "UV_PROJECT_ENVIRONMENT", "UV_WORKING_DIR", "UV_PROJECT"):
+            env.pop(key, None)
+        env["UV_PROJECT_ENVIRONMENT"] = str(environment)
+        env["PYTHONPATH"] = str(root)
+        commands = [
+            ["uv", "sync", "--locked"],
+            [
+                "uv", "run", "--locked", "python", "-c",
+                "import sys; from pathlib import Path; "
+                "assert Path(sys.prefix).resolve() == Path(sys.argv[1]).resolve(); "
+                "print(sys.version, sys.prefix)",
+                str(environment),
+            ],
+            [
+                "uv", "run", "--locked", "python", "-m", "pytest",
+                "-p", "tools.repo_audit.traceability",
+                "--strict-markers", "--verify-scenarios",
+                f"--traceability-repository={root}",
+                f"--traceability-framework={name}",
+                f"--traceability-report={report}",
+                f"--rootdir={framework}", "tests",
+            ],
+        ]
+        status = "PASS"
+        for command in commands:
+            print(f"Framework {name}: {command}", flush=True)
+            code = subprocess.run(command, cwd=framework, env=env, check=False).returncode
+            if code:
+                status = "FAIL"
+                break
+        if status == "PASS" and not report.is_file():
+            status = "UNVERIFIED"
+        result.append({"framework": name, "status": status})
+    summary = {"scope": "all registered candidate Frameworks", "frameworks": result}
+    if not result:
+        summary["status"] = "NOT_APPLICABLE"
+        summary["reason"] = "No registered Frameworks in the candidate index."
+    else:
+        summary["status"] = "PASS" if all(row["status"] == "PASS" for row in result) else "FAIL"
+    (output / "framework-summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(summary), flush=True)
+    return 0 if summary["status"] in {"PASS", "NOT_APPLICABLE"} else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    return verify_frameworks(Path.cwd().resolve(), args.output.resolve())
+
+
+if __name__ == "__main__":
+    sys.exit(main())
