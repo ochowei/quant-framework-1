@@ -119,9 +119,16 @@ def feature_cases(path, feature, requirements):
                             values = [cell["value"] for cell in row["cells"]]
                             if len(keys) != len(values) or len(set(keys)) != len(keys):
                                 raise ValueError(f"{path}: invalid Examples row")
-                            rows.append((dict(zip(keys, values, strict=True)), effective | extra))
+                            rows.append(
+                                (
+                                    dict(zip(keys, values, strict=True)),
+                                    effective | extra,
+                                )
+                            )
                     if not rows:
-                        raise ValueError(f"{path}: Scenario Outline has no Examples rows")
+                        raise ValueError(
+                            f"{path}: Scenario Outline has no Examples rows"
+                        )
                 else:
                     rows.append(({}, effective))
                 for context, ids in rows:
@@ -178,7 +185,9 @@ def pytest_configure(config):
         for path, feature in features.items():
             cases, marks = feature_cases(path, feature, requirements)
             for mark in marks:
-                config.addinivalue_line("markers", f"{mark}: Gherkin Examples Requirement")
+                config.addinivalue_line(
+                    "markers", f"{mark}: Gherkin Examples Requirement"
+                )
             if path.startswith("frameworks/"):
                 deferred.append(path)
                 continue
@@ -206,10 +215,16 @@ def item_ids(item, bdd=False):
             raise ValueError(f"{item.nodeid}: invalid requirement marker")
         for ident in mark.args:
             if not isinstance(ident, str):
-                raise TypeError(f"{item.nodeid}: invalid Requirement reference {ident!r}")
+                raise TypeError(
+                    f"{item.nodeid}: invalid Requirement reference {ident!r}"
+                )
             ids.add(ident)
     if bdd:
-        ids.update(mark.name for mark in item.iter_markers() if REQUIREMENT_ID.fullmatch(mark.name))
+        ids.update(
+            mark.name
+            for mark in item.iter_markers()
+            if REQUIREMENT_ID.fullmatch(mark.name)
+        )
     return ids
 
 
@@ -241,7 +256,9 @@ def pytest_collection_modifyitems(config, items):
                 validate_reference(ident, state["requirements"])
             key = item_case(item, template, ids) if template is not None else None
             if key is not None and key not in state["expected"]:
-                raise ValueError(f"{item.nodeid}: unexpected Scenario or Requirement mapping")
+                raise ValueError(
+                    f"{item.nodeid}: unexpected Scenario or Requirement mapping"
+                )
             if ids or key is not None:
                 state["items"][item.nodeid] = {
                     "ids": sorted(ids),
@@ -268,7 +285,9 @@ def pytest_bdd_before_scenario(request, feature, scenario):
     )
     entry = state["items"].get(item.nodeid)
     if entry is None or entry["case"] != key or key not in state["expected"]:
-        pytest.fail(f"unexpected Scenario execution or Requirement mapping: {item.nodeid}")
+        pytest.fail(
+            f"unexpected Scenario execution or Requirement mapping: {item.nodeid}"
+        )
     state["started"][item.nodeid] = key
 
 
@@ -304,12 +323,12 @@ def build_report(state):
     for entry in items.values():
         entry["status"] = item_status(entry)
     expected = state["expected"]
-    collected = Counter(entry["case"] for entry in items.values() if entry["case"] is not None)
+    collected = Counter(
+        entry["case"] for entry in items.values() if entry["case"] is not None
+    )
     started = Counter(state["started"].values())
     passed = Counter(
-        key
-        for node, key in state["started"].items()
-        if items[node]["status"] == "PASS"
+        key for node, key in state["started"].items() if items[node]["status"] == "PASS"
     )
     missing = expected - passed
     excess = collected - expected
@@ -325,13 +344,17 @@ def build_report(state):
         for criterion in declared:
             method = criterion["method"]
             matching = [node for node in supporting if items[node]["method"] == method]
-            mapped = method not in TEST_METHODS or bool(matching and methods[method] == 1)
+            mapped = method not in TEST_METHODS or bool(
+                matching and methods[method] == 1
+            )
             status = "NOT_RUN"
             if method in TEST_METHODS and methods[method] > 1:
                 status = "UNVERIFIED"
             elif mapped and method in TEST_METHODS:
                 statuses = [items[node]["status"] for node in matching]
-                incomplete = method == "gherkin" and any(ident in key[3] for key in missing)
+                incomplete = method == "gherkin" and any(
+                    ident in key[3] for key in missing
+                )
                 if "FAIL" in statuses:
                     status = "FAIL"
                 elif "BLOCKED" in statuses:
@@ -340,7 +363,9 @@ def build_report(state):
                     status = "UNVERIFIED"
                 elif not incomplete and all(value == "PASS" for value in statuses):
                     status = "PASS"
-            results.append({**criterion, "mapped": mapped, "status": status, "nodes": matching})
+            results.append(
+                {**criterion, "mapped": mapped, "status": status, "nodes": matching}
+            )
         report[ident] = {
             "definition": requirement,
             "criteria": results,
@@ -364,7 +389,10 @@ def build_report(state):
         },
         "requirements": report,
         "tests": items,
-        "scenario_counts": {"expected": sum(expected.values()), "passed": sum((passed & expected).values())},
+        "scenario_counts": {
+            "expected": sum(expected.values()),
+            "passed": sum((passed & expected).values()),
+        },
         "scenarios": [
             {
                 "case": key,
@@ -431,14 +459,23 @@ def pytest_sessionfinish(session, exitstatus):
     if terminal:
         for row in report["scenarios"]:
             if row["started"] < row["expected"]:
-                terminal.write_line(f"Scenarios not collected or not started: {row['name']}")
+                terminal.write_line(
+                    f"Scenarios not collected or not started: {row['name']}"
+                )
         for failure in failures:
             terminal.write_line(failure)
         sc = report["scenario_counts"]
-        terminal.write_line(f"Scenario verification: {sc['passed']}/{sc['expected']} PASS")
+        terminal.write_line(
+            f"Scenario verification: {sc['passed']}/{sc['expected']} PASS"
+        )
         terminal.write_line(f"Traceability counts: {report['counts']}")
     destination = config.getoption("traceability_report")
     if destination:
-        Path(destination).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    if failures and exitstatus in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED):
+        Path(destination).write_text(
+            json.dumps(report, indent=2) + "\n", encoding="utf-8"
+        )
+    if failures and exitstatus in (
+        pytest.ExitCode.OK,
+        pytest.ExitCode.NO_TESTS_COLLECTED,
+    ):
         session.exitstatus = pytest.ExitCode.TESTS_FAILED

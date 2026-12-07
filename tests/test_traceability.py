@@ -114,7 +114,8 @@ def run_case(tmp_path, tests, feature=None, *, strict=False, extra_args=()):
 def test_general_traceability_outline_and_metrics(tmp_path):
     result = run_case(
         tmp_path,
-        BIND + '\nimport pytest\n@pytest.mark.requirement("FIX-001")\ndef test_direct(): pass\n',
+        BIND
+        + '\nimport pytest\n@pytest.mark.requirement("FIX-001")\ndef test_direct(): pass\n',
         FEATURE,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -128,7 +129,8 @@ def test_general_traceability_outline_and_metrics(tmp_path):
 @pytest.mark.parametrize("ident", ["FIX-999", "FIX-004"])
 def test_reject_invalid_direct_reference(tmp_path, ident):
     result = run_case(
-        tmp_path, f'import pytest\n@pytest.mark.requirement("{ident}")\ndef test_direct(): pass\n'
+        tmp_path,
+        f'import pytest\n@pytest.mark.requirement("{ident}")\ndef test_direct(): pass\n',
     )
     assert result.returncode != 0
     assert ident in result.stdout + result.stderr
@@ -148,7 +150,7 @@ def test_reject_unknown_feature_reference(tmp_path):
         '@pytest.mark.skip(reason="fixture")\ndef test_direct(): pass',
         '@pytest.mark.xfail(reason="fixture")\ndef test_direct(): assert False',
         '@pytest.mark.xfail(reason="fixture")\ndef test_direct(): pass',
-        'def test_direct(): assert False',
+        "def test_direct(): assert False",
     ],
 )
 def test_nonpassing_test_never_counts_as_verified(tmp_path, body):
