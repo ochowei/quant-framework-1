@@ -4,6 +4,8 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 import yaml
@@ -70,6 +72,7 @@ def add_pair(root):
     return fw, ds
 
 
+@pytest.mark.requirement("SPEC-015", "VER-001", "VER-004")
 def test_empty_repository_is_valid(repo):
     assert Audit(repo).run() == []
 
@@ -97,11 +100,13 @@ def test_missing_forward_link(repo):
 
 
 @pytest.mark.requirement("ASSET-020", "ASSET-022")
+@pytest.mark.requirement("VER-004")
 def test_dangling_external_reference(repo):
     dump(repo, "scripts/references.yaml", {"gone.py": [{"title": "x", "locator": "x"}]})
     assert any("unknown or invalid asset path" in e for e in Audit(repo).run())
 
 
+@pytest.mark.requirement("VER-004")
 def test_bad_script_and_duplicate_yaml(repo):
     write(repo, "scripts/broken.py", "def :")
     write(repo, "libs/references.yaml", "a: []\na: []\n")
@@ -110,6 +115,7 @@ def test_bad_script_and_duplicate_yaml(repo):
     assert any("duplicate mapping key" in e for e in errors)
 
 
+@pytest.mark.requirement("SNAP-003", "SNAP-006")
 def test_snapshot_manifest_without_storage(repo):
     add_pair(repo)
     path = "datasets/ds/snapshots/SNAP-001.yaml"
@@ -235,6 +241,7 @@ def test_snapshot_integrity_fields_still_required(repo):
     assert any("validation" in error for error in errors)
 
 
+@pytest.mark.requirement("ARCH-030", "VER-001", "VER-002", "VER-003")
 def test_root_layout_and_ignored_paths(repo):
     write(repo, "outputs/local/result.txt", "local output")
     write(repo, ".venv/ignore.txt", "local environment")
@@ -249,6 +256,7 @@ def test_root_layout_and_ignored_paths(repo):
     "path",
     ["specs/repository/example.md", "features/repository/example.feature"],
 )
+@pytest.mark.requirement("ARCH-030", "SPEC-014", "VER-001")
 def test_optional_specification_roots(repo, path):
     content = specification_body("FIX-001") if path.endswith(".md") else "fixture"
     write(repo, path, content)
@@ -256,6 +264,7 @@ def test_optional_specification_roots(repo, path):
 
 
 @pytest.mark.parametrize("name", ["specs", "features"])
+@pytest.mark.requirement("ARCH-030", "SPEC-014", "VER-001")
 def test_specification_root_must_be_directory(repo, name):
     write(repo, name, "not a directory")
     assert any(
@@ -263,6 +272,7 @@ def test_specification_root_must_be_directory(repo, name):
     )
 
 
+@pytest.mark.requirement("VER-003")
 def test_symlink_ancestor_is_rejected(repo, tmp_path):
     outside = tmp_path.parent / "outside.txt"
     outside.write_text("test", encoding="utf-8")
@@ -293,6 +303,7 @@ def test_framework_structure(repo):
         ("2024-01-01T01:00:00+02:00", "2024-01-01T00:00:00Z", True),
     ],
 )
+@pytest.mark.requirement("SNAP-005")
 def test_coverage_order(repo, start, end, valid):
     add_pair(repo)
     dump(
@@ -312,6 +323,7 @@ def test_coverage_order(repo, start, end, valid):
     assert (not errors) == valid
 
 
+@pytest.mark.requirement("DEP-006")
 def test_script_lock_pair(repo):
     write(repo, "scripts/plain.py", "print(1)\n")
     assert Audit(repo).run() == []
@@ -331,6 +343,7 @@ def test_script_lock_pair(repo):
     assert any("requires corresponding lock" in e for e in Audit(repo).run())
 
 
+@pytest.mark.requirement("VER-016")
 def test_security_errors_redacted_and_review_separate(repo):
     token = "gh" + "p_" + "A" * 36
     write(repo, ".env.example", "TOKEN=example\n")
@@ -348,6 +361,7 @@ def test_security_errors_redacted_and_review_separate(repo):
     assert all(token not in e for e in errors)
 
 
+@pytest.mark.requirement("VER-002")
 def test_git_index_paths_and_untracked_files(repo):
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     write(repo, ".gitignore", "outputs/local/\n.venv/\n")
@@ -363,6 +377,7 @@ def test_git_index_paths_and_untracked_files(repo):
     assert any("unexpected repository root entry" in e for e in Audit(repo).run())
 
 
+@pytest.mark.requirement("DEP-006")
 def test_invalid_pep723_metadata_and_lock(repo):
     write(repo, "scripts/isolated.py", "# /// script\n# invalid\n# ///\n")
     write(repo, "scripts/isolated.py.lock", "version = 1\n")
@@ -372,6 +387,7 @@ def test_invalid_pep723_metadata_and_lock(repo):
     assert any("invalid script lock TOML" in e for e in Audit(repo).run())
 
 
+@pytest.mark.requirement("VER-016")
 def test_private_key_header_redaction(repo):
     marker = "-----BEGIN " + "PRIVATE KEY-----"
     write(repo, "README.md", marker)
@@ -440,6 +456,7 @@ def result_record(base, execution="run-1"):
     }
 
 
+@pytest.mark.requirement("RESULT-006", "RESULT-007")
 def test_result_history_and_rename(history):
     repo, base, _ = history
     record = result_record(base)
@@ -475,6 +492,7 @@ def test_invalid_result_reference(history, field, value, error):
     assert any(error in e for e in Audit(repo).run(base))
 
 
+@pytest.mark.requirement("RESULT-003", "RESULT-004")
 def test_result_empty_datasets_and_duplicate_id(history):
     repo, base, _ = history
     record = result_record(base)
@@ -487,6 +505,7 @@ def test_result_empty_datasets_and_duplicate_id(history):
     assert any("duplicate execution_id" in e for e in Audit(repo).run(base))
 
 
+@pytest.mark.requirement("RESULT-007")
 def test_result_bytes_immutable(history):
     repo, base, _ = history
     path = "outputs/index/run.yaml"
@@ -498,12 +517,14 @@ def test_result_bytes_immutable(history):
     assert any("result index is immutable" in e for e in Audit(repo).run(recorded))
 
 
+@pytest.mark.requirement("VER-005")
 def test_change_missing_base(history):
     repo, _, _ = history
     assert any("historical commit unavailable" in e for e in Audit(repo).run("0" * 40))
     assert any("full Git commit" in e for e in Audit(repo).run(""))
 
 
+@pytest.mark.requirement("SNAP-015")
 def test_snapshot_change_and_evidence(history):
     repo, base, path = history
     data = snapshot_record()
@@ -526,6 +547,7 @@ def test_snapshot_change_and_evidence(history):
     assert any("metadata change needs evidence" in e for e in Audit(repo).run(verified))
 
 
+@pytest.mark.requirement("SNAP-019", "SNAP-020")
 def test_snapshot_removal_exception(history):
     repo, base, path = history
     (repo / path).unlink()
@@ -541,6 +563,7 @@ def test_snapshot_removal_exception(history):
     assert any("referenced Snapshot removal" in e for e in errors)
 
 
+@pytest.mark.requirement("SNAP-008", "SNAP-012", "SNAP-020")
 def test_members_and_lineage(history):
     repo, base, source = history
     path = "datasets/ds/snapshots/DERIVED.yaml"
@@ -570,6 +593,7 @@ def test_members_and_lineage(history):
 
 
 @pytest.mark.parametrize("name", ["../escape", "/absolute", "a/../b", "a//b"])
+@pytest.mark.requirement("SNAP-008")
 def test_manifest_paths(history, name):
     repo, base, path = history
     data = snapshot_record()
@@ -578,6 +602,7 @@ def test_manifest_paths(history, name):
     assert any("invalid member path" in e for e in Audit(repo).run(base))
 
 
+@pytest.mark.requirement("DEP-007")
 def test_dependency_valid_and_reverse(repo):
     add_pair(repo)
     write(repo, "libs/a.py", "import json\nfrom libs import b\n")
@@ -592,6 +617,7 @@ def test_dependency_valid_and_reverse(repo):
 
 
 @pytest.mark.parametrize("multi", [False, True])
+@pytest.mark.requirement("DEP-007")
 def test_dependency_cycles(repo, multi):
     write(repo, "libs/a/__init__.py", "from .. import b\n")
     write(repo, "libs/b.py", "from . import c\n" if multi else "import libs.a\n")
@@ -601,6 +627,7 @@ def test_dependency_cycles(repo, multi):
     assert any("Lib dependency cycle" in e for e in errors)
 
 
+@pytest.mark.requirement("DEP-007")
 def test_cross_framework_and_external_import(repo):
     add_pair(repo)
     data = {"id": "other", "description": "Fixture", "datasets": [], "references": []}
@@ -616,6 +643,7 @@ def test_cross_framework_and_external_import(repo):
     assert any("direct cross-Framework dependency" in e for e in Audit(repo).run())
 
 
+@pytest.mark.requirement("SNAP-009")
 def test_canonical_member_manifest(history):
     repo, base, _ = history
     path = "datasets/ds/snapshots/COLLECTION.yaml"
@@ -647,6 +675,7 @@ def test_canonical_member_manifest(history):
     )
 
 
+@pytest.mark.requirement("RESULT-006")
 def test_unreachable_historical_commit(history):
     repo, base, _ = history
     subprocess.run(
@@ -1218,3 +1247,411 @@ def test_missing_or_ambiguous_schema(repo, schema):
         ds["schema"] = schema
     dump(repo, "datasets/ds/dataset.yaml", ds)
     assert any("schema" in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("DATA-001")
+@pytest.mark.parametrize("value", [None, "", "   ", 1])
+def test_adjustment_missing_or_invalid(repo, value):
+    _, ds = add_pair(repo)
+    if value is None:
+        del ds["price_adjustment"]
+    else:
+        ds["price_adjustment"] = value
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    assert any("price_adjustment must" in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("DATA-002")
+@pytest.mark.parametrize("key", ["timestamp", "known_at"])
+@pytest.mark.parametrize("value", [None, "", "   ", 1])
+def test_availability_missing_or_invalid(repo, key, value):
+    _, ds = add_pair(repo)
+    if value is None:
+        del ds["availability"][key]
+    else:
+        ds["availability"][key] = value
+    dump(repo, "datasets/ds/dataset.yaml", ds)
+    assert any(f"availability.{key} must" in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("DEP-003")
+@pytest.mark.parametrize(
+    ("file", "content", "expected"),
+    [
+        ("pyproject.toml", "invalid", "invalid project TOML"),
+        ("pyproject.toml", "[project]\n", "missing project.name"),
+        ("pyproject.toml", '[project]\nname = ""\n', "missing project.name"),
+        ("uv.lock", "invalid", "invalid lock TOML"),
+        ("uv.lock", 'version = "1"\n', "missing integer lock version"),
+        ("uv.lock", "version = true\n", "missing integer lock version"),
+    ],
+)
+def test_framework_toml_validation(repo, file, content, expected):
+    add_pair(repo)
+    assert Audit(repo).run() == []
+    write(repo, f"frameworks/fw/{file}", content)
+    assert any(expected in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("RESULT-003")
+@pytest.mark.parametrize(
+    "path", ["outputs/index/nested/run.yaml", "outputs/index/run.json"]
+)
+def test_invalid_result_index_location(history, path):
+    repo, base, _ = history
+    dump(repo, path, result_record(base))
+    stage_tree(repo)
+    assert any(
+        "expected a flat formal result YAML index" in e for e in Audit(repo).run(base)
+    )
+
+
+@pytest.mark.requirement("RESULT-004")
+@pytest.mark.parametrize(
+    "field", ["asset", "git_commit", "execution_id", "command", "sha256"]
+)
+@pytest.mark.parametrize("missing", [False, True])
+def test_result_required_field(history, field, missing):
+    repo, base, _ = history
+    record = result_record(base)
+    if missing:
+        del record[field]
+    else:
+        record[field] = ""
+    dump(repo, "outputs/index/run.yaml", record)
+    stage_tree(repo)
+    assert any(f"{field} must be a nonempty string" in e for e in Audit(repo).run(base))
+
+
+@pytest.mark.requirement("RESULT-004")
+@pytest.mark.parametrize("value", [None, {}, "SNAP"])
+def test_result_dataset_list(history, value):
+    repo, base, _ = history
+    record = result_record(base)
+    record["datasets"] = value
+    dump(repo, "outputs/index/run.yaml", record)
+    stage_tree(repo)
+    assert any("datasets must be a list" in e for e in Audit(repo).run(base))
+
+
+@pytest.mark.requirement("RESULT-005")
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("asset", "../escape.py", "safe repository-relative"),
+        ("asset", "/scripts/example.py", "safe repository-relative"),
+        ("sha256", "g" * 64, "result sha256"),
+        ("sha256", "a" * 63, "result sha256"),
+    ],
+)
+def test_result_hash_and_safe_asset_path(history, field, value, expected):
+    repo, base, _ = history
+    record = result_record(base)
+    record[field] = value
+    dump(repo, "outputs/index/run.yaml", record)
+    stage_tree(repo)
+    assert any(expected in e for e in Audit(repo).run(base))
+
+
+@pytest.mark.requirement("RESULT-006")
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("git_commit", "main", "full Git commit"),
+        ("git_commit", "0" * 40, "historical commit unavailable"),
+        ("asset", "scripts/absent.py", "historical asset missing"),
+        ("datasets", [{"id": "ds", "snapshot": "ABSENT"}], "metadata file missing"),
+    ],
+)
+def test_result_pinned_reference_resolution(history, field, value, expected):
+    repo, base, _ = history
+    record = result_record(base)
+    record[field] = value
+    dump(repo, "outputs/index/run.yaml", record)
+    stage_tree(repo)
+    assert any(expected in e for e in Audit(repo).run(base))
+
+
+@pytest.mark.requirement("RESULT-007")
+def test_result_correction_preserves_original(history):
+    repo, base, _ = history
+    original = "outputs/index/run.yaml"
+    dump(repo, original, result_record(base))
+    recorded = commit_tree(repo)
+    before = (repo / original).read_bytes()
+    correction = result_record(base, "run-2")
+    correction["sha256"] = "c" * 64
+    dump(repo, "outputs/index/run-2.yaml", correction)
+    stage_tree(repo)
+    assert Audit(repo).run(recorded) == []
+    assert (repo / original).read_bytes() == before
+
+
+@pytest.mark.requirement("SNAP-002")
+@pytest.mark.parametrize(
+    ("filename", "ident", "expected"),
+    [
+        ("SNAP.yaml", "other", "snapshot id must match filename"),
+        ("bad id.yaml", "bad id", "invalid Snapshot ID"),
+        ("_bad.yaml", "_bad", "invalid Snapshot ID"),
+    ],
+)
+def test_snapshot_identity(repo, filename, ident, expected):
+    add_pair(repo)
+    dump(repo, f"datasets/ds/snapshots/{filename}", snapshot_record(ident))
+    assert any(expected in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("SNAP-003")
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("dataset_version", "dataset_version must"),
+        ("source_id", "source_id must"),
+        ("acquired_at", "acquired_at must"),
+        ("coverage", "coverage must be a mapping"),
+        ("sha256", "sha256 must"),
+        ("validation", "validation must be a mapping"),
+    ],
+)
+def test_snapshot_required_fields(repo, field, expected):
+    add_pair(repo)
+    data = snapshot_record()
+    del data[field]
+    dump(repo, "datasets/ds/snapshots/SNAP.yaml", data)
+    assert any(expected in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("SNAP-003")
+@pytest.mark.parametrize("value", ["2024-01-01", "2024-01-01T00:00:00", "invalid"])
+def test_snapshot_aware_acquisition(repo, value):
+    add_pair(repo)
+    data = snapshot_record()
+    data["acquired_at"] = value
+    dump(repo, "datasets/ds/snapshots/SNAP.yaml", data)
+    assert any("acquired_at must be a timezone-aware" in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("SNAP-004")
+@pytest.mark.parametrize("key", ["integrity", "point_in_time"])
+@pytest.mark.parametrize(
+    "value", ["passed", "failed", "unverified", "PASS", None, True]
+)
+def test_snapshot_validation_vocabulary(repo, key, value):
+    add_pair(repo)
+    data = snapshot_record()
+    if value is None:
+        del data["validation"][key]
+    else:
+        data["validation"][key] = value
+    dump(repo, "datasets/ds/snapshots/SNAP.yaml", data)
+    errors = Audit(repo).run()
+    if value in ("passed", "failed", "unverified"):
+        assert errors == []
+    else:
+        assert any(
+            f"validation.{key} must be passed, failed or unverified" in e
+            for e in errors
+        )
+
+
+@pytest.mark.requirement("SNAP-006")
+@pytest.mark.parametrize("value", [None, "a" * 63, "g" * 64, 42])
+def test_snapshot_invalid_hash(repo, value):
+    add_pair(repo)
+    data = snapshot_record()
+    if value is None:
+        del data["sha256"]
+    else:
+        data["sha256"] = value
+    dump(repo, "datasets/ds/snapshots/SNAP.yaml", data)
+    assert any("sha256 must be 64 hex digits" in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("SNAP-008")
+@pytest.mark.parametrize(
+    ("members", "expected"),
+    [
+        ([], "members must be a nonempty list"),
+        ({}, "members must be a nonempty list"),
+        (["file"], "invalid member path"),
+        ([{"path": "file", "sha256": "g" * 64}], "invalid member SHA-256"),
+        ([{"path": "file"}], "invalid member SHA-256"),
+    ],
+)
+def test_snapshot_invalid_member_records(history, members, expected):
+    repo, base, path = history
+    data = snapshot_record()
+    data["members"] = members
+    dump(repo, path, data)
+    assert any(expected in e for e in Audit(repo).run(base))
+
+
+def valid_lineage(base):
+    return {
+        "git_commit": base,
+        "upstream": [{"id": "ds", "snapshot": "SNAP"}],
+        "parameters": {},
+        "transformation": "Fixture transformation",
+    }
+
+
+@pytest.mark.requirement("SNAP-011")
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("git_commit", None, "full Git commit"),
+        ("parameters", None, "lineage.parameters must be a mapping"),
+        ("parameters", [], "lineage.parameters must be a mapping"),
+        ("transformation", None, "lineage.transformation must be nonempty"),
+        ("transformation", "", "lineage.transformation must be nonempty"),
+        ("upstream", None, "lineage.upstream must be a nonempty list"),
+        ("upstream", [], "lineage.upstream must be a nonempty list"),
+    ],
+)
+def test_lineage_required_fields(history, field, value, expected):
+    repo, base, _ = history
+    data = snapshot_record("DERIVED")
+    lineage = valid_lineage(base)
+    if value is None:
+        del lineage[field]
+    else:
+        lineage[field] = value
+    data["lineage"] = lineage
+    dump(repo, "datasets/ds/snapshots/DERIVED.yaml", data)
+    stage_tree(repo)
+    assert any(expected in e for e in Audit(repo).run(base))
+
+
+@pytest.mark.requirement("SNAP-011")
+def test_lineage_requires_mapping(history):
+    repo, base, _ = history
+    data = snapshot_record("DERIVED")
+    data["lineage"] = []
+    dump(repo, "datasets/ds/snapshots/DERIVED.yaml", data)
+    stage_tree(repo)
+    assert any("lineage must be a mapping" in e for e in Audit(repo).run(base))
+
+
+@pytest.mark.requirement("SNAP-012")
+@pytest.mark.parametrize(
+    "case", ["self", "duplicate", "missing_commit", "missing_snapshot"]
+)
+def test_lineage_rejects_unresolved_or_repeated_inputs(history, case):
+    repo, base, _ = history
+    data = snapshot_record("DERIVED")
+    lineage = valid_lineage(base)
+    input_record = lineage["upstream"][0]
+    if case == "self":
+        input_record["snapshot"] = "DERIVED"
+    elif case == "duplicate":
+        lineage["upstream"].append(input_record.copy())
+    elif case == "missing_commit":
+        input_record["git_commit"] = "0" * 40
+    else:
+        input_record["snapshot"] = "ABSENT"
+    expected = {
+        "self": "self or duplicate upstream",
+        "duplicate": "self or duplicate upstream",
+        "missing_commit": "historical commit unavailable",
+        "missing_snapshot": "metadata file missing",
+    }[case]
+    data["lineage"] = lineage
+    dump(repo, "datasets/ds/snapshots/DERIVED.yaml", data)
+    stage_tree(repo)
+    assert any(expected in e for e in Audit(repo).run(base))
+
+
+@pytest.mark.requirement("SNAP-016")
+def test_snapshot_other_metadata_correction(history):
+    repo, base, path = history
+    data = snapshot_record()
+    data["description"] = "Corrected description"
+    dump(repo, path, data)
+    assert any(
+        "metadata change needs evidence or reason" in e for e in Audit(repo).run(base)
+    )
+    data["change_reason"] = "First fixture correction"
+    dump(repo, path, data)
+    audit = Audit(repo)
+    assert audit.run(base) == []
+    assert any("verify metadata correction evidence" in e for e in audit.reviews)
+    recorded = commit_tree(repo)
+    data["description"] = "Second correction"
+    dump(repo, path, data)
+    assert any(
+        "metadata change needs evidence or reason" in e
+        for e in Audit(repo).run(recorded)
+    )
+    data["change_reason"] = "Second fixture correction"
+    dump(repo, path, data)
+    audit = Audit(repo)
+    assert audit.run(recorded) == []
+    assert any("verify metadata correction evidence" in e for e in audit.reviews)
+
+
+@pytest.mark.requirement("VER-001", "VER-003")
+@pytest.mark.parametrize("name", sorted(ROOT_FILES))
+def test_required_root_file_missing(repo, name):
+    (repo / name).unlink()
+    assert any(
+        name in e and "required regular file is missing" in e for e in Audit(repo).run()
+    )
+
+
+@pytest.mark.requirement("VER-002")
+def test_standalone_candidate_ignores_local_caches(repo):
+    for path in (
+        ".venv/ignored.txt",
+        ".pytest_cache/ignored.txt",
+        ".ruff_cache/ignored.txt",
+        "__pycache__/ignored.txt",
+        "outputs/local/ignored.txt",
+        "datasets/ds/raw/ignored.txt",
+        "datasets/ds/cache/ignored.txt",
+    ):
+        write(repo, path, "ignored")
+    add_pair(repo)
+    audit = Audit(repo)
+    assert audit.run() == []
+    assert not any(p.name == "ignored.txt" for p in audit.paths)
+
+
+@pytest.mark.requirement("VER-003")
+def test_tracked_file_missing(repo):
+    write(repo, "scripts/valid.py", "print(1)\n")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    commit_tree(repo)
+    (repo / "scripts/valid.py").unlink()
+    assert any(
+        "tracked regular file missing or unsupported" in e for e in Audit(repo).run()
+    )
+
+
+def run_checker(repo, *args):
+    checker = Path(__file__).resolve().parents[1] / "tools/check_repo.py"
+    return subprocess.run(
+        [sys.executable, str(checker), "--root", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+
+@pytest.mark.requirement("VER-004", "VER-005")
+def test_checker_actual_exit_and_base_status(history):
+    repo, base, _ = history
+    result = run_checker(repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Change Audit NOT RUN: no --base supplied" in result.stdout
+    result = run_checker(repo, "--base", base)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Repository Change Audit passed." in result.stdout
+    result = run_checker(repo, "--base", "0" * 40)
+    assert result.returncode != 0
+    assert "historical commit unavailable" in result.stdout
+    write(repo, "scripts/example.py", "def :")
+    result = run_checker(repo)
+    assert result.returncode != 0
+    assert "scripts/example.py: invalid Python source" in result.stdout
