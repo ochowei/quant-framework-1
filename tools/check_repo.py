@@ -660,7 +660,7 @@ class Audit:
         elif allowed_removals or removal_reason:
             self.error(self.root, "snapshot removal exception requires --base")
         audit_dependencies(self)
-        audit_specification_ids(self)
+        audit_specification_ids(self, integrity, base)
         return self.errors
 
 

@@ -239,7 +239,8 @@ def test_root_layout_and_ignored_paths(repo):
     ["specs/repository/example.md", "features/repository/example.feature"],
 )
 def test_optional_specification_roots(repo, path):
-    write(repo, path, "fixture")
+    content = specification_body("FIX-001") if path.endswith(".md") else "fixture"
+    write(repo, path, content)
     assert Audit(repo).run() == []
 
 
@@ -653,10 +654,20 @@ def test_unreachable_historical_commit(history):
 
 
 def specification_body(ident, title="Observable behavior", *, retired=False):
-    body = f"# Fixture\n\n## Requirements\n\n### {ident} — {title}\n\n"
+    body = (
+        "# Fixture\n\nSpec category: Repository\n\n"
+        "## Objective\n\nFixture objective.\n\n"
+        "## Scope\n\nFixture scope.\n\n"
+        f"## Requirements\n\n### {ident} — {title}\n\n"
+    )
     if retired:
         body += "Status: RETIRED\n\nReason: Fixture retirement.\n\n"
-    return body + "The fixture MUST satisfy its contract.\n"
+    else:
+        body += "The fixture MUST satisfy its contract.\n\n"
+    body += "## Acceptance Criteria\n\n"
+    if not retired:
+        body += f"- {ident}: Method: manual-review — Review fixture.\n"
+    return body
 
 
 @pytest.mark.requirement("SPEC-009")
@@ -681,7 +692,11 @@ def test_duplicate_requirement_in_one_file(repo):
     write(
         repo,
         path,
-        specification_body("FIX-001") + "\n### FIX-001 — Reused identity\n",
+        specification_body("FIX-001").replace(
+            "## Acceptance Criteria",
+            "### FIX-001 — Reused identity\n\n"
+            "The fixture MUST be valid.\n\n## Acceptance Criteria",
+        ),
     )
     assert any(
         "duplicate Requirement ID FIX-001" in error and path in error
@@ -715,13 +730,16 @@ def test_unique_requirements_ignore_references_and_examples(repo, request):
     write(
         repo,
         "specs/repository/second.md",
-        specification_body("FIX-002")
-        + "\nReferences FIX-001.\n"
-        + "\n````markdown\n## Acceptance Criteria\n"
-        + "```\n### FIX-001 — Example\n````\n"
-        + "\n~~~markdown\n### FIX-001 — Example\n~~~\n"
-        + "\n> ### FIX-001 — Quoted example\n"
-        + "\n## Acceptance Criteria\n### FIX-001 — Not a definition\n",
+        specification_body("FIX-002").replace(
+            "## Acceptance Criteria",
+            "\nReferences FIX-001.\n"
+            + "\n````markdown\n## Acceptance Criteria\n"
+            + "```\n### FIX-001 — Example\n````\n"
+            + "\n~~~markdown\n### FIX-001 — Example\n~~~\n"
+            + "\n> ### FIX-001 — Quoted example\n"
+            + "\n## Acceptance Criteria",
+        )
+        + "\n### FIX-001 — Not a definition\n",
     )
     write(repo, "docs/example.md", specification_body("FIX-001"))
     assert Audit(repo).run() == []
@@ -797,3 +815,100 @@ def accept_new_snapshot(snapshot_case):
 def preserve_original_manifest(snapshot_case):
     repo, _, path, original = snapshot_case
     assert (repo / path).read_bytes() == original
+
+
+@pytest.mark.requirement("SPEC-002", "SPEC-008", "SPEC-018", "SPEC-022")
+@pytest.mark.parametrize(
+    ("old", "new", "diagnostic"),
+    [
+        ("## Scope", "## Description", "missing required section: Scope"),
+        ("Spec category: Repository", "Spec category: Other", "invalid Spec category"),
+        ("### FIX-001", "### fix-001", "invalid Requirement heading"),
+        ("### FIX-001", "### FIX-000", "invalid Requirement heading"),
+        (
+            "- FIX-001: Method: manual-review — Review fixture.",
+            "",
+            "missing acceptance criterion for FIX-001",
+        ),
+        (
+            "- FIX-001: Method: manual-review — Review fixture.",
+            "- FIX-999: Method: manual-review — Review fixture.",
+            "unknown Requirement ID FIX-999",
+        ),
+        ("Method: manual-review", "Method: invented", "invalid acceptance criterion"),
+    ],
+)
+def test_specification_structure_rejects_invalid_contract(repo, old, new, diagnostic):
+    write(
+        repo,
+        "specs/repository/fixture.md",
+        specification_body("FIX-001").replace(old, new),
+    )
+    assert any(diagnostic in error for error in Audit(repo).run())
+
+
+@pytest.mark.requirement("SPEC-018", "SPEC-011")
+def test_retired_definition_without_active_criteria_is_valid(repo):
+    write(
+        repo, "specs/repository/retired.md", specification_body("FIX-001", retired=True)
+    )
+    assert Audit(repo).run() == []
+
+
+@pytest.mark.requirement("SPEC-011")
+def test_retired_definition_rejects_active_criterion(repo):
+    write(
+        repo,
+        "specs/repository/retired.md",
+        specification_body("FIX-001", retired=True)
+        + "- FIX-001: Method: manual-review — Review fixture.\n",
+    )
+    assert any("retired Requirement ID FIX-001" in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("SPEC-011")
+def test_retirement_requires_reason_and_valid_replacement(repo):
+    path = "specs/repository/retired.md"
+    body = specification_body("FIX-001", retired=True)
+    write(repo, path, body.replace("Reason: Fixture retirement.", "Reason:"))
+    assert any("retirement requires a reason" in e for e in Audit(repo).run())
+    write(
+        repo,
+        path,
+        body.replace(
+            "Reason: Fixture retirement.",
+            "Reason: Fixture retirement.\nReplaced-by: FIX-999",
+        ),
+    )
+    assert any("unknown replacement ID FIX-999" in e for e in Audit(repo).run())
+
+
+@pytest.mark.requirement("SPEC-010", "SPEC-011")
+def test_requirement_history_disallows_silent_deletion_or_reactivation(history):
+    repo, _, _ = history
+    path = "specs/repository/fixture.md"
+    write(repo, path, specification_body("FIX-001"))
+    before = commit_tree(repo)
+    (repo / path).unlink()
+    stage_tree(repo)
+    assert any("Requirement ID removed: FIX-001" in e for e in Audit(repo).run(before))
+    write(repo, path, specification_body("FIX-001", retired=True))
+    stage_tree(repo)
+    assert Audit(repo).run(before) == []
+    retired = commit_tree(repo)
+    write(repo, path, specification_body("FIX-001"))
+    assert any(
+        "retired Requirement ID reactivated: FIX-001" in e
+        for e in Audit(repo).run(retired)
+    )
+
+
+@pytest.mark.requirement("SPEC-010")
+def test_requirement_history_allows_stable_identity_move(history):
+    repo, _, _ = history
+    path = "specs/repository/fixture.md"
+    write(repo, path, specification_body("FIX-001"))
+    before = commit_tree(repo)
+    (repo / path).rename(repo / "specs/repository/renamed.md")
+    stage_tree(repo)
+    assert Audit(repo).run(before) == []
