@@ -1,0 +1,57 @@
+name: IP-06B acquisition
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ip06b-acquire.yml'
+      - 'docs/ip06b-study.md'
+
+permissions:
+  contents: read
+
+jobs:
+  acquire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: Acquire exact official response
+        shell: bash
+        run: |
+          set -euxo pipefail
+          out="$RUNNER_TEMP/ip06b-input"
+          mkdir -p "$out"
+          url='https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?fields=record_date,debt_held_public_amt,intragov_hold_amt,tot_pub_debt_out_amt&filter=record_date:gte:2024-01-01,record_date:lte:2024-01-31&sort=record_date&page%5Bsize%5D=100&format=json'
+          curl --fail --silent --show-error --location --max-time 45 --retry 1 "$url" -o "$out/source.json"
+          date -u +%Y-%m-%dT%H:%M:%SZ > "$out/acquired_at.txt"
+          uv run --locked python - "$out" <<'PY'
+          import base64
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          p = Path(sys.argv[1])
+          raw = (p / "source.json").read_bytes()
+          d = json.loads(raw)
+          rows = d["data"]
+          meta = d["meta"]
+          assert rows and len(rows) == meta["total-count"] == meta["count"]
+          assert not d["links"].get("next")
+          print("ACQUISITION_META", json.dumps({"acquired_at": (p / "acquired_at.txt").read_text().strip(), "sha256": hashlib.sha256(raw).hexdigest(), "count": len(rows), "first": rows[0]["record_date"], "last": rows[-1]["record_date"], "bytes": len(raw)}))
+          encoded = base64.b64encode(raw).decode("ascii")
+          for i in range(0, len(encoded), 120):
+              print("SOURCE_BASE64", encoded[i:i+120])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ip06b-source-response
+          path: ${{ runner.temp }}/ip06b-input/
+          if-no-files-found: warn
