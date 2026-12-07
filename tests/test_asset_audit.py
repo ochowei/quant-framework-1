@@ -233,6 +233,24 @@ def test_root_layout_and_ignored_paths(repo):
     assert any("AGENTS.md" in e for e in Audit(repo).run())
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["specs/repository/example.md", "features/repository/example.feature"],
+)
+def test_optional_specification_roots(repo, path):
+    write(repo, path, "fixture")
+    assert Audit(repo).run() == []
+
+
+@pytest.mark.parametrize("name", ["specs", "features"])
+def test_specification_root_must_be_directory(repo, name):
+    write(repo, name, "not a directory")
+    assert any(
+        name in error and "expected directory" in error
+        for error in Audit(repo).run()
+    )
+
+
 def test_symlink_ancestor_is_rejected(repo, tmp_path):
     outside = tmp_path.parent / "outside.txt"
     outside.write_text("test", encoding="utf-8")
