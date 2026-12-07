@@ -14,9 +14,11 @@ import yaml
 if __package__:
     from .repo_audit.dependencies import audit_dependencies
     from .repo_audit.integrity import Integrity
+    from .repo_audit.specifications import audit_specification_ids
 else:
     from repo_audit.dependencies import audit_dependencies
     from repo_audit.integrity import Integrity
+    from repo_audit.specifications import audit_specification_ids
 
 ID = re.compile(r"[a-z0-9][a-z0-9_-]*\Z")
 HASH = re.compile(r"[0-9a-fA-F]{64}\Z")
@@ -658,6 +660,7 @@ class Audit:
         elif allowed_removals or removal_reason:
             self.error(self.root, "snapshot removal exception requires --base")
         audit_dependencies(self)
+        audit_specification_ids(self)
         return self.errors
 
 

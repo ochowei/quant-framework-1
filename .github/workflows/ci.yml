@@ -29,8 +29,12 @@ jobs:
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: uv run --locked python tools/check_repo.py --base "$BASE_SHA"
+      - name: Verify BDD environment
+        run: |
+          uv run --locked python -c "import importlib.metadata as m; print('pytest', m.version('pytest')); print('pytest-bdd', m.version('pytest-bdd'))"
+          sha256sum uv.lock
       - name: Smoke tests
-        run: uv run --locked pytest
+        run: uv run --locked pytest --strict-markers --verify-pilot-scenarios
       - name: Ruff lint
         run: uv run --locked ruff check .
       - name: Ruff formatting
