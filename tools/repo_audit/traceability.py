@@ -182,7 +182,9 @@ def pytest_configure(config):
     framework = config.getoption("traceability_framework")
     repository = config.getoption("traceability_repository")
     root = Path(repository).resolve() if repository else config.rootpath.resolve()
-    config.addinivalue_line("markers", "requirement(*ids): formal Requirement references")
+    config.addinivalue_line(
+        "markers", "requirement(*ids): formal Requirement references"
+    )
     try:
         if framework is not None and (
             not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", framework)
@@ -269,7 +271,9 @@ def pytest_collection_modifyitems(config, items):
     except ImportError:
         scenario_wrapper_template_registry = {}
         if state["expected"]:
-            state["errors"].append("Framework Feature requires compatible locked pytest-bdd")
+            state["errors"].append(
+                "Framework Feature requires compatible locked pytest-bdd"
+            )
     for item in items:
         try:
             template = scenario_wrapper_template_registry.get(item.obj)

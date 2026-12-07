@@ -180,6 +180,7 @@ def test_general_guard_rejects_deselected_outline_row(tmp_path):
     report = json.loads((tmp_path / "trace.json").read_text())
     assert report["scenario_counts"] == {"expected": 2, "passed": 1}
 
+
 @pytest.mark.requirement("SPEC-019", "SPEC-020")
 @pytest.mark.parametrize("omit_row", [False, True])
 def test_framework_scope_verifies_local_scenarios(tmp_path, omit_row):
