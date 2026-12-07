@@ -1,0 +1,179 @@
+"""Integration tests for the repository-wide traceability gate."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+SPEC = """# Fixture
+
+Spec category: Repository
+
+## Objective
+
+Test traceability.
+
+## Scope
+
+Fixture.
+
+## Requirements
+
+### FIX-001 — Direct behavior
+
+The fixture MUST pass.
+
+### FIX-002 — Scenario behavior
+
+The fixture MUST pass.
+
+### FIX-003 — Human review
+
+The fixture MUST be reviewed.
+
+### FIX-004 — Retired identity
+
+Status: RETIRED
+
+Reason: Superseded.
+
+## Acceptance Criteria
+
+- FIX-001: Method: pytest — Verify direct behavior.
+- FIX-002: Method: gherkin — Verify scenario behavior.
+- FIX-003: Method: manual-review — Review actual evidence.
+"""
+
+FEATURE = """@FIX-002
+Feature: Multiple rows
+  Rule: Fixture
+    Scenario Outline: Value <value>
+      Given value <value>
+      Examples:
+        | value |
+        | one   |
+        | two   |
+"""
+BIND = """from pytest_bdd import given, scenario
+@scenario("features/repository/other.feature", "Value <value>")
+def test_rows():
+    pass
+@given("value one")
+@given("value two")
+def step():
+    pass
+"""
+
+
+def run_case(tmp_path, tests, feature=None, *, strict=False, extra_args=()):
+    (tmp_path / "conftest.py").write_text(
+        (ROOT / "tests/conftest.py").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    specs = tmp_path / "specs/repository"
+    specs.mkdir(parents=True)
+    (specs / "fixture.md").write_text(SPEC, encoding="utf-8")
+    if feature is not None:
+        folder = tmp_path / "features/repository"
+        folder.mkdir(parents=True)
+        (folder / "other.feature").write_text(feature, encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text(
+        "[pytest]\nmarkers =\n    requirement(*ids): formal Requirement references\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_fixture.py").write_text(tests, encoding="utf-8")
+    args = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "--strict-markers",
+        "--verify-scenarios",
+        "--traceability-report=trace.json",
+        *extra_args,
+    ]
+    if strict:
+        args.append("--require-complete-traceability")
+    result = subprocess.run(
+        args,
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    return result
+
+
+@pytest.mark.requirement("SPEC-019", "SPEC-020", "SPEC-022", "SPEC-024")
+def test_general_traceability_outline_and_metrics(tmp_path):
+    result = run_case(
+        tmp_path,
+        BIND + '\nimport pytest\n@pytest.mark.requirement("FIX-001")\ndef test_direct(): pass\n',
+        FEATURE,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads((tmp_path / "trace.json").read_text())
+    assert report["counts"] == {"A": 3, "T": 3, "E": 2, "V": 2}
+    assert report["requirements"]["FIX-003"]["criteria"][0]["status"] == "NOT_RUN"
+    assert report["scenario_counts"] == {"expected": 2, "passed": 2}
+
+
+@pytest.mark.requirement("SPEC-020", "SPEC-022")
+@pytest.mark.parametrize("ident", ["FIX-999", "FIX-004"])
+def test_reject_invalid_direct_reference(tmp_path, ident):
+    result = run_case(
+        tmp_path, f'import pytest\n@pytest.mark.requirement("{ident}")\ndef test_direct(): pass\n'
+    )
+    assert result.returncode != 0
+    assert ident in result.stdout + result.stderr
+
+
+@pytest.mark.requirement("SPEC-019", "SPEC-022")
+def test_reject_unknown_feature_reference(tmp_path):
+    result = run_case(tmp_path, BIND, FEATURE.replace("@FIX-002", "@FIX-999"))
+    assert result.returncode != 0
+    assert "FIX-999" in result.stdout + result.stderr
+
+
+@pytest.mark.requirement("SPEC-023", "SPEC-024")
+@pytest.mark.parametrize(
+    "body",
+    [
+        '@pytest.mark.skip(reason="fixture")\ndef test_direct(): pass',
+        '@pytest.mark.xfail(reason="fixture")\ndef test_direct(): assert False',
+        '@pytest.mark.xfail(reason="fixture")\ndef test_direct(): pass',
+        'def test_direct(): assert False',
+    ],
+)
+def test_nonpassing_test_never_counts_as_verified(tmp_path, body):
+    result = run_case(
+        tmp_path,
+        'import pytest\n@pytest.mark.requirement("FIX-001")\n' + body + "\n",
+    )
+    report = json.loads((tmp_path / "trace.json").read_text())
+    assert report["counts"]["V"] == 0
+    assert report["requirements"]["FIX-001"]["criteria"][0]["status"] != "PASS"
+    assert result.returncode != 0
+
+
+@pytest.mark.requirement("SPEC-018", "SPEC-022")
+def test_strict_traceability_rejects_unmapped_criterion(tmp_path):
+    result = run_case(tmp_path, "def test_ordinary(): pass\n", strict=True)
+    assert result.returncode != 0
+    report = json.loads((tmp_path / "trace.json").read_text())
+    assert report["counts"]["T"] == 1
+    assert report["requirements"]["FIX-001"]["criteria"][0]["mapped"] is False
+
+
+@pytest.mark.requirement("SPEC-019", "SPEC-023")
+def test_general_guard_rejects_deselected_outline_row(tmp_path):
+    result = run_case(tmp_path, BIND, FEATURE, extra_args=("-k", "one"))
+    assert result.returncode != 0
+    report = json.loads((tmp_path / "trace.json").read_text())
+    assert report["scenario_counts"] == {"expected": 2, "passed": 1}
