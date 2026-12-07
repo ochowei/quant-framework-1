@@ -146,7 +146,7 @@ def case_key(path, line, context, ids):
     return (path, line, tuple(sorted(context.items())), tuple(sorted(ids)))
 
 
-@pytest.hookimpl(optionalhook=True)
+@pytest.hookimpl(optionalhook=True, tryfirst=True)
 def pytest_bdd_apply_tag(tag, function):
     if REQUIREMENT_ID.fullmatch(tag):
         pytest.mark.requirement(tag)(function)
