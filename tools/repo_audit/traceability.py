@@ -206,7 +206,7 @@ def item_ids(item, bdd=False):
             raise ValueError(f"{item.nodeid}: invalid requirement marker")
         for ident in mark.args:
             if not isinstance(ident, str):
-                raise ValueError(f"{item.nodeid}: invalid Requirement reference {ident!r}")
+                raise TypeError(f"{item.nodeid}: invalid Requirement reference {ident!r}")
             ids.add(ident)
     if bdd:
         ids.update(mark.name for mark in item.iter_markers() if REQUIREMENT_ID.fullmatch(mark.name))
