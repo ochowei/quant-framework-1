@@ -1,5 +1,6 @@
 """Prove that missing bindings and undefined steps cannot pass the pilot gate."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,15 @@ def run_fixture(tmp_path, feature, test):
     source = Path(__file__).with_name("conftest.py")
     (tmp_path / "conftest.py").write_text(
         source.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    specs = tmp_path / "specs/repository"
+    specs.mkdir(parents=True)
+    (specs / "fixture.md").write_text(
+        "# Fixture\n\nSpec category: Repository\n\n"
+        "## Objective\n\nFixture.\n\n## Scope\n\nFixture.\n\n"
+        "## Requirements\n\n### SNAP-014 — Fixture\n\nThe fixture MUST pass.\n\n"
+        "## Acceptance Criteria\n\n- SNAP-014: Method: gherkin — Verify fixture.\n",
+        encoding="utf-8",
     )
     folder = tmp_path / "features/repository"
     folder.mkdir(parents=True)
@@ -25,9 +35,10 @@ def run_fixture(tmp_path, feature, test):
             "pytest",
             "-q",
             "--strict-markers",
-            "--verify-pilot-scenarios",
+            "--verify-scenarios",
         ],
         cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
         text=True,
         capture_output=True,
         timeout=30,
@@ -55,7 +66,7 @@ def fixture():
 """,
     )
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "Pilot Scenarios not collected or not started: Uncollected" in result.stdout
+    assert "Scenarios not collected or not started: Uncollected" in result.stdout
     assert "1 passed" in result.stdout
 
 
@@ -75,4 +86,4 @@ def test_undefined():
     )
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Step definition is not found" in result.stdout
-    assert "Pilot Scenarios without PASS: Undefined" in result.stdout
+    assert "Scenarios without PASS: Undefined" in result.stdout
