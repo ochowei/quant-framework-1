@@ -22,7 +22,7 @@ def framework_paths(root):
 
 
 def verify_frameworks(root, output):
-    output.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=False)
     result = []
     for framework in framework_paths(root):
         name = framework.name
@@ -37,9 +37,11 @@ def verify_frameworks(root, output):
             ["uv", "sync", "--locked"],
             [
                 "uv", "run", "--locked", "python", "-c",
-                "import sys; from pathlib import Path; "
-                "assert Path(sys.prefix).resolve() == Path(sys.argv[1]).resolve(); "
-                "print(sys.version, sys.prefix)",
+                (
+                    "import sys; from pathlib import Path; "
+                    "assert Path(sys.prefix).resolve() == Path(sys.argv[1]).resolve(); "
+                    "print(sys.version, sys.prefix)"
+                ),
                 str(environment),
             ],
             [
@@ -53,11 +55,11 @@ def verify_frameworks(root, output):
             ],
         ]
         status = "PASS"
-        for command in commands:
+        for index, command in enumerate(commands):
             print(f"Framework {name}: {command}", flush=True)
             code = subprocess.run(command, cwd=framework, env=env, check=False).returncode
             if code:
-                status = "FAIL"
+                status = "BLOCKED" if index < 2 else "FAIL"
                 break
         if status == "PASS" and not report.is_file():
             status = "UNVERIFIED"

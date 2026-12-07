@@ -9,6 +9,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import pytest
+
 from tools.repo_audit.paths import candidate_paths
 from tools.repo_audit.specifications import (
     REQUIREMENT_ID,
