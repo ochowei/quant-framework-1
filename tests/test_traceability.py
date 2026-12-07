@@ -70,7 +70,7 @@ def step():
 """
 
 
-def run_case(tmp_path, tests, feature=None, *, strict=False, extra_args=()):
+def run_case(tmp_path, tests, feature=None, *, strict=False, extra_args=(), feature_path="features/repository/other.feature"):
     (tmp_path / "conftest.py").write_text(
         (ROOT / "tests/conftest.py").read_text(encoding="utf-8"), encoding="utf-8"
     )
@@ -78,9 +78,9 @@ def run_case(tmp_path, tests, feature=None, *, strict=False, extra_args=()):
     specs.mkdir(parents=True)
     (specs / "fixture.md").write_text(SPEC, encoding="utf-8")
     if feature is not None:
-        folder = tmp_path / "features/repository"
-        folder.mkdir(parents=True)
-        (folder / "other.feature").write_text(feature, encoding="utf-8")
+        path = tmp_path / feature_path
+        path.parent.mkdir(parents=True)
+        path.write_text(feature, encoding="utf-8")
     (tmp_path / "pytest.ini").write_text(
         "[pytest]\nmarkers =\n    requirement(*ids): formal Requirement references\n",
         encoding="utf-8",
@@ -181,7 +181,7 @@ def test_general_guard_rejects_deselected_outline_row(tmp_path):
     assert report["scenario_counts"] == {"expected": 2, "passed": 1}
 
 
-@pytest.mark.requirement("SPEC-019", "SPEC-020")
+@pytest.mark.requirement("SPEC-019", "SPEC-020", "ARCH-030", "SPEC-014")
 @pytest.mark.parametrize("omit_row", [False, True])
 def test_framework_scope_verifies_local_scenarios(tmp_path, omit_row):
     root = tmp_path
@@ -231,3 +231,18 @@ def test_framework_scope_verifies_local_scenarios(tmp_path, omit_row):
     }, result.stdout + result.stderr + json.dumps(report, indent=2)
     assert report["framework"] == "fixture"
     assert result.returncode == (1 if omit_row else 0), result.stdout + result.stderr
+
+
+@pytest.mark.requirement("ARCH-030", "SPEC-014")
+def test_colocated_lib_feature_collection(tmp_path):
+    feature_path = "libs/fixture/features/local.feature"
+    result = run_case(
+        tmp_path,
+        BIND.replace("features/repository/other.feature", feature_path),
+        FEATURE,
+        feature_path=feature_path,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads((tmp_path / "trace.json").read_text())
+    assert report["scenario_counts"] == {"expected": 2, "passed": 2}
+    assert all(row["case"][0] == feature_path for row in report["scenarios"])
