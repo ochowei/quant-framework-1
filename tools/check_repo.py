@@ -56,7 +56,12 @@ ROOT_DIRS = {
     "docs",
     "outputs/index",
 }
-ROOT_ALLOWED = {Path(p).parts[0] for p in ROOT_FILES | ROOT_DIRS} | {".env.example"}
+OPTIONAL_ROOT_DIRS = {"specs", "features"}
+ROOT_ALLOWED = (
+    {Path(p).parts[0] for p in ROOT_FILES | ROOT_DIRS}
+    | OPTIONAL_ROOT_DIRS
+    | {".env.example"}
+)
 IGNORED_DIRS = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
 SECRET_RULES = {
     "private key header": re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"),
@@ -185,6 +190,12 @@ class Audit:
                 self.error(self.root / name, "required file must be Git-tracked")
         for name in sorted(ROOT_DIRS):
             self.required_dir(self.root / name)
+        for name in sorted(OPTIONAL_ROOT_DIRS):
+            path = self.root / name
+            if any(rel.parts[0] == name for rel in self.paths) and (
+                not path.is_dir() or path.is_symlink()
+            ):
+                self.error(path, "expected directory for optional root entry")
         # Check every ancestor before opening any candidate file.
         for rel in sorted(self.paths | {Path(p) for p in ROOT_FILES | ROOT_DIRS}):
             path = self.root / rel
