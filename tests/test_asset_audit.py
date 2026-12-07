@@ -1655,3 +1655,28 @@ def test_checker_actual_exit_and_base_status(history):
     result = run_checker(repo)
     assert result.returncode != 0
     assert "scripts/example.py: invalid Python source" in result.stdout
+
+@pytest.mark.requirement("DEP-007")
+@pytest.mark.parametrize("import_statement", ["import scripts.target", "from scripts import target"])
+@pytest.mark.parametrize("source_kind", ["framework", "script"])
+def test_forbidden_direct_script_dependency(repo, import_statement, source_kind):
+    add_pair(repo)
+    write(repo, "scripts/target.py", "VALUE = 1\n")
+    if source_kind == "framework":
+        path = "frameworks/fw/src/fw/__init__.py"
+        diagnostic = "forbidden Framework dependency on scripts.target"
+    else:
+        path = "scripts/source.py"
+        diagnostic = "forbidden Script dependency on scripts.target"
+    write(repo, path, import_statement + "\n")
+    errors = Audit(repo).run()
+    assert any(path in error and diagnostic in error for error in errors), errors
+
+
+@pytest.mark.requirement("DEP-007")
+def test_direct_script_cycle_is_rejected(repo):
+    write(repo, "scripts/first.py", "from scripts import second\n")
+    write(repo, "scripts/second.py", "from . import first\n")
+    errors = Audit(repo).run()
+    assert any("scripts/first.py" in e and "forbidden Script dependency" in e for e in errors)
+    assert any("scripts/second.py" in e and "forbidden Script dependency" in e for e in errors)
