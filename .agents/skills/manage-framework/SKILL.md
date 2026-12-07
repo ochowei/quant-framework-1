@@ -5,6 +5,10 @@ description: Create, update, rename or delete a research Framework in frameworks
 
 # manage-framework
 
+## Specification-driven workflow (migration)
+
+Inputs: requested Framework capability/lifecycle change, stable ID, affected callers, applicable requirements and authorization. Read specs/architecture.md, specs/specification-standard.md, specs/repository/asset.md, dependency.md and verification.md (under specs/repository/). For a public behavior change, use manage-spec first; add applicable Framework-local Spec, Feature and tests, and retain genuine Red/Green evidence. Run the Framework's own locked install and tests, not merely the root environment. Resolve conflicting dependencies through explicit interfaces or separate processes. Output: scoped PR, metadata/relationship changes, execution and validation evidence, limitations. Stop on unresolved independence, dependency, historical reference or approval problems. Existing add/update/delete instructions below remain effective.
+
 Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, relevant references and Git status before edits. Work on a branch, preserve unrelated changes, and never merge without authorization. Do not invent references, data, results or lockfiles. Do not publish private links, credentials or restricted data. After changes run `uv run --locked python tools/check_repo.py`, `uv run --locked pytest`, `uv run --locked ruff check .` and `uv run --locked ruff format --check .`. Report actual results. Submit every formal repository change through a PR (open one or update the existing PR for the task); do not commit directly to main or merge automatically. Read-only work needs no PR. If unable to submit a PR, report the blocker.
 
 ## Add

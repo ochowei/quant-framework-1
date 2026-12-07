@@ -5,6 +5,10 @@ description: Create, update, rename or delete a Dataset definition or register a
 
 # manage-dataset
 
+## Specification-driven workflow (migration)
+
+Inputs: requested definition/Snapshot operation, actual source, provenance, rights, semantic fields, affected assets and authorization. Read specs/specification-standard.md and specs/repository/{asset,dataset,snapshot,result,verification}.md. Use manage-spec for changed public data contracts. Establish actual acquisition and content integrity separately from point-in-time availability. Design applicable acceptance before new behavior; use Dataset-local Specs and shared Dataset Features/tests as appropriate. Output: definition or manifest, actual provenance/hash evidence, affected reference updates, PR and unresolved limitations. Stop on missing necessary data, unsafe storage, unclear rights or unapproved removal. Existing lifecycle instructions remain effective.
+
 Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, relevant references and Git status before edits. Work on a branch, preserve unrelated changes, and never merge without authorization. Do not invent references, data, results or lockfiles. Do not publish private links, credentials or restricted data. After changes run `uv run --locked python tools/check_repo.py`, `uv run --locked pytest`, `uv run --locked ruff check .` and `uv run --locked ruff format --check .`. Report actual results. Submit every formal repository change through a PR (open one or update the existing PR for the task); do not commit directly to main or merge automatically. Read-only work needs no PR. If unable to submit a PR, report the blocker.
 
 ## Add

@@ -5,6 +5,10 @@ description: Create, update, rename or delete a reusable Python module or packag
 
 # manage-lib
 
+## Specification-driven workflow (migration)
+
+Inputs: requested reusable capability, caller/API constraints, dependencies, existing implementation and authorized scope. Read specs/specification-standard.md and specs/repository/{asset,dependency,verification}.md. Inspect reuse candidates; use manage-spec for public contract changes. Define applicable acceptance and genuine Red/Green for new or corrected behavior. Use shared Lib Spec/Feature/tests, or co-locate for a justified complex Lib. Output: API/implementation, focused verification, caller/reference changes and PR evidence. Stop if the change introduces prohibited dependencies or expands scope. Existing lifecycle instructions remain effective.
+
 Read root AGENTS.md and docs/asset-contract.md first. Inspect the current tree, relevant references and Git status before edits. Work on a branch, preserve unrelated changes, and never merge without authorization. Do not invent references, data, results or lockfiles. Do not publish private links, credentials or restricted data. After changes run `uv run --locked python tools/check_repo.py`, `uv run --locked pytest`, `uv run --locked ruff check .` and `uv run --locked ruff format --check .`. Report actual results. Submit every formal repository change through a PR (open one or update the existing PR for the task); do not commit directly to main or merge automatically. Read-only work needs no PR. If unable to submit a PR, report the blocker.
 
 ## Add
