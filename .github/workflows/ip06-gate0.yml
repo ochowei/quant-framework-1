@@ -1,0 +1,34 @@
+name: IP-06A lifecycle acceptance
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ip06-gate0.yml'
+      - 'tests/ip06a_lifecycle.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: Execute isolated agent-authored lifecycle operations
+        run: bash tests/ip06a_lifecycle.sh 3b25e7fc7def23c3c33fa9773e6abb4e1ee5ecb0 "$RUNNER_TEMP/ip06a-evidence"
+      - name: Preserve synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ip06a-lifecycle-evidence
+          path: ${{ runner.temp }}/ip06a-evidence/
+          if-no-files-found: warn
