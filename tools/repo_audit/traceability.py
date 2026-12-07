@@ -10,6 +10,11 @@ from pathlib import Path
 
 import pytest
 
+from tools.repo_audit.evidence import (
+    criterion_key,
+    load_reviewed_evidence,
+    subject_commit,
+)
 from tools.repo_audit.paths import candidate_paths
 from tools.repo_audit.specifications import (
     REQUIREMENT_ID,
@@ -167,6 +172,9 @@ def pytest_addoption(parser):
     parser.addoption("--traceability-repository", default=None)
     parser.addoption("--traceability-framework", default=None)
     parser.addoption("--require-complete-traceability", action="store_true")
+    parser.addoption("--non-test-evidence", default=None)
+    parser.addoption("--reviewed-evidence-sha256", default=None)
+    parser.addoption("--require-complete-verification", action="store_true")
 
 
 def pytest_configure(config):
@@ -176,6 +184,9 @@ def pytest_configure(config):
             "verify_scenarios",
             "traceability_report",
             "require_complete_traceability",
+            "non_test_evidence",
+            "reviewed_evidence_sha256",
+            "require_complete_verification",
         )
     ):
         return
@@ -212,6 +223,15 @@ def pytest_configure(config):
                 labels[key] = name
     except (OSError, ValueError, KeyError, ImportError) as exc:
         raise pytest.UsageError(f"cannot load traceability inventory: {exc}") from exc
+    evidence_errors = []
+    initial_commit = None
+    if config.getoption("non_test_evidence") or config.getoption("reviewed_evidence_sha256"):
+        try:
+            if framework is not None:
+                raise ValueError("non-test evidence import requires root environment")
+            initial_commit = subject_commit(root)
+        except (OSError, ValueError) as exc:
+            evidence_errors.append(str(exc))
     config.stash[STATE] = {
         "root": root,
         "framework": framework,
@@ -222,7 +242,9 @@ def pytest_configure(config):
         "deferred": deferred,
         "items": {},
         "started": {},
-        "errors": [],
+        "errors": evidence_errors,
+        "initial_commit": initial_commit,
+        "non_test_evidence": {},
     }
 
 
@@ -390,9 +412,12 @@ def build_report(state):
                     status = "UNVERIFIED"
                 elif not incomplete and all(value == "PASS" for value in statuses):
                     status = "PASS"
-            results.append(
-                {**criterion, "mapped": mapped, "status": status, "nodes": matching}
-            )
+            row = {**criterion, "mapped": mapped, "status": status, "nodes": matching}
+            evidence = state["non_test_evidence"].get(criterion_key(criterion))
+            if evidence is not None:
+                row["status"] = evidence["status"]
+                row["evidence"] = evidence
+            results.append(row)
         report[ident] = {
             "definition": requirement,
             "criteria": results,
@@ -443,7 +468,26 @@ def pytest_sessionfinish(session, exitstatus):
     state = config.stash.get(STATE, None)
     if state is None:
         return
+    path = config.getoption("non_test_evidence")
+    pin = config.getoption("reviewed_evidence_sha256")
+    evidence_imported = False
+    if path or pin:
+        try:
+            if state["initial_commit"] is not None:
+                if not path:
+                    raise ValueError("non-test evidence manifest required")
+                state["non_test_evidence"] = load_reviewed_evidence(
+                    state["root"], path, pin, state["criteria"], state["initial_commit"]
+                )
+                evidence_imported = True
+        except (OSError, ValueError) as exc:
+            state["errors"].append(f"Non-test evidence rejected: {exc}")
     report = build_report(state)
+    report["non_test_evidence"] = {
+        "reviewed_manifest_sha256": pin if evidence_imported else None,
+        "imported_records": len(state["non_test_evidence"]),
+        "trust_boundary": "Explicit externally reviewed manifest digest; reviewer identity and semantic sufficiency are not authenticated by the tool.",
+    }
     commit = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=config.rootpath,
@@ -463,7 +507,8 @@ def pytest_sessionfinish(session, exitstatus):
     report["pytest_exit_before_gate"] = int(exitstatus)
     report["limitations"] = [
         "Structural mapping only; semantic sufficiency requires review.",
-        "Non-test criteria declare a method but have no actual evidence in this report.",
+        "Non-test criteria without accepted reviewed evidence remain NOT_RUN.",
+        "An approved digest binds evidence bytes, not independent proof of reviewer identity or semantic sufficiency.",
         "Multiple criteria with the same method and ID require explicit review; no guessed mapping.",
         "Reports are environment-specific; other environments and reviewed inapplicability are not included.",
     ]
@@ -486,6 +531,15 @@ def pytest_sessionfinish(session, exitstatus):
         report["counts"]["T"] != report["counts"]["A"]
     ):
         failures.append("Incomplete mandatory traceability")
+    failures.extend(
+        f"Non-test verification FAIL: {entry['requirement']} ({entry['method']})"
+        for entry in state["non_test_evidence"].values()
+        if entry["status"] == "FAIL"
+    )
+    if config.getoption("require_complete_verification") and (
+        report["counts"]["V"] != report["counts"]["A"]
+    ):
+        failures.append("Incomplete mandatory verification")
     report["gate_errors"] = failures
     terminal = config.pluginmanager.get_plugin("terminalreporter")
     if terminal:
