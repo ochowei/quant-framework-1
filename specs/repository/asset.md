@@ -141,6 +141,7 @@ Before creating a Framework, MUST confirm its purpose, stable ID, input/output a
 - ASSET-003: Method: pytest — Reject mismatched IDs and invalid characters.
 - ASSET-004: Method: pytest — Accept required metadata with no version; reject missing required fields.
 - ASSET-005: Method: pytest — Reject invalid entrypoint types or blank strings; allow omission for library-only assets.
+- ASSET-005: Method: manual-review — Inspect the actual Framework purpose and documented launch command from its root; confirm omission only for library-only Frameworks and refer to ASSET-006 for execution verification.
 - ASSET-006: Method: manual-review — Inspect an actual documented command and its execution evidence when applicable.
 - ASSET-007: Method: manual-review — Review the README against the actual package and environment.
 - ASSET-008: Method: pytest — Accept a definition without data or snapshots; reject missing metadata.
@@ -152,7 +153,7 @@ Before creating a Framework, MUST confirm its purpose, stable ID, input/output a
 - ASSET-014: Method: pytest — Accept supported module/package shapes; reject unsupported asset forms.
 - ASSET-015: Method: manual-review — Review reuse assessment, API documentation and applicable tests.
 - ASSET-016: Method: pytest — Accept a valid single-file Script; reject an unsupported Script asset shape.
-- ASSET-017: Method: manual-review — Check documented invocation and input/output semantics against actual execution.
+- ASSET-017: Method: manual-review — Check documented invocation, actual input Datasets, execution timing, parameters and outputs against execution evidence; record justified deviations from the recommended interface.
 - ASSET-018: Method: manual-review — Review import/path changes for hacks and use explicit interfaces instead.
 - ASSET-019: Method: pytest — Verify support files are not counted as assets.
 - ASSET-020: Method: pytest — Validate the list/map forms and reject dangling or malformed references.
@@ -163,8 +164,8 @@ Before creating a Framework, MUST confirm its purpose, stable ID, input/output a
 - ASSET-024: Method: manual-review — Review rename impacts and consistent current references without rewriting pinned history.
 - ASSET-025: Method: manual-review — Review caller and metadata changes, existing behavior, provenance and breaking-change disclosures.
 - ASSET-026: Method: manual-review — Review impact analysis and approval or resolved references prior to deletion.
-- ASSET-027: Method: manual-review — Compare requested scope with actual deletion and surviving references.
-- ASSET-028: Method: manual-review — Confirm original histories and other assets survive deletion, Git history is not rewritten, and external changes are authorized.
+- ASSET-027: Method: manual-review — Compare requested unused asset or approved migration target with actual deletion; confirm associated current reference keys or reverse links were removed and no active dangling references remain.
+- ASSET-028: Method: manual-review — Confirm original histories, callers, other assets, Snapshots, formal indexes and archives survive deletion; verify Git history preservation, no automatic remote deletion, and authorized external changes or reported external notes.
 - ASSET-029: Method: manual-review — Inspect the decision log and retained evidence for unresolved usage.
 - ASSET-030: Method: manual-review — Review creation inputs, asset classification and reuse assessment.
 
