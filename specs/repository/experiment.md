@@ -64,7 +64,7 @@ Before formal execution, MUST establish the intended method, actual asset and Sn
 
 ### EXP-012 — Actual Run provenance
 
-A formal Run MUST record the actual pinned conditions under ARCH-015, including exact code SHA, actual assets and Snapshots, parameters, command, environment, applicable seeds, verification rules and result location. Preservation is governed by RESULT-002.
+A formal Run MUST record the actual pinned conditions under ARCH-015, including exact code SHA, actual assets and Snapshots, parameters, command, environment, applicable seeds, verification rules and result location.
 
 ### EXP-013 — Execution independence
 
