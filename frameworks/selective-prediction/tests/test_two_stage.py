@@ -16,6 +16,50 @@ from selective_prediction.data import load_prices
 FEATURE = "../features/two-stage-selection.feature"
 
 
+@scenario(
+    FEATURE,
+    "An approved fine-tuned checkpoint stays distinct from its base model",
+)
+def test_approved_fine_tuned_checkpoint_identity():
+    pass
+
+
+@given(
+    "a pinned Chronos base and an explicitly approved fine-tuned checkpoint",
+    target_fixture="approved_primary_config",
+)
+def approved_primary_config():
+    return {
+        "model_id": "amazon/chronos-t5-large",
+        "revision": "a" * 40,
+        "samples": 30,
+        "approved_checkpoint": {
+            "model_id": "research/chronos-t5-large-approved",
+            "revision": "b" * 40,
+            "base_model_id": "amazon/chronos-t5-large",
+            "approval_reference": "approval-record-42",
+        },
+    }
+
+
+@when("the primary model source is resolved", target_fixture="approved_primary_source")
+def approved_primary_source(approved_primary_config):
+    return _two_stage().resolve_primary_source(approved_primary_config)
+
+
+@then(
+    "it records the checkpoint and base identity without exposing its approval reference"
+)
+def approved_source_is_explicit(approved_primary_source):
+    assert approved_primary_source["kind"] == "approved_fine_tuned"
+    assert approved_primary_source["fine_tuned"] is True
+    assert approved_primary_source["model_id"] == "research/chronos-t5-large-approved"
+    assert approved_primary_source["revision"] == "b" * 40
+    assert approved_primary_source["base_model_id"] == "amazon/chronos-t5-large"
+    assert approved_primary_source["approval_reference_present"] is True
+    assert "approval_reference" not in approved_primary_source
+
+
 def _two_stage():
     module_spec = importlib.util.find_spec("selective_prediction.two_stage")
     assert module_spec is not None, "Two-Stage behavior is not implemented"
