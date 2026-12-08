@@ -231,18 +231,29 @@ test "$fingerprint" = "$(git diff --cached --binary | sha256sum)"
 git diff --exit-code
 uv run --locked python - "$evidence/positive" <<'PY'
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 folder = Path(sys.argv[1])
 summary = json.loads((folder / "framework-summary.json").read_text())
-assert summary["status"] == "PASS" and len(summary["frameworks"]) == 2
+registered = {
+    path.parts[1]
+    for name in subprocess.check_output(
+        ["git", "ls-files", "-z", "frameworks/*/framework.yaml"], text=True
+    ).split("\0")
+    if len((path := Path(name)).parts) == 3
+}
+assert {"e3-plain", "e3-bdd"} <= registered
+assert summary["status"] == "PASS"
+assert sorted(row["framework"] for row in summary["frameworks"]) == sorted(registered)
+assert all(row["status"] == "PASS" for row in summary["frameworks"])
 plain = json.loads((folder / "e3-plain.json").read_text())
 bdd = json.loads((folder / "e3-bdd.json").read_text())
 assert plain["requirements"]["OPFIX-001"]["criteria"][0]["status"] == "PASS"
 assert bdd["requirements"]["OPFIX-002"]["criteria"][0]["status"] == "PASS"
 assert bdd["scenario_counts"] == {"expected": 2, "passed": 2}
-print("POSITIVE two locked independent Frameworks PASS; plain direct and BDD")
+print("POSITIVE all registered independent Frameworks PASS; plain and BDD fixtures verified")
 PY
 
 # manage-spec negative: a real duplicate identity is rejected, not committed.
