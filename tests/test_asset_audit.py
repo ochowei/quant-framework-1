@@ -1704,6 +1704,7 @@ def test_explicit_script_execution_coordination_is_not_an_import(repo):
     )
     assert Audit(repo).run() == []
 
+
 HISTORY_FEATURE = "../features/repository/formal-history.feature"
 
 
@@ -1789,7 +1790,9 @@ def unused_snapshot(history):
     return history
 
 
-@given("a registered Snapshot referenced by a formal result", target_fixture="removal_case")
+@given(
+    "a registered Snapshot referenced by a formal result", target_fixture="removal_case"
+)
 def referenced_snapshot(recorded_result):
     repo, _, recorded, _, snapshot, _ = recorded_result
     return repo, recorded, snapshot
