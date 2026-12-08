@@ -41,7 +41,7 @@ jobs:
           uv run --locked python -c "import importlib.metadata as m; print('pytest', m.version('pytest')); print('pytest-bdd', m.version('pytest-bdd'))"
           sha256sum uv.lock
       - name: Smoke tests and traceability
-        run: uv run --locked pytest --strict-markers --verify-scenarios --traceability-report="$RUNNER_TEMP/traceability.json"
+        run: uv run --locked pytest --strict-markers --verify-scenarios --require-complete-traceability --traceability-report="$RUNNER_TEMP/traceability.json"
       - name: Independent Framework verification
         run: uv run --locked python -m tools.repo_audit.framework_verification --output "$RUNNER_TEMP/framework-evidence"
       - name: Preserve Framework evidence

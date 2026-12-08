@@ -11,7 +11,7 @@ Use to execute an exploration, formal experiment or reproduction. Not an asset-d
 
 ## Required reading
 
-Read AGENTS.md, docs/asset-contract.md, specs/architecture.md, specs/specification-standard.md and specs/repository/{dataset,snapshot,experiment,result,dependency,verification,governance}.md. Read the applicable Experiment Spec/Definition and actual asset contracts. Effective legacy contracts remain in force during migration.
+Read AGENTS.md, docs/asset-contract.md, specs/architecture.md, specs/specification-standard.md and specs/repository/{dataset,snapshot,experiment,result,dependency,verification,governance}.md. Read the applicable Experiment Spec/Definition and actual asset contracts. The Specs govern formal execution after the authorized cutover; the contract index preserves historical provenance.
 
 ## Inputs
 

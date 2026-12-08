@@ -139,3 +139,7 @@ The preceding source map is the historical IP-07C record. The authorized SEM-04 
 | VER-007 | VER-018, VER-019 | Actual locked verification and pre-PR checker |
 
 For G05, the historical EXP-001–010 range covers active EXP-002–010 and replacements EXP-011–013. Other historical rows retain their exact source baseline and original meaning. No historical evidence is transferred automatically; review current criteria against the exact candidate. Legacy authority and final acceptance remain unchanged.
+
+## IP-07G authority transition
+
+The preceding text remains the historical migration record. After the authorized cutover merge, Specs are normative and the former asset contract is a navigation index. Preserve historical mappings and evidence, including unverified items. Capability-level migration acceptance requires complete mapping and applicable automated checks; it does not imply that every criterion passed.

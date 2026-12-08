@@ -2,7 +2,7 @@
 
 Spec category: Repository
 
-Migration status: MIGRATION_CANDIDATE (approved design, not final cutover)
+Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
 
 ## Objective
 
@@ -122,7 +122,7 @@ Automated checks MUST distinguish structure and reference validity from semantic
 
 ### SPEC-026 — Migration authority
 
-Until authorized final cutover, the existing AGENTS.md and asset contract MUST remain effective; candidate requirements may be validated for migration without claiming that the new architecture has taken effect.
+Until authorized final cutover, the existing AGENTS.md and asset contract MUST remain effective; candidate requirements may be validated without claiming early effectiveness. After the authorized cutover merge, Specs are the normative authority; AGENTS.md and Skills guide operation and the former asset contract is an index to Specs and historical provenance. Preserve the legacy obligations and approved exceptions.
 
 ### SPEC-027 — Shared normative authority
 
@@ -188,7 +188,7 @@ These examples are illustrative, not real requirement definitions or tests. Gher
 | Operating guidance | AGENTS.md; .agents/skills/<skill>/SKILL.md |
 | Informative and historical documentation | docs/ |
 
-The two optional root directories are specs/ and features/. They must be actual directories if represented in the candidate tree; unrelated root entries remain prohibited. Existing root pytest collection is tests/; Framework tests run in their own locked environments. Exact collection integration for co-located Lib tests, Gherkin and step definitions is subject to actual D/E verification; this standard does not claim that current pytest discovers them. No empty directories are required, no root experiments/ and no fifth asset type. New kebab-case names use lowercase words separated by hyphens. Existing stable asset IDs follow the asset contract.
+The two optional root directories are specs/ and features/. They must be actual directories if represented in the candidate tree; unrelated root entries remain prohibited. Existing root pytest collection is tests/; Framework tests run in their own locked environments. Verify actual collection of applicable co-located Lib tests, Gherkin and step definitions; directory placement alone is not collection evidence. No empty directories are required, no root experiments/ and no fifth asset type. New kebab-case names use lowercase words separated by hyphens. Existing stable asset IDs follow ASSET-003.
 
 ### Evidence semantics (informative elaboration of SPEC-023–SPEC-025)
 
@@ -212,7 +212,7 @@ Coverage uses a declared version, scope and evidence set. Let A be all applicabl
 | Verified Requirements | V / A |
 | Verification Pass Rate among executed requirements | V / E |
 
-Report counts and denominator, multiply by 100 for percentages. A zero denominator is not applicable (not 100%). Failed checks can count in E but never V. Missing or inconclusive evidence cannot count in V. A static mapping does not establish criterion sufficiency or execution; a Python code coverage percentage is different. Final migration requires 100% traceability for applicable mandatory requirements and actual passing necessary acceptance evidence. During migration, report gaps; do not silently suppress them.
+Report counts and denominator, multiply by 100 for percentages. A zero denominator is not applicable (not 100%). Failed checks can count in E but never V. Missing or inconclusive evidence cannot count in V. A static mapping does not establish criterion sufficiency or execution; a Python code coverage percentage is different. IP-07 migration acceptance requires 100% traceability for applicable mandatory requirements, passing applicable automated checks, actual representative capability and reproduction evidence, preservation of necessary contracts and history, and human approval of the cutover. Individual incomplete or unverified evidence remains reported as such; migration capability acceptance is not V=A or a declaration that all individual requirements passed. Actual future work remains subject to all applicable acceptance obligations.
 
 ## Acceptance Criteria
 
@@ -247,12 +247,12 @@ Report counts and denominator, multiply by 100 for percentages. A zero denominat
 - SPEC-025: Method: manual-review — Inspect audit outputs and limitations; review evidence and semantic completeness separately.
 - SPEC-026: Method: manual-review — Compare legacy requirements, candidate specs and migration status; confirm no premature authority change.
 
-The layout subset can be executed in B; complete parser, traceability audit, marker registration and behavior integration are not yet implemented. Criteria that depend on them remain pending until their actual verification in D/E/G.
+The parser, traceability audit, marker registration and behavior verification are implemented; their actual execution evidence and limitations determine verification status.
 
 ## Dependencies
 
 - [Repository Architecture Specification](architecture.md) provides informative design context; its authority and high-level obligations are referenced rather than redefined here. The architecture points to this standard for artifact and syntax details; the informational reference here is not a normative dependency back to it.
-- [Existing asset contract](../docs/asset-contract.md) and [AGENTS.md](../AGENTS.md) remain effective; only the approved root allowance is changed in this stage.
+- [AGENTS.md](../AGENTS.md) provides operating guidance; the [contract index](../docs/asset-contract.md) links domain Specs and historical provenance.
 - Approved decisions D03–D07, S1–S5, G01–G04 and G07 (2026-12-07); no private design locator is stored in Git.
 
 ## Non-goals

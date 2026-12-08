@@ -5,11 +5,11 @@ description: Audit repository structure, Framework and Dataset metadata, Snapsho
 
 # audit-repo
 
-## Specification and execution evidence (migration)
+## Specification and execution evidence
 
-Inputs: requested audit scope, exact candidate/base SHA where applicable, relevant Specs and actual evidence. Read specs/specification-standard.md and specs/repository/{verification,governance}.md as migration candidates; preserve legacy authority. Check specification structure, ID/history and criteria with the existing checker, and run the applicable locked test command with `--strict-markers --verify-scenarios --traceability-report=<authorized-temporary-path>`. A report contains structural T, executed E and verified V counts; non-test method declarations are not passing evidence. Use `--require-complete-traceability` for explicit completeness checks; normal migration CI still reports gaps. Record all actual gate outcomes and separate REVIEW, BLOCKED, NOT_RUN and UNVERIFIED items. Review relevant independent Framework environments, actual artifacts and methodological limits separately. Output: read-only findings with scope, evidence, status and blockers; do not fix anything or approve exceptions without separate authorization. Existing audit instructions remain effective.
+Inputs: requested audit scope, exact candidate/base SHA where applicable, relevant Specs and actual evidence. Read specs/specification-standard.md and specs/repository/{verification,governance}.md as the applicable contracts. Check specification structure, ID/history and criteria with the existing checker, and run the applicable locked test command with `--strict-markers --verify-scenarios --traceability-report=<authorized-temporary-path>`. A report contains structural T, executed E and verified V counts; non-test method declarations are not passing evidence. Use `--require-complete-traceability` for complete mapping checks; root CI checks mapping completeness and reports actual verification separately. Record all actual gate outcomes and separate REVIEW, BLOCKED, NOT_RUN and UNVERIFIED items. Review relevant independent Framework environments, actual artifacts and methodological limits separately. Output: read-only findings with scope, evidence, status and blockers; do not fix anything or approve exceptions without separate authorization. The operating commands below implement the applicable Specs.
 
-Read AGENTS.md and docs/asset-contract.md. From repository root run:
+Read AGENTS.md and the applicable Specs via docs/asset-contract.md. From repository root run:
 
 ```sh
 uv sync --locked

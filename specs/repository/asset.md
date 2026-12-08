@@ -2,7 +2,7 @@
 
 Spec category: Repository
 
-Migration status: MIGRATION_CANDIDATE (not final cutover)
+Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
 
 ## Objective
 
@@ -174,8 +174,8 @@ Criteria are acceptance obligations, not claims of execution. Existing checks an
 ## Dependencies
 
 - [Architecture](../architecture.md) and [Specification Standard](../specification-standard.md) define the shared architecture and syntax.
-- [AGENTS.md](../../AGENTS.md) and [asset contract](../../docs/asset-contract.md) remain effective during migration. Source mappings are maintained as historical migration evidence, not as a new requirement registry.
+- [AGENTS.md](../../AGENTS.md) provides operating guidance. The [contract index](../../docs/asset-contract.md) links the authoritative domain Specs; source mappings are historical evidence, not a second authority or registry.
 
 ## Non-goals
 
-No new research strategy, engine, tool selection or changes to protected historical records. No premature authority cutover.
+No new research strategy, engine, tool selection or changes to protected historical records.
