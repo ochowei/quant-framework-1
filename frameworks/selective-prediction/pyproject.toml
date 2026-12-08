@@ -8,12 +8,27 @@ dependencies = ["catboost==1.2.10", "numpy>=2,<3", "pandas>=2.2,<3", "scikit-lea
 [project.scripts]
 selective-prediction = "selective_prediction.cli:main"
 
+[project.optional-dependencies]
+two-stage = [
+  "chronos-forecasting==2.3.2",
+  "torch==2.7.1+cpu",
+  "transformers>=4.50,<5",
+]
+
 [dependency-groups]
 dev = ["pytest>=8,<10", "pytest-bdd>=9.0.1,<10"]
 
 [build-system]
 requires = ["hatchling==1.29.0"]
 build-backend = "hatchling.build"
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
