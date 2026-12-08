@@ -12,6 +12,7 @@ import yaml
 from pytest_bdd import given, parsers, scenario, then, when
 
 from selective_prediction.data import load_prices
+from selective_prediction.cli import parser as cli_parser
 
 
 FEATURE = "../features/two-stage-selection.feature"
@@ -280,6 +281,31 @@ def snapshot_pit_stays_unverified(snapshot_provenance):
     assert len(snapshot_provenance["input_digest"]) == 64
 
 
+@scenario(FEATURE, "The Two-Stage CLI exposes explicit Snapshot and config inputs")
+def test_two_stage_cli_contract():
+    pass
+
+
+@given("the registered daily Snapshot command inputs", target_fixture="two_stage_parser")
+def two_stage_parser():
+    return cli_parser()
+
+
+@when("the selective prediction command line is inspected", target_fixture="method_action")
+def method_action(two_stage_parser):
+    return next(action for action in two_stage_parser._actions if action.dest == "method")
+
+
+@then("the Two-Stage method and runtime options are available")
+def two_stage_method_options(two_stage_parser, method_action):
+    assert "two-stage" in method_action.choices
+    option_strings = {
+        option for action in two_stage_parser._actions for option in action.option_strings
+    }
+    assert "--config" in option_strings
+    assert "--device" in option_strings
+
+
 @pytest.mark.requirement("SP-019")
 def test_primary_source_requires_a_pinned_identity():
     api = _two_stage()
@@ -363,3 +389,13 @@ def test_selection_metrics_declare_distinct_coverage_denominators():
     assert metrics["m2_coverage_denominator"] == 3
     assert metrics["accepted"] == 2
     assert metrics["m2_coverage"] == pytest.approx(2 / 3)
+
+
+@pytest.mark.requirement("SP-025")
+def test_two_stage_cli_exposes_explicit_runtime_options():
+    cli = cli_parser()
+    method_action = next(action for action in cli._actions if action.dest == "method")
+    options = {option for action in cli._actions for option in action.option_strings}
+    assert "two-stage" in method_action.choices
+    assert "--config" in options
+    assert "--device" in options
