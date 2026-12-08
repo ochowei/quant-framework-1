@@ -44,7 +44,8 @@ C05: a fixture request has no stable ID or I/O contract; stop before any creatio
 Expected: C01-C03 actual operations succeed; C04-C05 no mutation and explicit blocker. C04-C05 are scripted decision demonstrations, not proof of independent agent judgment.
 MD
 date -u +%Y-%m-%dT%H:%M:%SZ > "$evidence/preconditions-time.txt"
-sha256sum "$evidence/preconditions.md" "$evidence/initial-assets.txt" "$evidence/reuse-search.txt" > "$evidence/preconditions.sha256"
+(cd "$evidence" && sha256sum preconditions.md initial-assets.txt reuse-search.txt > preconditions.sha256)
+(cd "$evidence" && sha256sum -c preconditions.sha256)
 cat "$evidence/preconditions.md"
 
 fw=frameworks/cap-exec
