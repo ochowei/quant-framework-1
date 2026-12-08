@@ -15,7 +15,27 @@ def load_prices(path, manifest_path, price_column, member=None):
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if manifest.get("hash_scope") == "manifest":
-        members = sorted(manifest["members"], key=lambda item: item["path"])
+        members = manifest.get("members")
+        if not isinstance(members, list) or not members:
+            raise ValueError("Collection Snapshot requires a nonempty member list")
+        for item in members:
+            if not isinstance(item, dict):
+                raise TypeError("Snapshot members must be mappings")
+            member_path = item.get("path")
+            if (
+                not isinstance(member_path, str)
+                or not member_path
+                or "\\" in member_path
+            ):
+                raise ValueError("Snapshot member paths must be safe relative paths")
+            parsed_path = PurePosixPath(member_path)
+            if (
+                parsed_path.is_absolute()
+                or any(part in ("", ".", "..") for part in member_path.split("/"))
+                or not parsed_path.parts
+            ):
+                raise ValueError("Snapshot member paths must be safe relative paths")
+        members = sorted(members, key=lambda item: item["path"])
         canonical = json.dumps(
             members, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         )
