@@ -254,3 +254,114 @@ def test_colocated_lib_feature_collection(tmp_path):
     report = json.loads((tmp_path / "trace.json").read_text())
     assert report["scenario_counts"] == {"expected": 2, "passed": 2}
     assert all(row["case"][0] == feature_path for row in report["scenarios"])
+
+
+@pytest.mark.requirement("SPEC-022", "SPEC-023", "SPEC-024")
+@pytest.mark.parametrize(
+    "defect",
+    [None, "missing", "failed", "commit", "attempt", "scope", "lock", "duplicate"],
+)
+def test_framework_runner_combines_candidate_traceability(
+    tmp_path, monkeypatch, defect
+):
+    import hashlib
+    from types import SimpleNamespace
+
+    from tools.repo_audit import framework_verification
+    from tools.repo_audit.traceability import load_inventory
+
+    framework = tmp_path / "frameworks/demo"
+    framework.mkdir(parents=True)
+    (framework / "framework.yaml").touch()
+    (tmp_path / "specs").mkdir()
+    (tmp_path / "specs/fixture.md").write_text(
+        SPEC.replace("Method: gherkin", "Method: pytest"), encoding="utf-8"
+    )
+    for directory in (tmp_path, framework):
+        (directory / "uv.lock").touch()
+    requirements, criteria, _ = load_inventory(tmp_path)
+    commit = "a" * 40
+    monkeypatch.setenv("QF_VERIFICATION_RUN", "123:1")
+    monkeypatch.setenv("QF_ROOT_TRACEABILITY_REPORT", str(tmp_path / "root.json"))
+    subject = {
+        "commit": commit,
+        "run": "123:1",
+        "lock_sha256": hashlib.sha256(b"").hexdigest(),
+        "pytest_exit_before_gate": 0,
+        "gate_errors": [],
+        "requirements": {
+            key: {"definition": rule, "criteria": criteria[key]}
+            for key, rule in requirements.items()
+            if not rule["retired"]
+        },
+    }
+    phases = {"setup": "passed", "call": "passed", "teardown": "passed"}
+
+    def test_report(scope, ident):
+        return {
+            **subject,
+            "framework": scope,
+            "tests": {
+                "tests/test_example.py::test_example": {
+                    "ids": [ident],
+                    "method": "pytest",
+                    "case": None,
+                    "phases": phases,
+                }
+            },
+        }
+
+    (tmp_path / "root.json").write_text(json.dumps(test_report(None, "FIX-001")))
+    output = tmp_path / "framework-evidence"
+    report = test_report("demo", "FIX-002")
+    if defect == "failed":
+        report["tests"]["tests/test_example.py::test_example"]["phases"] = {
+            **phases,
+            "call": "failed",
+        }
+        report["pytest_exit_before_gate"] = 1
+    elif defect == "commit":
+        report["commit"] = "b" * 40
+    elif defect == "attempt":
+        report["run"] = "123:0"
+    elif defect == "scope":
+        report["framework"] = "other"
+    elif defect == "lock":
+        report["lock_sha256"] = "c" * 64
+
+    def run(command, **kwargs):
+        if command[0] == "git":
+            return SimpleNamespace(
+                returncode=0,
+                stdout=str(
+                    tmp_path
+                    if "--show-toplevel" in command
+                    else ""
+                    if "status" in command
+                    else commit
+                ),
+            )
+        if "--verify-scenarios" in command and defect != "missing":
+            payload = json.dumps(report)
+            if defect == "duplicate":
+                payload = '{"framework":"other",' + payload[1:]
+            (output / "demo.json").write_text(payload)
+        return SimpleNamespace(
+            returncode=int("--verify-scenarios" in command and defect == "failed")
+        )
+
+    monkeypatch.setattr(framework_verification.subprocess, "run", run)
+    result = framework_verification.verify_frameworks(tmp_path, output)
+    assert result == int(defect is not None), (
+        "invalid Framework evidence must fail the shared gate"
+    )
+    combined = output / "combined-traceability.json"
+    assert combined.is_file(), "the shared gate must emit the combined result"
+    observed = json.loads(combined.read_text())
+    if defect is None:
+        assert observed["counts"] == {"A": 3, "T": 3, "E": 2, "V": 2}
+        assert observed["requirements"]["FIX-003"]["criteria"][0]["status"] == "NOT_RUN"
+    elif defect == "failed":
+        assert observed["counts"] == {"A": 3, "T": 3, "E": 2, "V": 1}
+    else:
+        assert observed["requirements"]["FIX-002"]["criteria"][0]["status"] == "NOT_RUN"

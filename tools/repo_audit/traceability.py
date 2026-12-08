@@ -1,6 +1,8 @@
 """Generate candidate traceability from actual pytest collection and execution."""
 
+import hashlib
 import json
+import os
 import platform
 import re
 import subprocess
@@ -369,10 +371,16 @@ def ratio(numerator, denominator):
     return 100 * numerator / denominator if denominator else None
 
 
+def lock_digest(directory):
+    path = directory / "uv.lock"
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
 def build_report(state):
     items = state["items"]
-    for entry in items.values():
+    for node, entry in items.items():
         entry["status"] = item_status(entry)
+        entry["scenario_started"] = node in state["started"]
     expected = state["expected"]
     collected = Counter(
         entry["case"] for entry in items.values() if entry["case"] is not None
@@ -507,6 +515,8 @@ def pytest_sessionfinish(session, exitstatus):
     )
     report["commit"] = commit.stdout.strip() if commit.returncode == 0 else None
     report["framework"] = state["framework"]
+    report["run"] = os.environ.get("QF_VERIFICATION_RUN")
+    report["lock_sha256"] = lock_digest(config.rootpath)
     report["scope"] = (
         f"candidate repository requirements; independent Framework {state['framework']}"
         if state["framework"]
