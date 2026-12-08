@@ -53,3 +53,9 @@ Feature: Two-stage Chronos reliability selection
     Given a byte verified registered daily Snapshot with unknown point in time availability
     When a Two-Stage exploration is run
     Then the output identifies the Snapshot and retains point in time status as unverified
+
+  @SP-025
+  Scenario: The Two-Stage CLI exposes explicit Snapshot and config inputs
+    Given the registered daily Snapshot command inputs
+    When the selective prediction command line is inspected
+    Then the Two-Stage method and runtime options are available
