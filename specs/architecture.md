@@ -36,7 +36,7 @@ A Lib MUST expose reusable program capabilities through a clear interface.
 
 ### ARCH-005 — Framework independence
 
-A Framework MUST be an independently usable research package with its own applicable dependencies, tests, configuration and entry point.
+A Framework MUST be an independently usable research package with its own applicable dependencies, tests, configuration and entry point. A Framework MUST NOT be a placeholder framework engine.
 
 ### ARCH-006 — Script responsibility
 
@@ -165,7 +165,7 @@ The repository MUST permit the specification, feature and test locations defined
 - ARCH-002: Method: static-audit — Confirm the four asset roots and no unauthorized fifth core asset type.
 - ARCH-003: Method: manual-review — Review the Dataset and Snapshot contracts for distinct definition, versions and content identity.
 - ARCH-004: Method: manual-review — Review a Lib's purpose, interface and callers; reusable algorithms and calculations are not independent experiment runs.
-- ARCH-005: Method: manual-review — Inspect the Framework contract and, where registered, independently validate its environment and applicable entry point.
+- ARCH-005: Method: manual-review — Inspect the Framework contract and actual research purpose to reject placeholder engines and, where registered, independently validate its environment and applicable entry point.
 - ARCH-006: Method: static-audit — Validate Script structure under the asset contract; review the actual execution interface separately.
 - ARCH-007: Method: manual-review — Review changes for unjustified abstraction, duplicate capability or inappropriate classification.
 - ARCH-008: Method: static-audit — Check recognized code dependencies against the direction rules; review dynamic, data and process interactions separately.
