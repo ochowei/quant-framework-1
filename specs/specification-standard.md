@@ -238,9 +238,12 @@ Report counts and denominator, multiply by 100 for percentages. A zero denominat
 - SPEC-019: Method: manual-review — Review Scenario tags and later verify resolved mappings, collection and execution in D/E.
 - SPEC-020: Method: manual-review — Review mapping conventions and later validate marker/tag integration using actual collected tests.
 - SPEC-021: Method: manual-review — Inspect criterion and execution evidence; mapping or a reviewer placeholder is not evidence of acceptance.
+- SPEC-021: Method: gherkin — Accept an exact reviewed synthetic evidence bundle and reject a bundle whose member hash differs.
 - SPEC-022: Method: static-audit — Validate generated mapping and unknown references with positive and negative cases in E.
 - SPEC-023: Method: manual-review — Review status and underlying evidence; verify the report does not convert skipped or absent work into success.
+- SPEC-023: Method: gherkin — Retain actual verification status; reject invalid evidence and do not hide a required failing test with reviewed inapplicability.
 - SPEC-024: Method: manual-review — Independently calculate metrics from sample evidence and compare counts; automated reporting belongs to E.
+- SPEC-024: Method: gherkin — Report verified coverage for an exact reviewed fixture and retain the denominator and failing test for a mixed applicable requirement.
 - SPEC-025: Method: manual-review — Inspect audit outputs and limitations; review evidence and semantic completeness separately.
 - SPEC-026: Method: manual-review — Compare legacy requirements, candidate specs and migration status; confirm no premature authority change.
 
