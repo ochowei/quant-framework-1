@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'preflight/**']
 
 permissions:
   contents: read
@@ -28,7 +28,14 @@ jobs:
       - name: Repository audit
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: uv run --locked python tools/check_repo.py --base "$BASE_SHA"
+          PREFLIGHT: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preflight/') }}
+        run: |
+          if [ "$PREFLIGHT" = "true" ]; then
+            BASE_SHA="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')"
+            git merge-base --is-ancestor "$BASE_SHA" HEAD
+          fi
+          printf 'Audit candidate: %s\nAudit base: %s\n' "$(git rev-parse HEAD)" "$BASE_SHA"
+          uv run --locked python tools/check_repo.py --base "$BASE_SHA"
       - name: Verify BDD environment
         run: |
           uv run --locked python -c "import importlib.metadata as m; print('pytest', m.version('pytest')); print('pytest-bdd', m.version('pytest-bdd'))"
