@@ -119,8 +119,14 @@ def audit_dependencies(audit):
                         f"direct cross-Framework dependency on {'.'.join(target)} "
                         f"at line {node.lineno}",
                     )
-                if source[0] == target[0] == "libs":
-                    edges.setdefault(source, {})[target] = (rel, node.lineno)
+                if source[0] in {"frameworks", "scripts"} and target[0] == "scripts":
+                    label = "Framework" if source[0] == "frameworks" else "Script"
+                    audit.error(
+                        audit.root / rel,
+                        f"forbidden {label} dependency on {'.'.join(target)} "
+                        f"at line {node.lineno}",
+                    )
+                edges.setdefault(source, {})[target] = (rel, node.lineno)
 
     # A back edge yields a concrete cycle with a source path and line per edge.
     visited = set()
@@ -139,8 +145,10 @@ def audit_dependencies(audit):
                     continue
                 reported.add(key)
                 chain = " -> ".join(".".join(item) for item in cycle)
+                label = "Lib" if all(item[0] == "libs" for item in cycle) else "Asset"
                 audit.error(
-                    audit.root / path, f"Lib dependency cycle: {chain} (line {line})"
+                    audit.root / path,
+                    f"{label} dependency cycle: {chain} (line {line})",
                 )
             else:
                 visit(target)
