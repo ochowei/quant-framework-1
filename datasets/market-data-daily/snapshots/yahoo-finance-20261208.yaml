@@ -1,0 +1,52 @@
+id: yahoo-finance-20261208
+dataset_version: '1.0'
+source_id: yahoo-finance
+acquired_at: '2026-12-08T07:58:45+00:00'
+coverage:
+  start: '1928-01-03'
+  end: '2026-12-07'
+sha256: 2db407dda0ff6369813ae8d8b6c6e4c21558393e8c3c05a66aa21ea58a4e69ac
+hash_scope: manifest
+validation:
+  integrity: passed
+  point_in_time: unverified
+validation_evidence: Verified 18 CSVs against the supplied manifest by SHA-256, row count, date bounds
+  and strictly increasing dates. The source manifest flags exchange-calendar coverage and discrepancies
+  for review.
+members:
+- path: etfs/EEM.csv
+  sha256: fe03e5cef4afd879997c803b024fea096d86e1cd3814c69938ec51db28d5213d
+- path: etfs/GLD.csv
+  sha256: d1b7c58b742fe2c0216af3fda103b7595ba552e34becdc29617b9f01d454d6e1
+- path: etfs/IWM.csv
+  sha256: 3418754fd5ab62ed830ec044f191480cb3ea25e1662c09cc89a8c8eff94d8243
+- path: etfs/QQQ.csv
+  sha256: 04ffba262b351e0824c41fb0e4308319ceb2b66f823d3ae21ae635a9d1908f74
+- path: etfs/SPY.csv
+  sha256: a761d15c5b1549db6907951b5f1e04dcda6352016b7f53594633f6c7001d8264
+- path: etfs/TLT.csv
+  sha256: 6bc18f1b3fe5287d1dd5d8f7508bead74749ab23b489cf3ee950bd2d1f11a239
+- path: indices/GSPC.csv
+  sha256: 06a9b45086e625dbbb7b9a180b7b1479dd06dabe1b9454c2939c0115a56c0c52
+- path: indices/HSI.csv
+  sha256: 430c61443583f8665bdc8b4510714afbbc4e2a90e03c20b72b3ee978e25f26f6
+- path: indices/IXIC.csv
+  sha256: 816dac9798040325fc91be247ace266814b33762c42d5cb4bf6a295c66a0769f
+- path: indices/N225.csv
+  sha256: fa23066fc9dcbbc42272037a55776389a44339b533c3552aa3ca9b565e2033d3
+- path: stocks/AAPL.csv
+  sha256: 96429bd3d91723b9482b84ead03c491b12ee9dd2c282b7130307fa48c9f6d05d
+- path: stocks/AMZN.csv
+  sha256: 4ba842fbd4809dbf07e7d3f3eb2a41ab2c6cfaa4a38b403f1122173d599ca46e
+- path: stocks/JNJ.csv
+  sha256: f2e49915aefa9e5830e1894e5ca12c1a71cb0ea757ff1437e239c4de42396bc4
+- path: stocks/JPM.csv
+  sha256: 7f79678458fd17adcd7d8c87cf20f8e333a4b9addb91a2963cb1ded842f21518
+- path: stocks/KO.csv
+  sha256: 1de9c6463e78f59baaf8fc7e6666a165be5a952d99bf66bd91b970335d9b6087
+- path: stocks/MSFT.csv
+  sha256: d25aa1aa1ead23327858ce27d69b3c85febd52d2760d534d4f913da5a1246d70
+- path: stocks/TSLA.csv
+  sha256: 6e28f797729440d040562ed5334bb38247f065d58ca1790bec1ea219aac62976
+- path: stocks/XOM.csv
+  sha256: f982532b73bd41860fbc5af001bec74f1ea864d4cf0fa9ea3538a8c5e9fc0cb5
