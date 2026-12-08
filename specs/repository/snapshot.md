@@ -44,7 +44,7 @@ By default the top-level SHA-256 MUST describe exact preserved file/archive byte
 
 ### SNAP-008 — Snapshot members
 
-For multi-file Snapshots record members as a nonempty list of mappings with unique safe relative path and sha256; hashes MUST identify each actual member.
+For multi-file Snapshots, members MUST be a nonempty list of mappings with a unique safe relative path and sha256 for every actual member. A single-file Snapshot MAY omit members. Actual member bytes are verified under SNAP-010.
 
 ### SNAP-009 — Canonical manifest digest
 
@@ -112,6 +112,7 @@ An approved removal MUST preserve historical Git objects and actual research evi
 - SNAP-006: Method: pytest — Reject missing or incorrectly formatted hashes.
 - SNAP-007: Method: data-validation — Hash the actual preserved input bytes and compare to the manifest.
 - SNAP-008: Method: pytest — Reject invalid, escaping or duplicate member paths and malformed member hashes.
+- SNAP-008: Method: manual-review — Determine whether the actual Snapshot contains multiple files and compare the complete member inventory with the declared nonempty list; verify actual member bytes under SNAP-010.
 - SNAP-009: Method: pytest — Compare known canonical manifest digest and reject a changed or invalid digest.
 - SNAP-010: Method: data-validation — Retrieve and hash the actual members against their declared digests.
 - SNAP-011: Method: pytest — Reject invalid lineage shapes, missing required fields or empty upstream.

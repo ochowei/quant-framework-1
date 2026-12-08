@@ -166,18 +166,22 @@ The repository MUST permit the specification, feature and test locations defined
 - ARCH-003: Method: manual-review — Review the Dataset and Snapshot contracts for distinct definition, versions and content identity.
 - ARCH-004: Method: manual-review — Review a Lib's purpose, interface and callers; reusable algorithms and calculations are not independent experiment runs.
 - ARCH-005: Method: manual-review — Inspect the Framework contract and actual research purpose to reject placeholder engines and, where registered, independently validate its environment and applicable entry point.
-- ARCH-006: Method: static-audit — Validate Script structure under the asset contract; review the actual execution interface separately.
+- ARCH-006: Method: static-audit — Validate Script structure under the asset contract.
+- ARCH-006: Method: manual-review — Review actual Script task or coordination responsibility and runnable execution interface under ASSET-016 and ASSET-017.
 - ARCH-007: Method: manual-review — Review changes for unjustified abstraction, duplicate capability or inappropriate classification.
-- ARCH-008: Method: static-audit — Check recognized code dependencies against the direction rules; review dynamic, data and process interactions separately.
-- ARCH-009: Method: static-audit — Reject recognized cross-asset cycles; inspect dynamic paths that the checker cannot establish.
+- ARCH-008: Method: static-audit — Check recognized code dependencies against the direction rules.
+- ARCH-008: Method: manual-review — Inspect actual dynamic dependencies, data lineage, process coordination, public interfaces and separation of conflicting environments under the direction rules.
+- ARCH-009: Method: static-audit — Reject recognized cross-asset cycles.
+- ARCH-009: Method: manual-review — Inspect actual dynamic code dependency paths for cross-asset cycles beyond static checker coverage.
 - ARCH-010: Method: manual-review — Review interfaces and method-specific restrictions before reuse or substitution.
 - ARCH-011: Method: manual-review — Review authority and conflicts using the specification standard and the migration map.
 - ARCH-012: Method: manual-review — Review the definition for method, asset selection and execution parameters; distinguish it from evidence of a run.
 - ARCH-013: Method: static-audit — Review unique execution IDs and formal result index references.
-- ARCH-014: Method: static-audit — Verify historical result indexes and new execution identities under Change Audit; review preserved result content.
+- ARCH-014: Method: static-audit — Verify historical result indexes and new execution identities under Change Audit.
+- ARCH-014: Method: manual-review — Compare actual Run identity with preserved Result bytes and verified history under the Result contract; confirm earlier formal results remain intact.
 - ARCH-015: Method: manual-review — Inspect a formal execution record against its definition, pinned references and evidence.
 - ARCH-016: Method: manual-review — Review evidence for repository compliance, asset behavior, methodological execution and independent reproduction separately.
-- ARCH-017: Method: manual-review — Inspect execution records for explicit verification status, actual evidence and limitations; absence of evidence cannot imply PASS.
+- ARCH-017: Method: manual-review — Inspect execution records for the acceptance basis, explicit verification status, actual evidence and limitations; verify research outcome is distinct from verification status and absence of evidence cannot imply PASS.
 - ARCH-018: Method: manual-review — Review the verification strategy and confirm applicable behavior scenarios are collected and executed once tooling is integrated.
 - ARCH-019: Method: manual-review — Inspect a change or experiment workflow for independent scope, contract resolution and reusable assets.
 - ARCH-020: Method: manual-review — Review a real development change for specification-first acceptance and genuine Red/Green evidence; characterize existing behavior rather than inventing Red.

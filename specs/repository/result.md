@@ -51,7 +51,8 @@ Register a formal index only for an actual preserved result with verified conten
 - RESULT-001: Method: pytest — Verify local output location and ignore policy.
 - RESULT-002: Method: manual-review — Retrieve actual result and evidence, verify hash and review safe storage/access without requiring private Git metadata.
 - RESULT-003: Method: pytest — Reject invalid index location or duplicate execution record.
-- RESULT-004: Method: pytest — Reject missing/invalid fields or non-list datasets; check empty list semantics in execution review.
+- RESULT-004: Method: pytest — Reject missing/invalid fields or non-list datasets.
+- RESULT-004: Method: manual-review — Compare the indexed Dataset and Snapshot entries with actual execution inputs; permit an empty list only when execution used no Dataset.
 - RESULT-005: Method: pytest — Reject malformed hash or unsafe asset path.
 - RESULT-006: Method: pytest — Reject invalid, missing or unreachable commit and unresolved asset/Snapshot paths; accept pinned historical paths after rename.
 - RESULT-007: Method: pytest — Reject edited bytes or removed historical index; accept a new uniquely identified correction.

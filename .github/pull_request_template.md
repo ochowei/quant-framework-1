@@ -16,7 +16,7 @@
 
 ## Verification
 
-<!-- Commands, exact candidate/base, environment, actual status, applicable Gherkin/pytest/manual verification. Distinguish implementation complete, verification complete and accepted. -->
+<!-- Pre-PR checker evidence (actual candidate/base SHA, time, command and output before opening this PR); then applicable Gherkin/pytest/manual verification, environment and actual status. Distinguish implementation complete, verification complete and accepted. -->
 
 ## Evidence
 

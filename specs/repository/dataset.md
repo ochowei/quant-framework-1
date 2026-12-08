@@ -52,8 +52,10 @@ Dataset ID/version changes MUST preserve historical Snapshot and pinned research
 
 ## Acceptance Criteria
 
-- DATA-001: Method: pytest — Reject missing or empty adjustment; inspect whether the sentinel is semantically appropriate.
-- DATA-002: Method: pytest — Reject missing or empty availability keys; review meanings, time zone and sentinel use.
+- DATA-001: Method: pytest — Reject missing or empty adjustment.
+- DATA-001: Method: manual-review — Compare adjustment convention and applicable split/dividend semantics against the actual data source; verify any sentinel is justified.
+- DATA-002: Method: pytest — Reject missing or empty availability keys.
+- DATA-002: Method: manual-review — Review actual observation/availability meanings, time zone, publication lag, revisions and sentinel use; retain unverified availability where evidence is missing.
 - DATA-003: Method: pytest — Reject missing, ambiguous, escaping, invalid or empty schema definitions.
 - DATA-004: Method: manual-review — Check sentinel against actual data and documented schema semantics.
 - DATA-005: Method: manual-review — Inspect sources and transformation logic for incompatible data and unrecorded substitution.
