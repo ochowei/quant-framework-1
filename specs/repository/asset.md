@@ -96,7 +96,7 @@ Framework and Dataset references MUST be lists of mappings in their metadata; li
 
 ### ASSET-021 — Reference fields
 
-Each reference MUST contain title and locator; type, relation and version MAY be present, and known type/relationship/version SHOULD be recorded. type obsidian requires vault.
+Each reference MUST contain title and locator and MUST record known type and relation. Unknown type or relation MAY be omitted; version MAY be present and a known version SHOULD be recorded. A reference with type obsidian MUST include vault.
 
 ### ASSET-022 — Reference paths
 
@@ -124,7 +124,7 @@ Only the requested unused asset or explicitly approved migration target MAY be r
 
 ### ASSET-028 — No cascading deletion
 
-Asset deletion MUST NOT automatically delete callers, Datasets, Snapshots, archives, formal result indexes or remote files. Report external notes needing updates rather than changing them without authorization.
+Asset deletion MUST NOT automatically delete callers, Datasets, Snapshots, archives, formal result indexes or remote files, and MUST NOT rewrite Git history. Report external notes needing updates rather than changing them without authorization.
 
 ### ASSET-029 — Uncertain deletion
 
@@ -157,13 +157,14 @@ Before creating a Framework, MUST confirm its purpose, stable ID, input/output a
 - ASSET-019: Method: pytest — Verify support files are not counted as assets.
 - ASSET-020: Method: pytest — Validate the list/map forms and reject dangling or malformed references.
 - ASSET-021: Method: pytest — Reject missing required fields and missing vault for an Obsidian reference; permit optional fields.
+- ASSET-021: Method: manual-review — Compare actual reference entries with their known source type and relationship; verify unknown fields are not fabricated and optional version is handled appropriately.
 - ASSET-022: Method: pytest — Reject absolute, escaping and nonexistent keys.
 - ASSET-023: Method: manual-review — Check sources and visibility before publication; verify references refer to real assets.
 - ASSET-024: Method: manual-review — Review rename impacts and consistent current references without rewriting pinned history.
 - ASSET-025: Method: manual-review — Review caller and metadata changes, existing behavior, provenance and breaking-change disclosures.
 - ASSET-026: Method: manual-review — Review impact analysis and approval or resolved references prior to deletion.
 - ASSET-027: Method: manual-review — Compare requested scope with actual deletion and surviving references.
-- ASSET-028: Method: manual-review — Confirm original histories and other assets survive deletion and external changes are authorized.
+- ASSET-028: Method: manual-review — Confirm original histories and other assets survive deletion, Git history is not rewritten, and external changes are authorized.
 - ASSET-029: Method: manual-review — Inspect the decision log and retained evidence for unresolved usage.
 - ASSET-030: Method: manual-review — Review creation inputs, asset classification and reuse assessment.
 
