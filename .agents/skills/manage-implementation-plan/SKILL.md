@@ -1,11 +1,11 @@
 ---
 name: manage-implementation-plan
-description: Create, update, review, refactor, or track implementation plans using the complete V1.3 plan document standard; preserve requirements, clarify work type and scope, align overview and detailed specifications, and verify execution evidence without executing the plan itself.
+description: Create, update, review, refactor, or track implementation plans using the complete V1.4 plan document standard; preserve requirements, clarify work type and scope, align overview and detailed specifications, and verify execution evidence without executing the plan itself.
 ---
 
 # 計畫文件架構規範 — IP-05 / IP-06 整合實作計畫
 
-文件設計 V1.3｜quant-framework-1｜2026-12-06
+文件設計 V1.4｜quant-framework-1｜2026-12-08
 
 目的：定義整合實作計畫應如何組織，讓人能快速理解方向，Coding Agent 能依明確工作規格執行，並以獨立紀錄追蹤實際成果。此文件描述文件架構；實際工作內容與驗收要求以整合實作計畫為準。
 
@@ -109,7 +109,7 @@ Out of Scope：本階段明確不做的事情。即使看似有幫助，也不�
 
 Acceptance Criteria：定義可客觀判定的完成條件，明示驗證對象、適用案例、品質門檻與證據；工具測試不可替代實際流程驗收。
 
-Deliverables：與主要工作性質對齊的成果，例如可重用工具、實際執行結果、驗收證據、程式、測試或文件。
+Deliverables：與主要工作性質對齊的成果，例如可重用工具、實際執行結果、驗收證據、程式、測試或文件。依 Governance Spec GOV-011/012 標示每類成果的保存位置及長期用途；計畫與階段進度預設放於外部計畫，PR 摘要放於 PR，暫時執行證據放於授權的 CI Artifact 或外部封存，必要證據須持久可存取。一次性工具不因屬於交付物而必須合併至 main。
 
 ### 要求類型
 
@@ -154,6 +154,8 @@ Decision Log：經使用者確認的範圍變更或設計決策。
 只有實際證據支持時才能標記 Completed。若規定要求 PR 合併及 main CI 通過，則 PR 尚未合併或 main CI 未通過時，不得標記完成。未執行、無法驗證或缺少資料的項目須如實標示，不可推定通過。
 
 ### 進度更新原則
+
+結案時依 GOV-012 檢查本次新增或受影響檔案的處置、必要歷史證據與相依引用；將結果摘要於既有 PR 或 Part 3，不另建逐條稽核報告。
 
 每次階段工作完成或狀態改變時更新執行紀錄；總覽只同步簡短狀態與下一步。不要將 PR URL、完整測試輸出、逐項錯誤及歷史紀錄複製到總覽。
 

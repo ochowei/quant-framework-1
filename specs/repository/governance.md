@@ -54,6 +54,14 @@ Plan maintenance MUST NOT authorize plan execution, expansion of scope or change
 
 Migration MUST preserve effective legacy authority per SPEC-026 without removing or weakening legacy rules. Final switch requires completed mapping, necessary evidence and human acceptance.
 
+### GOV-011 — Durable repository content
+
+Repository deliverables MUST have a durable engineering, operational or research-reproducibility purpose to remain on main. Keep formal Specs, reusable code, tests, operational documentation and protected research records in their applicable locations; name new reusable files by purpose rather than implementation-plan phase. Preserve existing protected identities. Store plan progress, decisions and temporary execution evidence in the authorized plan, PR, CI artifacts or appropriate external storage; retain necessary evidence at a durable, accessible location. Temporary remote execution tooling may live on a working branch without merging it into main.
+
+### GOV-012 — Deliverable disposition at completion
+
+Before submitting a formal PR and closing an implementation plan, MUST review added or affected files for temporary or obsolete deliverables. Remove them from the proposed current tree, consolidate them, or document their continuing purpose and any necessary exception. Preserve required evidence, update affected references, verify applicable behavior and follow all existing authorization and history-protection requirements. Do not delete protected records or rewrite history for cleanup.
+
 ## Acceptance Criteria
 
 - GOV-001: Method: manual-review — Review architecture changes and explicit approval for any excluded platform expansion.
@@ -66,6 +74,8 @@ Migration MUST preserve effective legacy authority per SPEC-026 without removing
 - GOV-008: Method: manual-review — Compare Skill blob with baseline; inspect plan against its three-part and six-field standard.
 - GOV-009: Method: manual-review — Review user approval and any scope decision before execution.
 - GOV-010: Method: manual-review — Inspect migration map, unresolved gaps, final acceptance and authority status.
+- GOV-011: Method: manual-review — Inspect the proposed deliverables and their purpose, naming, authorized storage and evidence retrievability; distinguish protected records from temporary work.
+- GOV-012: Method: manual-review — Review the PR and plan completion disposition, affected references and actual applicable verification; confirm necessary history and evidence are preserved.
 
 Criteria are acceptance obligations, not claims of execution. Existing checks and gaps are listed in the [migration map](../../docs/ip07c-contract-map.md). A mapped criterion does not itself establish PASS.
 
