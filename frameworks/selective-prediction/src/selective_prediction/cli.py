@@ -11,13 +11,14 @@ from pathlib import Path
 from .confidence import confidence
 from .data import load_prices
 from .evaluation import metrics, risk_coverage
+from .shmm import METHOD_IDS, ShmmSettings, evaluate_shmm, shmm
 from .vard import VardSettings, vard
 from .vard_strategy import strategy_metrics
 
 
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("method", choices=["confidence", "vard"])
+    cli.add_argument("method", choices=["confidence", "vard", "shmm"])
     cli.add_argument("--prices", type=Path, required=True)
     cli.add_argument("--manifest", type=Path, required=True)
     cli.add_argument("--member")
@@ -26,11 +27,24 @@ def parser():
     cli.add_argument("--start", type=date.fromisoformat, required=True)
     cli.add_argument("--end", type=date.fromisoformat, required=True)
     cli.add_argument("--output", type=Path, required=True)
-    cli.add_argument("--seed", type=int, default=42)
+    cli.add_argument("--seed", type=int)
     cli.add_argument("--quantile", type=float, default=0.9)
     cli.add_argument("--iterations", type=int, default=500)
     cli.add_argument("--ensembles", type=int, default=100)
     cli.add_argument("--threads", type=int, default=1)
+    cli.add_argument("--methods", nargs="+", choices=METHOD_IDS, default=METHOD_IDS)
+    cli.add_argument("--training-window", type=int, default=2000)
+    cli.add_argument("--test-window", type=int, default=50)
+    cli.add_argument("--hidden-states", type=int, default=5)
+    cli.add_argument("--observation-length", type=int, default=3)
+    cli.add_argument("--ambiguity-hidden-states", type=int, default=8)
+    cli.add_argument("--ambiguity-sequence-length", type=int, default=5)
+    cli.add_argument("--restarts", type=int, default=10)
+    cli.add_argument("--max-iter", type=int, default=100)
+    cli.add_argument("--rejection-bound", type=float, default=0.9)
+    cli.add_argument("--rr-visit-bound", type=float, default=0.1)
+    cli.add_argument("--rr-max-refinements", type=int, default=50)
+    cli.add_argument("--rr-approximation-depth", type=int, default=2)
     return cli
 
 
@@ -39,7 +53,7 @@ def main():
     args = cli.parse_args()
     if args.start > args.end or not args.instrument.strip():
         cli.error("Require start <= end and a nonempty instrument")
-    if not 0 <= args.quantile <= 1:
+    if args.method == "confidence" and not 0 <= args.quantile <= 1:
         cli.error("Quantile must be between zero and one")
     if args.method == "vard" and (
         not 1 <= args.ensembles <= args.iterations // 2 or args.threads < 1
@@ -55,23 +69,47 @@ def main():
     start, end = args.start.isoformat(), args.end.isoformat()
     if args.method == "confidence":
         settings = {
-            "seed": args.seed,
+            "seed": args.seed if args.seed is not None else 42,
             "quantile": args.quantile,
             "window": 756,
             "update_sessions": 126,
         }
         rows = confidence(
-            close, args.instrument, start, end, seed=args.seed, quantile=args.quantile
+            close,
+            args.instrument,
+            start,
+            end,
+            seed=settings["seed"],
+            quantile=args.quantile,
         )
-    else:
+    elif args.method == "vard":
         vard_settings = VardSettings(
-            seed=args.seed,
+            seed=args.seed if args.seed is not None else 42,
             iterations=args.iterations,
             ensembles=args.ensembles,
             threads=args.threads,
         )
         settings = asdict(vard_settings)
         rows = vard(close, args.instrument, start, end, vard_settings)
+    else:
+        shmm_settings = ShmmSettings(
+            training_window=args.training_window,
+            test_window=args.test_window,
+            hidden_states=args.hidden_states,
+            observation_length=args.observation_length,
+            ambiguity_hidden_states=args.ambiguity_hidden_states,
+            ambiguity_sequence_length=args.ambiguity_sequence_length,
+            restarts=args.restarts,
+            max_iter=args.max_iter,
+            rejection_bound=args.rejection_bound,
+            rr_visit_bound=args.rr_visit_bound,
+            rr_max_refinements=args.rr_max_refinements,
+            rr_approximation_depth=args.rr_approximation_depth,
+            seed=args.seed if args.seed is not None else 2011,
+            methods=tuple(args.methods),
+        )
+        settings = asdict(shmm_settings)
+        rows = shmm(close, args.instrument, start, end, shmm_settings)
     realized = rows.dropna(subset=["actual"])
     if args.method == "confidence":
         positive = realized["prediction"].eq(1)
@@ -80,7 +118,7 @@ def main():
         evaluation["ex_post_risk_coverage"] = risk_coverage(
             correct, realized["confidence"]
         )
-    else:
+    elif args.method == "vard":
         positive = realized["prediction"].lt(0)
         correct = positive.eq(realized["actual"].lt(0))
         evaluation = {}
@@ -90,6 +128,8 @@ def main():
             evaluation[variant]["candidate_retention"] = (
                 float(accepted.sum() / positive.sum()) if positive.any() else None
             )
+    else:
+        evaluation = evaluate_shmm(rows)
     metadata = {
         "mode": "exploration",
         "method": args.method,
@@ -112,6 +152,26 @@ def main():
             )
         },
     }
+    if args.method == "shmm":
+        metadata["method_status"] = {}
+        for method, group in rows.groupby("method", sort=False):
+            reasons = sorted(
+                {
+                    str(reason)
+                    for reason in group["abstention_reason"].dropna()
+                    if str(reason)
+                }
+            )
+            metadata["method_status"][method] = {
+                "status": (
+                    "abstained"
+                    if group["prediction"].isna().all()
+                    else "partial_abstention"
+                    if reasons
+                    else "complete"
+                ),
+                "abstention_reasons": reasons,
+            }
     args.output.mkdir(parents=True, exist_ok=False)
     rows.to_csv(args.output / "predictions.csv", index=False)
     (args.output / "evaluation.json").write_text(

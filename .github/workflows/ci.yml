@@ -44,25 +44,32 @@ jobs:
           uv run --locked python -c "import importlib.metadata as m; print('pytest', m.version('pytest')); print('pytest-bdd', m.version('pytest-bdd'))"
           sha256sum uv.lock
       - name: Smoke tests and traceability
-        run: uv run --locked pytest --strict-markers --verify-scenarios --traceability-report="$RUNNER_TEMP/traceability.json"
+        run: |
+          set -o pipefail
+          uv run --locked pytest --strict-markers --verify-scenarios --traceability-report="$RUNNER_TEMP/traceability.json" 2>&1 | tee "$RUNNER_TEMP/root-pytest.log"
       - name: Independent Framework verification and combined traceability
         if: ${{ !cancelled() && steps.bdd.outcome == 'success' }}
         run: |
+          set -o pipefail
           export QF_ROOT_TRACEABILITY_REPORT="$RUNNER_TEMP/traceability.json"
-          uv run --locked python -m tools.repo_audit.framework_verification --output "$RUNNER_TEMP/framework-evidence"
+          uv run --locked python -m tools.repo_audit.framework_verification --output "$RUNNER_TEMP/framework-evidence" 2>&1 | tee "$RUNNER_TEMP/framework-verification.log"
       - name: Preserve Framework evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: framework-verification
-          path: ${{ runner.temp }}/framework-evidence/
+          path: |
+            ${{ runner.temp }}/framework-evidence/
+            ${{ runner.temp }}/framework-verification.log
           if-no-files-found: warn
       - name: Preserve traceability evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: requirement-traceability
-          path: ${{ runner.temp }}/traceability.json
+          path: |
+            ${{ runner.temp }}/traceability.json
+            ${{ runner.temp }}/root-pytest.log
           if-no-files-found: warn
       - name: Ruff lint
         run: uv run --locked ruff check .
