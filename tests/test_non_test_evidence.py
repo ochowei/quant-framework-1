@@ -302,6 +302,7 @@ def test_zero_applicable_requirements_not_a_complete_verification(evidence_case)
     assert all(value is None for value in report["coverage_percent"].values())
     assert "No applicable mandatory requirements" in result.stdout
 
+
 EVIDENCE_FEATURE = "../features/repository/reviewed-evidence.feature"
 
 
@@ -315,7 +316,9 @@ def test_bdd_reject_changed_member():
     pass
 
 
-@scenario(EVIDENCE_FEATURE, "Keep a required failing test despite reviewed inapplicability")
+@scenario(
+    EVIDENCE_FEATURE, "Keep a required failing test despite reviewed inapplicability"
+)
 def test_bdd_mixed_failure():
     pass
 
