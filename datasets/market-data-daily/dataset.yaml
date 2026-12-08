@@ -1,33 +1,41 @@
 id: market-data-daily
-version: '1.0'
+version: '1.1'
 description: Daily historical OHLCV for selected equity indices, ETFs, stocks, and crypto spot pairs.
 frequency: 1d
-timezone: Exchange-local session dates for Yahoo Finance and UTC calendar dates for Binance Spot.
+timezone: Exchange-local session dates for Yahoo Finance, Asia/Seoul for the KRX cache, and UTC for Binance Spot.
 format: CSV, one file per instrument
 price_adjustment: >-
   Yahoo Finance OHLC follows Yahoo's historical split-adjustment conventions with
   yfinance auto_adjust=False. Adj Close is Yahoo's separately adjusted series.
   Binance Spot OHLCV is unadjusted and prices are quoted in USDT.
+  The KRX cache supplies KOSPI 200 index levels. Its adjustment convention is unknown.
 availability:
   timestamp: >-
-    Date is the exchange session date for Yahoo Finance and the UTC candle opening
-    date for Binance Spot.
+    Date is the exchange session date for Yahoo Finance and the KRX cache, and
+    the UTC candle opening date for Binance Spot.
   known_at: unknown
 schema:
   fields:
     Date: ISO date in the source convention described above
-    Open: Decimal price in the instrument's quote currency
-    High: Decimal price in the instrument's quote currency
-    Low: Decimal price in the instrument's quote currency
-    Close: Decimal price in the instrument's quote currency
-    Volume: Yahoo Finance reported volume or Binance Spot base asset quantity
-    Adj Close: Yahoo Finance adjusted closing price, absent in Binance Spot files
-    Dividends: Yahoo Finance reported dividend amount, absent in Binance Spot files
-    Stock Splits: Yahoo Finance reported split ratio, absent in Binance Spot files
+    Open: Decimal opening price or index level, nullable in the KRX cache
+    High: Decimal high price or index level, nullable in the KRX cache
+    Low: Decimal low price or index level, nullable in the KRX cache
+    Close: Decimal closing price or index level
+    Volume: Yahoo Finance reported volume, Binance Spot base asset quantity, or nullable KRX cache volume
+    Adj Close: Yahoo Finance adjusted closing price, Yahoo Finance only
+    Dividends: Yahoo Finance reported dividend amount, Yahoo Finance only
+    Stock Splits: Yahoo Finance reported split ratio, Yahoo Finance only
+    Amount: Nullable source-reported trading amount, KRX cache only
+    MarCap: Nullable source-reported market capitalization, KRX cache only
+    UpDown: Nullable source-reported movement code, KRX cache only
+    Comp: Nullable source-reported index change value, KRX cache only
+    Change: Nullable source-reported rate of change, KRX cache only
 sources:
   - id: yahoo-finance
     provider: Yahoo Finance via yfinance
   - id: binance-spot
     provider: Binance Spot API daily klines
+  - id: finance-data-krx
+    provider: FinanceData KRX-derived index cache
 frameworks: []
 references: []
