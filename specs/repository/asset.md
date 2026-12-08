@@ -72,7 +72,7 @@ A Lib MUST be a .py module or a package directory with __init__.py under libs/.
 
 ### ASSET-015 — Lib interface
 
-A new Lib MUST expose a clear API with docstrings and focused tests; check existing functionality before creating a new Lib.
+Before creating a new Lib, maintainers MUST check existing functionality; a new Lib MUST expose a clear API with docstrings and focused tests.
 
 ### ASSET-016 — Script structure
 
@@ -116,7 +116,7 @@ When updating or renaming an asset, maintainers MUST keep applicable callers, pa
 
 ### ASSET-026 — Deletion impact
 
-Before deletion, inspect active and historical imports, callers, metadata, references, docs, formal indexes and applicable derived lineage. MUST resolve live dependencies or obtain explicit approved migration before removing an asset.
+Before deletion, maintainers MUST inspect active and historical imports, callers, metadata, references, docs, formal indexes and applicable derived lineage. MUST resolve live dependencies or obtain explicit approved migration before removing an asset.
 
 ### ASSET-027 — Deletion scope
 

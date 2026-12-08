@@ -1,0 +1,43 @@
+name: IP-07E4c isolated capability verification
+
+on:
+  push:
+    branches: [main, 'preflight/**']
+    paths:
+      - 'tests/ip07e4c_capabilities.sh'
+      - '.github/workflows/ip07e4c-capabilities.yml'
+  pull_request:
+    paths:
+      - 'tests/ip07e4c_capabilities.sh'
+      - '.github/workflows/ip07e4c-capabilities.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: Isolated capability exercise
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/capability-evidence"
+          bash tests/ip07e4c_capabilities.sh "$RUNNER_TEMP/capability-evidence" | tee "$RUNNER_TEMP/capability-evidence/operations.log"
+      - name: Preserve capability evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e4c-capability-evidence
+          path: ${{ runner.temp }}/capability-evidence/
+          if-no-files-found: error

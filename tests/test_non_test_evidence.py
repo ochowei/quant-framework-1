@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from pytest_bdd import given, scenario, then, when
 
 ROOT = Path(__file__).resolve().parents[1]
 METHODS = ("manual-review", "static-audit", "data-validation", "reproduction")
@@ -300,3 +301,81 @@ def test_zero_applicable_requirements_not_a_complete_verification(evidence_case)
     assert report["counts"] == {"A": 0, "T": 0, "E": 0, "V": 0}
     assert all(value is None for value in report["coverage_percent"].values())
     assert "No applicable mandatory requirements" in result.stdout
+
+
+EVIDENCE_FEATURE = "../features/repository/reviewed-evidence.feature"
+
+
+@scenario(EVIDENCE_FEATURE, "Accept exact reviewed synthetic evidence")
+def test_bdd_exact_reviewed_bundle():
+    pass
+
+
+@scenario(EVIDENCE_FEATURE, "Reject a changed evidence member")
+def test_bdd_reject_changed_member():
+    pass
+
+
+@scenario(
+    EVIDENCE_FEATURE, "Keep a required failing test despite reviewed inapplicability"
+)
+def test_bdd_mixed_failure():
+    pass
+
+
+@given("a synthetic reviewed evidence bundle", target_fixture="reviewed_bundle")
+def reviewed_bundle(evidence_case):
+    return evidence_case
+
+
+@when("the exact bundle is imported", target_fixture="import_outcome")
+def import_exact_bundle(reviewed_bundle):
+    return run_import(reviewed_bundle, strict=True)
+
+
+@then("the fixture verification is complete")
+def complete_fixture_verification(import_outcome):
+    result, report = import_outcome
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert report["counts"] == {"A": 4, "T": 4, "E": 4, "V": 4}
+    for row in report["requirements"].values():
+        criterion = row["criteria"][0]
+        assert criterion["status"] == "PASS"
+        assert criterion["evidence"]["verification_id"].startswith("fixture-")
+    assert report["non_test_evidence"]["reviewed_manifest_sha256"]
+
+
+@when("an evidence member changes before import", target_fixture="import_outcome")
+def import_changed_member(reviewed_bundle):
+    _, bundle, _ = reviewed_bundle
+    (bundle / "actual.txt").write_text("Modified evidence")
+    return run_import(reviewed_bundle)
+
+
+@then("the invalid import contributes no verified coverage")
+def no_invalid_coverage(import_outcome):
+    result, report = import_outcome
+    assert result.returncode != 0
+    assert "artifact SHA-256 mismatch" in result.stdout + result.stderr
+    assert report["counts"]["V"] == 0
+    assert report["counts"]["E"] == 0
+
+
+@when(
+    "a mixed requirement has reviewed inapplicability and a failing test",
+    target_fixture="import_outcome",
+)
+def import_mixed_failure(reviewed_bundle):
+    add_mixed_test(reviewed_bundle, failing=True)
+    _, _, manifest = reviewed_bundle
+    mark_reviewed_na(manifest["records"][0])
+    return run_import(reviewed_bundle, strict=True)
+
+
+@then("the applicable requirement remains counted and verification fails")
+def retain_mixed_failure(import_outcome):
+    result, report = import_outcome
+    assert result.returncode == 1
+    assert report["counts"] == {"A": 4, "T": 4, "E": 4, "V": 3}
+    assert report["excluded_not_applicable"] == []
+    assert report["requirements"]["FIX-001"]["applicable"] is True
