@@ -36,7 +36,11 @@ A Script MAY use the root uv environment or genuine isolated PEP 723 inline depe
 
 ### DEP-006 — Script lock pairing
 
-PEP 723 Scripts MUST have valid inline TOML and matching .py.lock generated with uv lock --script; preserve the pair on rename. Ordinary root-environment Scripts MUST NOT have sidecar locks; orphan locks and malformed metadata are errors.
+Status: RETIRED
+
+Reason: Split independently verifiable obligations under the approved SEM-04 migration; original obligations preserved in the replacements.
+
+Replaced-by: DEP-009, DEP-010, DEP-011
 
 ### DEP-007 — Static import audit
 
@@ -46,6 +50,18 @@ The dependency checker MUST use ordinary absolute/relative Python AST imports an
 
 Unresolved external imports are not repository assets; ambiguous internal names MUST be reported for review. Dynamic imports, plugins, subprocesses, path changes and environment-dependent resolution require manual review; static checks are not a dependency solver or proof of actual dependency resolution.
 
+### DEP-009 — Script lock structure
+
+PEP 723 Scripts MUST have valid inline TOML and matching .py.lock. Ordinary root-environment Scripts MUST NOT have sidecar locks; orphan locks and malformed metadata are errors.
+
+### DEP-010 — Actual isolated Script lock generation
+
+Isolated PEP 723 Script locks MUST be generated with uv lock --script and match the inline dependencies.
+
+### DEP-011 — Script lock preservation on rename
+
+A rename of an isolated PEP 723 Script MUST preserve its matching .py.lock pair.
+
 ## Acceptance Criteria
 
 - DEP-001: Method: pytest — Inspect project config and actual locked CI Python version.
@@ -53,8 +69,9 @@ Unresolved external imports are not repository assets; ambiguous internal names 
 - DEP-003: Method: pytest — Reject invalid TOML, missing project.name or noninteger lock version.
 - DEP-004: Method: manual-review — Review independent locked test/installation evidence and applicable commands.
 - DEP-005: Method: manual-review — Check actual invocation, dependencies and isolation.
-- DEP-006: Method: pytest — Reject invalid inline TOML, missing/extra/orphan locks; accept valid isolated and root cases.
-- DEP-006: Method: manual-review — Inspect actual uv lock --script generation and matching locked execution for isolated Scripts; verify the lock pair survives applicable renames.
+- DEP-009: Method: pytest — Reject invalid inline TOML, missing/extra/orphan locks; accept valid isolated and root cases.
+- DEP-010: Method: manual-review — Inspect actual uv lock --script generation, consistency with inline dependencies and matching locked execution in the intended environment.
+- DEP-011: Method: manual-review — Inspect applicable rename before/after paths and actual matching lock pair preservation.
 - DEP-007: Method: pytest — Check reverse imports, cross-Framework imports, legal Lib imports and cycle reports.
 - DEP-008: Method: manual-review — Inspect REVIEW findings, runtime paths and actual environment evidence.
 

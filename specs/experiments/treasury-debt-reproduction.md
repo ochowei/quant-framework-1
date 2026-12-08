@@ -10,7 +10,7 @@ Reproduce the original January 2024 descriptive study under its unchanged fixed 
 
 ## Scope
 
-The original authoritative study definition is docs/ip06b-study.md at commit 61a2b8803c1b574c7dec925b575aef751dbfb76e, with original run push-47749231783-1. This experiment specializes EXP-001, EXP-009, SNAP-007, RESULT-002 and ARCH-015/022. It does not redefine the original research question or shared requirements.
+The original authoritative study definition is docs/ip06b-study.md at commit 61a2b8803c1b574c7dec925b575aef751dbfb76e, with original run push-47749231783-1. This experiment specializes EXP-011, EXP-012, EXP-013, EXP-009, SNAP-007, RESULT-002 and ARCH-015/022. It does not redefine the original research question or shared requirements.
 
 ## Requirements
 

@@ -20,7 +20,7 @@ Local run outputs MUST use outputs/local/<asset>/<execution-id>/ and remain igno
 
 ### RESULT-002 — Complete preservation
 
-Formal runs MUST preserve complete results and reproducibility evidence, verify SHA-256, and ensure actual authorized retrieval without reliance on chat or external notes. No storage provider, archive format or location metadata field is mandated; private storage details remain outside Git. Execution independence is governed by EXP-001.
+Formal runs MUST preserve complete results and reproducibility evidence, verify SHA-256, and ensure actual authorized retrieval without reliance on chat or external notes. No storage provider, archive format or location metadata field is mandated; private storage details remain outside Git. Execution independence is governed by EXP-013.
 
 ### RESULT-003 — Index location
 
