@@ -1,11 +1,13 @@
 id: selective-prediction
 version: '0.1.0'
-description: Walk-forward daily confidence selection and monthly VARD research.
+description: Walk-forward confidence selection, VARD, and sHMM research.
 entrypoint: uv run --locked selective-prediction
 datasets:
   - id: market-data-daily
     relation: uses
 references:
+  - title: Selective Prediction of Financial Trends with Hidden Markov Models
+    locator: https://proceedings.neurips.cc/paper/2011/file/dd458505749b2941217ddd59394240e8-Paper.pdf
   - title: Confidence-Based Selection
     locator: https://doi.org/10.1007/978-3-030-37838-7_9
   - title: Selective Index Timing via Probabilistic Gradient Boosting

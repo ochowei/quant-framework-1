@@ -17,4 +17,24 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["requirement(*ids): formal Requirement references"]
+markers = [
+  "requirement(*ids): formal Requirement references",
+  "SP-001: verified input behavior",
+  "SP-002: mature label behavior",
+  "SP-003: confidence selection behavior",
+  "SP-004: VARD rank behavior",
+  "SP-005: VARD defense behavior",
+  "SP-006: evaluation coverage behavior",
+  "SP-007: prediction output behavior",
+  "SP-008: allocation separation behavior",
+  "SP-009: exploratory ranking behavior",
+  "SP-010: discrete sHMM training behavior",
+  "SP-011: training-only state statistics behavior",
+  "SP-012: Naive-sHMM rejection behavior",
+  "SP-013: RLI-sHMM randomized rejection behavior",
+  "SP-014: original recursive refinement behavior",
+  "SP-015: RR approximation identity behavior",
+  "SP-016: ambiguity HMM behavior",
+  "SP-017: causal sHMM behavior",
+  "SP-018: sHMM evaluation behavior",
+]

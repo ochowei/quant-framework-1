@@ -1,6 +1,6 @@
 # Selective Prediction Framework 0.1.0
 
-Run daily confidence-based classification and monthly Variance-Adaptive Risk Defense (VARD) in an independent Python 3.12 environment. The input adapter checks registered price bytes. The methods own feature generation, fit and selection. Evaluation consumes predictions, with allocation separately implemented in `vard_strategy.py`.
+Run daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), and the selective HMM methods from El-Yaniv and Pidan (2011) in an independent Python 3.12 environment. The input adapter checks registered price bytes. The methods own feature generation, fit and selection. Evaluation consumes predictions, with allocation separately implemented in `vard_strategy.py`.
 
 ## Run
 
@@ -42,3 +42,24 @@ The allocation study assumes initial full exposure, 60% on defense, zero cash yi
 Coverage is accepted divided by all realized predictions. Rejected is realized minus accepted. Accuracy is directional accuracy over all realized predictions. Confidence precision is the fraction of predicted-up days that rise. VARD precision is the fraction of accepted defense calls followed by a decline. Selective risk is the fraction of accepted decisions with incorrect direction. Undefined rates have blank or null values. VARD also reports accepted divided by all negative-return candidates.
 
 The source manifest and byte hash fix data versions. The Yahoo and KRX Snapshots have unverified point-in-time status. Historical session availability, exchange-calendar coverage, revisions and applicable data rights require review before formal research. Runs through this entrypoint are Exploration. The KRX source differs from the original Quantiwise series. No fitness or investment-return threshold is used for engineering acceptance.
+
+## Selective HMM methods
+
+Run the five coupled state/selection methods from a registered daily-price Snapshot with `selective-prediction shmm`. The requested `--start` and `--end` dates delimit the return sample. The first training window is followed by non-overlapping test windows; each later training window advances by one test window. The CLI defaults preserve the paper's reference setup: 5 hidden states, 3-day binary-direction contexts encoded as 8 categorical symbols, 2,000 training returns, 50 test returns, and 10 Baum-Welch random restarts. Settings are explicit CLI options; they are not optimized automatically.
+
+```sh
+data=../../datasets/market-data-daily
+uv run --locked selective-prediction shmm \
+  --prices "$data/files/yahoo-finance-20261208/indices/GSPC.csv" \
+  --manifest "$data/snapshots/yahoo-finance-20261208.yaml" \
+  --member indices/GSPC.csv --instrument '^GSPC' --price-column Close \
+  --start 1999-01-27 --end 2010-12-31 \
+  --rejection-bound 0.9 --seed 2011 \
+  --output ../../outputs/local/selective-prediction/shmm-gspc-example
+```
+
+The default method set is `naive`, `rli`, `rr-original`, `rr-approximation`, and `ambiguity`. `Naive-sHMM` and `RLI-sHMM` use training-only posterior-weighted state labels, visit rates and risks. RLI records the training design's expected rejection rate, each test decision's conditional rejection probability and the realized randomized decisions separately. `RR Original` uses recursive heavy-state replacement, constrained Baum-Welch updates and Equation (3.2); an explicit refinement limit fails closed with abstentions if a heavy leaf remains. `RR Approximation` preserves the earlier nested-posterior approach under a separate method ID and label. The ambiguity baseline fits positive and negative sequence HMMs and uses a confidence threshold selected from training sequences only.
+
+For state statistics, training posteriors use the completed training sequence, whose labels are mature at `training_cutoff`. Out-of-sample states use forward filtering one observation at a time. Section 3.3.2 of the 2011 paper describes posterior-state inference with forward-backward; this implementation uses forward filtering on test observations and therefore does not claim to reproduce the paper's test-time inference or full evaluation exactly. Every prediction row records `information_cutoff`, `feature_end_date`, `target_end_date`, and `training_cutoff`; its target direction is the next close-to-close direction, and its features end before that target. Evaluation reports hit rate on accepted predictions, coverage, selective risk, expected rejection and realized rejection.
+
+The registered `^GSPC` Snapshot has passed byte-integrity validation; its point-in-time status is `unverified`, and the Dataset availability `known_at` value is `unknown`. This case is engineering exploration only and does not establish formal PIT validity or research performance.
