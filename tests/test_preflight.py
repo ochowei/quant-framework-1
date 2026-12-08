@@ -26,9 +26,7 @@ def test_preflight_trigger():
 @pytest.mark.parametrize("mode", ["regular", "preflight", "stale"])
 def test_preflight_base_selection(tmp_path, mode):
     def git(*args):
-        return subprocess.check_output(
-            ["git", *args], cwd=tmp_path, text=True
-        ).strip()
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
 
     git("init", "-q")
     git(
