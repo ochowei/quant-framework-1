@@ -27,6 +27,7 @@ Feature: Preserve formal history
 
   @SNAP-020
   Scenario: Reject removing a Snapshot used by a formal result
-    Given a registered Snapshot referenced by a formal result
+    Given a recorded formal result
+    And a registered Snapshot referenced by a formal result
     When removal is requested with an exception
     Then the referenced removal is rejected
