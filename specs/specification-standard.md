@@ -2,7 +2,7 @@
 
 Spec category: Repository
 
-Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
+Authority status: EFFECTIVE on main.
 
 ## Objective
 

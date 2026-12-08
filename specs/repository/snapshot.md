@@ -2,7 +2,7 @@
 
 Spec category: Repository
 
-Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
+Authority status: EFFECTIVE on main.
 
 ## Objective
 
@@ -130,7 +130,7 @@ An approved removal MUST preserve historical Git objects and actual research evi
 - SNAP-021: Method: manual-review — Review exact removal path/reason, history, approval and normal CI configuration; reject broad or unused exceptions.
 - SNAP-022: Method: manual-review — Inspect history, retained evidence and authorized scope after removal.
 
-Criteria are acceptance obligations, not claims of execution. Existing checks and gaps are listed in the [migration map](../../docs/ip07c-contract-map.md). A mapped criterion does not itself establish PASS.
+Criteria are acceptance obligations, not claims of execution. Historical migration checks and gaps are retained in the [contract index](../../docs/asset-contract.md#historical-provenance). A mapped criterion does not itself establish PASS.
 
 ## Dependencies
 

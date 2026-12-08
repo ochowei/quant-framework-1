@@ -6,7 +6,7 @@ This repository reproduces and extends executable quantitative research methods.
 
 ### Authority
 
-Read [architecture](specs/architecture.md), [specification standard](specs/specification-standard.md) and the relevant [domain specifications](specs/repository/). After the authorized IP-07G merge, these Specs are the normative authority. Use the [contract index](docs/asset-contract.md) to find the relevant domain and historical sources. AGENTS.md and Skills guide operation rather than establish a second contract. On conflict or possible loss of a legacy obligation, stop the affected change and seek resolution.
+Read [architecture](specs/architecture.md), [specification standard](specs/specification-standard.md) and the relevant [domain specifications](specs/repository/). These Specs are the normative authority. Use the [contract index](docs/asset-contract.md) to find the relevant domain and historical sources. AGENTS.md and Skills guide operation rather than establish a second contract. On conflict or possible loss of a legacy obligation, stop the affected change and seek resolution.
 
 ### Skill routing
 

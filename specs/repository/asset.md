@@ -2,7 +2,7 @@
 
 Spec category: Repository
 
-Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
+Authority status: EFFECTIVE on main.
 
 ## Objective
 
@@ -169,7 +169,7 @@ Before creating a Framework, MUST confirm its purpose, stable ID, input/output a
 - ASSET-029: Method: manual-review — Inspect the decision log and retained evidence for unresolved usage.
 - ASSET-030: Method: manual-review — Review creation inputs, asset classification and reuse assessment.
 
-Criteria are acceptance obligations, not claims of execution. Existing checks and gaps are listed in the [migration map](../../docs/ip07c-contract-map.md). A mapped criterion does not itself establish PASS.
+Criteria are acceptance obligations, not claims of execution. Historical migration checks and gaps are retained in the [contract index](../../docs/asset-contract.md#historical-provenance). A mapped criterion does not itself establish PASS.
 
 ## Dependencies
 

@@ -1,0 +1,82 @@
+name: Integration tests
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/integration-tests.yml'
+      - 'tests/integration_operations.sh'
+      - 'tests/integration_capabilities.sh'
+      - 'tools/repo_audit/**'
+      - 'specs/**'
+      - 'AGENTS.md'
+      - '.agents/skills/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+  push:
+    branches: [main, 'preflight/**']
+    paths:
+      - '.github/workflows/integration-tests.yml'
+      - 'tests/integration_operations.sh'
+      - 'tests/integration_capabilities.sh'
+      - 'tools/repo_audit/**'
+      - 'specs/**'
+      - 'AGENTS.md'
+      - '.agents/skills/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  operations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: Isolated operational exercise
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/operations-evidence"
+          bash tests/integration_operations.sh "$RUNNER_TEMP/operations-evidence" | tee "$RUNNER_TEMP/operations-evidence/operations.log"
+      - name: Preserve exercise evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: operations-evidence
+          path: ${{ runner.temp }}/operations-evidence/
+          if-no-files-found: warn
+  capabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: Isolated capability exercise
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/capability-evidence"
+          bash tests/integration_capabilities.sh "$RUNNER_TEMP/capability-evidence" | tee "$RUNNER_TEMP/capability-evidence/operations.log"
+      - name: Preserve capability evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capability-evidence
+          path: ${{ runner.temp }}/capability-evidence/
+          if-no-files-found: error

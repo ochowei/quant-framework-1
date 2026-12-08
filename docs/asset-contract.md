@@ -1,6 +1,6 @@
 # Repository contract index
 
-After the authorized IP-07G cutover merge, the normative repository contracts are the Specs below. This page is a navigation index, not a second normative definition. [AGENTS.md](../AGENTS.md) and the repository Skills guide operation.
+The normative repository contracts are the Specs below. This page is a navigation index, not a second normative definition. [AGENTS.md](../AGENTS.md) and the repository Skills guide operation.
 
 | Subject | Authoritative specification |
 | --- | --- |
@@ -20,6 +20,8 @@ After the authorized IP-07G cutover merge, the normative repository contracts ar
 
 - [Pre-cutover asset contract](https://github.com/ochowei/quant-framework-1/blob/bb4fc5df6bc8f002e8957ae7e74dd1658bfb914b/docs/asset-contract.md)
 - [Pre-cutover agent instructions](https://github.com/ochowei/quant-framework-1/blob/bb4fc5df6bc8f002e8957ae7e74dd1658bfb914b/AGENTS.md)
-- [Baseline inventory](ip07a-contract-inventory.md) and [migration map](ip07c-contract-map.md)
+- [Baseline inventory](https://github.com/ochowei/quant-framework-1/blob/3e5464c367fe27d8c33aecd580fec3cffba51473/docs/ip07a-contract-inventory.md) and [migration map](https://github.com/ochowei/quant-framework-1/blob/3e5464c367fe27d8c33aecd580fec3cffba51473/docs/ip07c-contract-map.md)
 
 Historical records retain the evidence and authority at their recorded commits. They do not compete with the current Specs. Report suspected missing obligations or conflicts for human resolution.
+- [Archived implementation and verification records](https://github.com/ochowei/quant-framework-1/tree/3e5464c367fe27d8c33aecd580fec3cffba51473/docs), including the fixed study, execution and reproduction evidence.
+- [Archived implementation acceptance workflows and scripts](https://github.com/ochowei/quant-framework-1/tree/3e5464c367fe27d8c33aecd580fec3cffba51473/.github/workflows) and [tests](https://github.com/ochowei/quant-framework-1/tree/3e5464c367fe27d8c33aecd580fec3cffba51473/tests).
