@@ -1,5 +1,11 @@
 Feature: Two-stage Chronos reliability selection
 
+  @SP-019
+  Scenario: An approved fine-tuned checkpoint stays distinct from its base model
+    Given a pinned Chronos base and an explicitly approved fine-tuned checkpoint
+    When the primary model source is resolved
+    Then it records the checkpoint and base identity without exposing its approval reference
+
   @SP-020
   Scenario: Labels that cross a stage boundary are not mature for that stage
     Given daily observations with a seven-session forward target
