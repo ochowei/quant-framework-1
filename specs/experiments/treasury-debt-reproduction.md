@@ -2,7 +2,7 @@
 
 Spec category: Experiment
 
-Migration status: MIGRATION_CANDIDATE
+Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
 
 ## Objective
 

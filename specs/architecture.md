@@ -2,7 +2,7 @@
 
 Spec category: Repository
 
-Migration status: MIGRATION_CANDIDATE (approved design, not final cutover)
+Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
 
 ## Objective
 
@@ -197,13 +197,13 @@ The repository MUST permit the specification, feature and test locations defined
 - ARCH-029: Method: manual-review — Review history checks, original evidence access and security/licensing review without publishing private storage details.
 - ARCH-030: Method: pytest — Verify both optional root directories are accepted, files at those roots rejected, and pre-existing root restrictions preserved; later verify applicable asset-local collection.
 
-These criteria are planned acceptance conditions, not test results. Full authority migration, semantic review, tool integration, real workflow pilots and final acceptance remain separate work.
+These criteria define acceptance obligations, not test results. Consult actual evidence and report any unverified condition honestly.
 
 ## Dependencies
 
 - [Specification Standard](specification-standard.md) defines writing, IDs, verification references and artifact paths.
-- Existing [agent instructions](../AGENTS.md) and [asset contract](../docs/asset-contract.md) remain effective during migration. The [baseline inventory](../docs/ip07a-contract-inventory.md) records their pinned source. No existing requirement or exception is removed by this candidate.
-- Design provenance: approved Architecture Spec V0.1 and confirmed decisions D01–D14, S1–S6, G01–G07 (2026-12-07). Decision labels are provenance only, not Requirement IDs. Detailed legacy requirements are migrated in later stages.
+- [Agent instructions](../AGENTS.md) route operation under these Specs. The [contract index](../docs/asset-contract.md) links the authoritative domains and pinned legacy text; the [baseline inventory](../docs/ip07a-contract-inventory.md) preserves migration provenance.
+- Design provenance: approved Architecture Spec V0.1 and confirmed decisions D01–D14, S1–S6, G01–G07 (2026-12-07). Decision labels are provenance only, not Requirement IDs.
 
 ## Non-goals
 
