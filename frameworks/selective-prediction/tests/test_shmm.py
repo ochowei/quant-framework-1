@@ -492,6 +492,7 @@ def evaluation_matches_rows(shmm_evaluation):
     assert shmm_evaluation["actual_rejection_rate"] == pytest.approx(0.5)
 
 
+@pytest.mark.requirement("SP-011")
 def test_state_statistics_match_hand_calculated_posterior_weighted_values():
     hmm = _module("hidden_markov")
     module = _module("shmm")
@@ -513,6 +514,7 @@ def test_state_statistics_match_hand_calculated_posterior_weighted_values():
     assert hmm.CategoricalHMM is not None
 
 
+@pytest.mark.requirement("SP-013")
 def test_rli_skips_zero_visit_states_when_choosing_partial_rejection():
     module = _module("shmm")
 
@@ -529,6 +531,76 @@ def test_rli_skips_zero_visit_states_when_choosing_partial_rejection():
     assert policy.expected_rejection_rate == pytest.approx(0.30)
 
 
+@pytest.mark.requirement("SP-012")
+def test_naive_policy_rejects_the_high_risk_prefix_within_its_bound():
+    module = _module("shmm")
+
+    policy = module.select_rejection_policy(
+        np.array([0.20, 0.35, 0.45]),
+        np.array([0.80, 0.60, 0.10]),
+        0.50,
+    )
+
+    assert policy.rejected_states == (0,)
+    assert policy.expected_rejection_rate == pytest.approx(0.20)
+    assert policy.expected_rejection_rate <= 0.50
+
+
+@pytest.mark.requirement("SP-013")
+def test_rli_seeded_decisions_distinguish_expected_and_realized_rejection():
+    module = _module("shmm")
+    visits = np.array([0.20, 0.35, 0.45])
+    risks = np.array([0.80, 0.60, 0.10])
+    states = np.array([0, 1, 1, 2, 1, 0, 1, 1, 2, 1])
+    policy = module.select_rejection_policy(visits, risks, 0.50, randomized=True)
+
+    first = module.apply_rejection_policy(states, policy, seed=7)
+    repeated = module.apply_rejection_policy(states, policy, seed=7)
+
+    assert policy.partial_probability == pytest.approx(6 / 7)
+    assert policy.expected_rejection_rate == pytest.approx(0.50)
+    np.testing.assert_array_equal(first.accepted, repeated.accepted)
+    assert first.actual_rejection_rate != pytest.approx(0.50)
+
+
+@pytest.mark.requirement("SP-016")
+def test_ambiguity_confidence_and_threshold_use_class_hmms_and_training_only():
+    module = _module("shmm")
+    sequences = np.array(
+        [
+            [0, 0, 0, 0, 0],
+            [0, 0, 0, 1, 0],
+            [0, 1, 0, 0, 0],
+            [1, 1, 1, 1, 1],
+            [1, 1, 1, 0, 1],
+            [1, 0, 1, 1, 1],
+        ],
+        dtype=np.int64,
+    )
+    labels = np.array([0, 0, 0, 1, 1, 1], dtype=np.int64)
+
+    result = module.ambiguity_predictions(
+        sequences,
+        labels,
+        sequences[:2],
+        rejection_bound=0.50,
+        hidden_states=2,
+        restarts=1,
+        max_iter=4,
+        seed=19,
+    )
+
+    expected_threshold = np.sort(result.training_confidence)[3]
+    np.testing.assert_allclose(
+        result.confidence, np.abs(result.log_likelihood_difference)
+    )
+    assert result.threshold == pytest.approx(expected_threshold)
+    np.testing.assert_array_equal(
+        result.accepted, result.confidence >= expected_threshold
+    )
+
+
+@pytest.mark.requirement("SP-010")
 def test_baum_welch_fits_normalized_parameters_and_filters_without_future_symbols():
     hmm = _module("hidden_markov")
     observations = np.array([0, 0, 1, 1, 0, 1, 1, 0], dtype=np.int64)
@@ -573,6 +645,7 @@ def test_forward_filter_and_smoother_match_enumerated_two_state_probabilities():
     assert log_likelihood == pytest.approx(np.log(0.2208))
 
 
+@pytest.mark.requirement("SP-014")
 def test_rr_refines_heavy_state_and_returns_leaf_visit_and_risk_statistics():
     hmm = _module("hidden_markov")
     module = _module("shmm")
@@ -604,6 +677,7 @@ def test_rr_refines_heavy_state_and_returns_leaf_visit_and_risk_statistics():
     assert set(result.labels) == {0}
 
 
+@pytest.mark.requirement("SP-014")
 def test_rr_aggregate_state_uses_top_down_summed_leaf_posterior():
     module = _module("shmm")
     leaf_posterior = np.array([[0.30, 0.20, 0.15, 0.35], [0.10, 0.40, 0.20, 0.30]])
@@ -616,6 +690,7 @@ def test_rr_aggregate_state_uses_top_down_summed_leaf_posterior():
     np.testing.assert_array_equal(aggregate, [0, 1])
 
 
+@pytest.mark.requirement("SP-015")
 def test_rr_approximation_runs_nested_posterior_refinement_separately():
     hmm = _module("hidden_markov")
     module = _module("shmm")
@@ -677,6 +752,7 @@ def test_shmm_abstains_when_rr_cannot_refine_below_visit_bound():
     assert rows["abstention_reason"].str.contains("heavy leaves").all()
 
 
+@pytest.mark.requirement("SP-014")
 def test_refining_parameter_update_matches_equation_3_2():
     hmm = _module("hidden_markov")
     parent = hmm.CategoricalHMM(
@@ -715,6 +791,7 @@ def test_refining_parameter_update_matches_equation_3_2():
     np.testing.assert_allclose(updated.emission[child_states[1]], [5 / 6, 1 / 6])
 
 
+@pytest.mark.requirement("SP-010", "SP-015")
 def test_reference_settings_and_all_five_methods_are_explicit():
     module = _module("shmm")
     settings = module.ShmmSettings()
@@ -725,3 +802,82 @@ def test_reference_settings_and_all_five_methods_are_explicit():
     assert settings.restarts == 10
     assert set(settings.methods) == set(module.METHOD_IDS)
     assert module.method_label("rr-approximation") != module.method_label("rr-original")
+
+
+@pytest.mark.requirement("SP-017")
+def test_later_prices_do_not_change_prior_deployable_predictions():
+    module = _module("shmm")
+    rng = np.random.default_rng(603)
+    dates = pd.bdate_range("2021-01-04", periods=100)
+    close = pd.Series(
+        100 * np.exp(rng.normal(0, 0.01, len(dates)).cumsum()), index=dates
+    )
+    settings = module.ShmmSettings(
+        training_window=50,
+        test_window=10,
+        hidden_states=2,
+        observation_length=2,
+        ambiguity_hidden_states=2,
+        ambiguity_sequence_length=3,
+        restarts=1,
+        max_iter=4,
+        methods=("naive",),
+    )
+    baseline = module.shmm(
+        close,
+        "SYNTH",
+        dates[1].date().isoformat(),
+        dates[-1].date().isoformat(),
+        settings,
+    )
+    cutoff = pd.Timestamp(baseline["feature_end_date"].iloc[9])
+    changed = close.copy()
+    changed.loc[changed.index > cutoff] *= 4.0
+    perturbed = module.shmm(
+        changed,
+        "SYNTH",
+        dates[1].date().isoformat(),
+        dates[-1].date().isoformat(),
+        settings,
+    )
+    causal_columns = [
+        "decision_date",
+        "information_cutoff",
+        "feature_end_date",
+        "target_end_date",
+        "training_cutoff",
+        "prediction",
+        "accepted",
+        "state_path",
+        "posterior_confidence",
+        "expected_rejection_probability",
+    ]
+
+    pd.testing.assert_frame_equal(
+        baseline.loc[:9, causal_columns], perturbed.loc[:9, causal_columns]
+    )
+
+
+@pytest.mark.requirement("SP-018")
+def test_evaluation_reconciles_abstentions_and_realized_metrics():
+    module = _module("shmm")
+    rows = pd.DataFrame(
+        {
+            "method": ["naive", "naive"],
+            "prediction": [1, 0],
+            "accepted": [True, False],
+            "actual_direction": [1, 1],
+            "expected_rejection_probability": [0.0, 1.0],
+        }
+    )
+
+    result = module.evaluate_shmm(rows)["naive"]
+
+    assert result["evaluated"] == 2
+    assert result["accepted"] == 1
+    assert result["rejected"] == 1
+    assert result["coverage"] == pytest.approx(0.5)
+    assert result["hit_rate"] == pytest.approx(1.0)
+    assert result["selective_risk"] == pytest.approx(0.0)
+    assert result["expected_rejection_rate"] == pytest.approx(0.5)
+    assert result["actual_rejection_rate"] == pytest.approx(0.5)
