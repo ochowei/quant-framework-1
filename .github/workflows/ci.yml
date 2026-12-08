@@ -12,6 +12,8 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      QF_VERIFICATION_RUN: ${{ github.run_id }}:${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,13 +39,17 @@ jobs:
           printf 'Audit candidate: %s\nAudit base: %s\n' "$(git rev-parse HEAD)" "$BASE_SHA"
           uv run --locked python tools/check_repo.py --base "$BASE_SHA"
       - name: Verify BDD environment
+        id: bdd
         run: |
           uv run --locked python -c "import importlib.metadata as m; print('pytest', m.version('pytest')); print('pytest-bdd', m.version('pytest-bdd'))"
           sha256sum uv.lock
       - name: Smoke tests and traceability
-        run: uv run --locked pytest --strict-markers --verify-scenarios --require-complete-traceability --traceability-report="$RUNNER_TEMP/traceability.json"
-      - name: Independent Framework verification
-        run: uv run --locked python -m tools.repo_audit.framework_verification --output "$RUNNER_TEMP/framework-evidence"
+        run: uv run --locked pytest --strict-markers --verify-scenarios --traceability-report="$RUNNER_TEMP/traceability.json"
+      - name: Independent Framework verification and combined traceability
+        if: ${{ !cancelled() && steps.bdd.outcome == 'success' }}
+        run: |
+          export QF_ROOT_TRACEABILITY_REPORT="$RUNNER_TEMP/traceability.json"
+          uv run --locked python -m tools.repo_audit.framework_verification --output "$RUNNER_TEMP/framework-evidence"
       - name: Preserve Framework evidence
         if: always()
         uses: actions/upload-artifact@v4

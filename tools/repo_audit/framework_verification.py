@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .combined_traceability import combine
 from .paths import candidate_paths
 
 
@@ -96,6 +97,27 @@ def verify_frameworks(root, output):
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
     print(json.dumps(summary), flush=True)
+    root_report = os.environ.get("QF_ROOT_TRACEABILITY_REPORT")
+    if root_report:
+        try:
+            combined = combine(
+                root,
+                Path(root_report),
+                output,
+                {row["framework"]: row["status"] for row in result},
+                os.environ.get("QF_VERIFICATION_RUN"),
+            )
+        except (OSError, ValueError) as exc:
+            print(f"Combined traceability failed: {exc}", file=sys.stderr)
+            return 1
+        (output / "combined-traceability.json").write_text(
+            json.dumps(combined, indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"Combined traceability counts: {combined['counts']}", flush=True)
+        for error in combined["gate_errors"]:
+            print(error, file=sys.stderr)
+        if combined["gate_errors"]:
+            return 1
     return 0 if summary["status"] in {"PASS", "NOT_APPLICABLE"} else 1
 
 

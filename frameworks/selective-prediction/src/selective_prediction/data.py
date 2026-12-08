@@ -1,0 +1,81 @@
+"""Pinned input and temporal utilities shared by both workflows."""
+
+import hashlib
+import io
+import json
+from pathlib import PurePosixPath
+
+import numpy as np
+import pandas as pd
+import yaml
+
+
+def load_prices(path, manifest_path, price_column, member=None):
+    manifest = yaml.safe_load(manifest_path.read_text())
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if manifest.get("hash_scope") == "manifest":
+        members = sorted(manifest["members"], key=lambda item: item["path"])
+        canonical = json.dumps(
+            members, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        if hashlib.sha256(canonical.encode()).hexdigest() != manifest["sha256"]:
+            raise ValueError("Snapshot manifest digest mismatch")
+        hashes = {item["path"]: item["sha256"] for item in members}
+        if member not in hashes or PurePosixPath(member).name != path.name:
+            raise ValueError("Specify the registered member path for this file")
+        expected = hashes[member]
+    else:
+        if member is not None:
+            raise ValueError("Member paths require a collection manifest")
+        expected = manifest["sha256"]
+    if digest != expected:
+        raise ValueError("Input bytes differ from the registered SHA-256")
+    raw_frame = pd.read_csv(
+        io.BytesIO(raw), usecols=["Date", price_column], dtype={"Date": str}
+    )
+    if not raw_frame["Date"].str.fullmatch(r"\d{4}-\d{2}-\d{2}").fillna(False).all():
+        raise ValueError("Date must be an ISO session date")
+    dates = pd.DatetimeIndex(pd.to_datetime(raw_frame["Date"], format="%Y-%m-%d"))
+    values = pd.to_numeric(raw_frame[price_column], errors="raise").to_numpy(
+        dtype=float
+    )
+    if not len(dates) or not dates.is_monotonic_increasing or dates.has_duplicates:
+        raise ValueError("Prices must contain unique, ascending session dates")
+    if not np.isfinite(values).all() or (values <= 0).any():
+        raise ValueError("Prices must be finite and strictly positive")
+    provenance = {
+        "snapshot": manifest["id"],
+        "dataset_version": manifest.get("dataset_version"),
+        "source": manifest.get("source_id"),
+        "point_in_time": manifest.get("validation", {}).get(
+            "point_in_time", "unverified"
+        ),
+        "manifest_digest": manifest["sha256"],
+        "member": member,
+        "input_digest": digest,
+        "price_column": price_column,
+        "first_session": str(dates[0].date()),
+        "last_session": str(dates[-1].date()),
+        "rows": len(dates),
+    }
+    return pd.Series(values, index=dates), provenance
+
+
+def mature(frame, cutoff):
+    """Rows with observed labels at or before cutoff. NaT fails the comparison."""
+    return frame.loc[frame["target_end"] <= cutoff]
+
+
+def label_returns(close, positions):
+    """Align target closes and target availability to the input sessions."""
+    dates = close.index.to_numpy(dtype="datetime64[ns]")
+    values = close.to_numpy()
+    available = positions < len(close)
+    ends = np.full(len(close), np.datetime64("NaT", "ns"), dtype="datetime64[ns]")
+    future = np.full(len(close), np.nan)
+    ends[available] = dates[positions[available]]
+    future[available] = values[positions[available]]
+    return pd.DataFrame(
+        {"target_end": ends, "actual": future / values - 1}, index=close.index
+    )
