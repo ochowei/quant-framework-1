@@ -40,7 +40,7 @@ CI MUST check actual PR merge checkout against the PR event base SHA, and main p
 
 ### VER-007 — Locked verification commands
 
-For formal changes MUST run applicable locked checker, pytest, Ruff lint and formatting checks and report actual results. CI runs root checks; affected independent Framework verification is covered by DEP-004.
+For formal changes MUST run applicable locked checker, pytest, Ruff lint and formatting checks and report actual results. MUST run the locked repository checker before submitting the formal PR. CI runs root checks; affected independent Framework verification is covered by DEP-004.
 
 ### VER-008 — Scope of static evidence
 
@@ -90,7 +90,7 @@ Possible private cloud/note links MUST be separate REVIEW findings and inspected
 - VER-004: Method: pytest — Exercise invalid metadata, syntax, references and permitted cases; review actual checker exit result.
 - VER-005: Method: pytest — Reject invalid/unavailable bases; review actual no-base status and exact-base command.
 - VER-006: Method: manual-review — Inspect actual CI checkout, event base and logs; no branch-tip substitution.
-- VER-007: Method: manual-review — Inspect CI and applicable manual test commands, status, environment and logs.
+- VER-007: Method: manual-review — Inspect CI and applicable manual test commands, status, environment and logs; verify the actual locked checker ran before formal PR submission.
 - VER-008: Method: manual-review — Inspect report limitations, distinct manual findings and underlying evidence.
 - VER-009: Method: manual-review — Review audit task scope, outputs and unchanged assets; verify a requested repair was independently authorized.
 - VER-010: Method: manual-review — Review changed behavior, focused coverage and baseline regression evidence.
