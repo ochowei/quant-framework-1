@@ -134,12 +134,14 @@ def load_reviewed_evidence(root, path, pin, criteria, initial_commit):
     verified_files = {}
     commits = set()
     for row in records:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or "status" not in row:
             raise ValueError("invalid evidence record fields")
         fields = {*TEXT_FIELDS, "files"}
         if row.get("status") == "NOT_APPLICABLE":
             if not APPLICABILITY_FIELDS <= row.keys():
-                raise ValueError("unsupported evidence status without reviewed applicability")
+                raise ValueError(
+                    "unsupported evidence status without reviewed applicability"
+                )
             fields |= APPLICABILITY_FIELDS
         if set(row) != fields:
             raise ValueError("invalid evidence record fields")
@@ -158,7 +160,9 @@ def load_reviewed_evidence(root, path, pin, criteria, initial_commit):
         executed = row["executed_commit"]
         if row["status"] == "NOT_APPLICABLE":
             if row["applicability_scope"] != "repository-candidate":
-                raise ValueError("applicability must cover the repository candidate, not a pilot")
+                raise ValueError(
+                    "applicability must cover the repository candidate, not a pilot"
+                )
             reason = row["applicability_reason"]
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError("applicability reason required")
