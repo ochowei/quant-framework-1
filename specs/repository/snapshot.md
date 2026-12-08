@@ -124,7 +124,9 @@ An approved removal MUST preserve historical Git objects and actual research evi
 - SNAP-017: Method: manual-review — Review official copy, access, backups and storage-neutral metadata.
 - SNAP-018: Method: data-validation — Verify same hash before/after relocation and inspect migration record.
 - SNAP-019: Method: pytest — Reject removal without explicit scoped authorization.
+- SNAP-019: Method: gherkin — Reject removal of an apparently unused registered Snapshot without authorization.
 - SNAP-020: Method: pytest — Reject deletion of a referenced Snapshot even with an exception argument.
+- SNAP-020: Method: gherkin — Reject removal of a Snapshot referenced by a formal result even when the exception is requested.
 - SNAP-021: Method: manual-review — Review exact removal path/reason, history, approval and normal CI configuration; reject broad or unused exceptions.
 - SNAP-022: Method: manual-review — Inspect history, retained evidence and authorized scope after removal.
 
