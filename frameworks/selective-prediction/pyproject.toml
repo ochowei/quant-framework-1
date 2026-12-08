@@ -37,4 +37,11 @@ markers = [
   "SP-016: ambiguity HMM behavior",
   "SP-017: causal sHMM behavior",
   "SP-018: sHMM evaluation behavior",
+  "SP-019: Chronos source identity behavior",
+  "SP-020: Two-Stage information timing behavior",
+  "SP-021: M1 probability and direction threshold behavior",
+  "SP-022: M2 reliability variant behavior",
+  "SP-023: M2 validation operating point behavior",
+  "SP-024: Two-Stage output and denominator behavior",
+  "SP-025: Two-Stage data and research status behavior",
 ]
