@@ -42,7 +42,11 @@ Specs SHOULD follow SRP, extension without unnecessary modification, substitutab
 
 ### SPEC-007 — Authority and reuse
 
-Specs MUST reference shared requirements by stable ID rather than duplicate authority, and normative spec dependencies MUST NOT form cycles.
+Status: RETIRED
+
+Reason: Split independently verifiable obligations under the approved SEM-04 migration; original obligations preserved in the replacements.
+
+Replaced-by: SPEC-027, SPEC-028
 
 ### SPEC-008 — Stable identifier format
 
@@ -119,6 +123,14 @@ Automated checks MUST distinguish structure and reference validity from semantic
 ### SPEC-026 — Migration authority
 
 Until authorized final cutover, the existing AGENTS.md and asset contract MUST remain effective; candidate requirements may be validated for migration without claiming that the new architecture has taken effect.
+
+### SPEC-027 — Shared normative authority
+
+Specs MUST reference shared requirements by stable ID rather than duplicate authority.
+
+### SPEC-028 — Normative dependency acyclicity
+
+Normative spec dependencies MUST NOT form cycles.
 
 ### Syntax conventions (informative elaboration of SPEC-002, SPEC-008–SPEC-012, SPEC-018–SPEC-022)
 
@@ -210,7 +222,8 @@ Report counts and denominator, multiply by 100 for percentages. A zero denominat
 - SPEC-004: Method: manual-review — Review requirement boundaries and acceptance conditions without splitting necessary context.
 - SPEC-005: Method: manual-review — Review the force of each requirement and any justified deviations.
 - SPEC-006: Method: manual-review — Review responsibilities, dependencies, constraints and sufficient detail for correct implementation and acceptance.
-- SPEC-007: Method: manual-review — Review dependencies and cross-references; later traceability audit detects objectively resolvable reference defects.
+- SPEC-027: Method: manual-review — Inspect shared normative obligations, their authoritative definitions and active cross-references; confirm each shared obligation uses the stable ID without duplicated authority.
+- SPEC-028: Method: manual-review — Inspect the actual normative dependency graph for cycles; distinguish normative dependencies from informative or historical references.
 - SPEC-008: Method: static-audit — Check identifier grammar, exact case and definition headings; implementation of this audit is deferred to D/E.
 - SPEC-009: Method: static-audit — Check duplicates across registered specification paths, including duplicate retired identities; later D/E tests validate this rule.
 - SPEC-010: Method: manual-review — Compare with pinned Git history; ensure identity-preserving edits and no retired ID reuse.
