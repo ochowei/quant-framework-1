@@ -1,0 +1,19 @@
+id: binance-spot-20261208
+dataset_version: '1.0'
+source_id: binance-spot
+acquired_at: '2026-12-08T07:58:45+00:00'
+coverage:
+  start: '2017-08-17'
+  end: '2026-12-07'
+sha256: 6d7e5ee73826ee81e2363dee7bd524eb6f73cad686668075741c442f9aa06553
+hash_scope: manifest
+validation:
+  integrity: passed
+  point_in_time: unverified
+validation_evidence: Verified 2 CSVs against the supplied manifest by SHA-256, row count, date bounds
+  and strictly increasing dates.
+members:
+- path: crypto/BTCUSDT.csv
+  sha256: 0e5722b9a4f6e4e700a772081c5f5b1d09911277f41a26dfd9a338dc1e6040a9
+- path: crypto/ETHUSDT.csv
+  sha256: ea7e6d6b2c88b2ea56d857f3886ec18cf5dfc805a26096375e08d6aab3033a26
