@@ -1,0 +1,249 @@
+name: Treasury reproduction
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/treasury-reproduction.yml'
+      - 'datasets/treasury-debt-to-penny/**'
+      - 'scripts/treasury_debt_study.py'
+      - 'tests/test_treasury_debt_study.py'
+      - 'specs/experiments/treasury-debt-reproduction.md'
+  push:
+    branches: [main, 'preflight/**']
+    paths:
+      - '.github/workflows/treasury-reproduction.yml'
+      - 'datasets/treasury-debt-to-penny/**'
+      - 'scripts/treasury_debt_study.py'
+      - 'tests/test_treasury_debt_study.py'
+      - 'specs/experiments/treasury-debt-reproduction.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  current_snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: Validate and execute fixed Snapshot
+        shell: bash
+        run: |
+          set -euxo pipefail
+          uv sync --locked
+          input=datasets/treasury-debt-to-penny/data/2024-01.json
+          hash=e6f74b163190525dc5b99634694c535f72bcfb12c8bb1cf78e35f2afb41af4b3
+          output="outputs/local/treasury_debt_study/${GITHUB_EVENT_NAME}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/result.json"
+          printf '%s  %s\n' "$hash" "$input" | sha256sum -c -
+          uv run --locked python -c 'import yaml; from pathlib import Path; d=yaml.safe_load(Path("datasets/treasury-debt-to-penny/snapshots/2024-01-acquired-20261207.yaml").read_text()); assert d["sha256"] == "e6f74b163190525dc5b99634694c535f72bcfb12c8bb1cf78e35f2afb41af4b3"'
+          uv run --locked python -m scripts.treasury_debt_study --input "$input" --sha256 "$hash" --output "$output"
+          sha256sum "$output"
+          out="$RUNNER_TEMP/current-study-evidence"
+          mkdir -p "$out"
+          cp "$output" "$out/result.json"
+          cp "$input" "$out/source.json"
+          {
+            git rev-parse HEAD
+            git status --porcelain
+            uv --version
+            uv run --locked python --version
+            sha256sum uv.lock "$input" "$output"
+            echo "event=$GITHUB_EVENT_NAME"
+            echo "execution_id=${GITHUB_EVENT_NAME}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            echo "uv run --locked python -m scripts.treasury_debt_study --input $input --sha256 $hash --output $output"
+          } > "$out/execution.txt"
+          cat "$out/execution.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: current-study-evidence
+          path: ${{ runner.temp }}/current-study-evidence/
+          if-no-files-found: warn
+  pinned_reproduction:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 61a2b8803c1b574c7dec925b575aef751dbfb76e
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.13"
+          python-version: "3.12.16"
+          enable-cache: false
+      - name: Independently reproduce original formal study
+        shell: bash
+        run: |
+          set -euxo pipefail
+          pinned=61a2b8803c1b574c7dec925b575aef751dbfb76e
+          input=datasets/treasury-debt-to-penny/data/2024-01.json
+          input_hash=e6f74b163190525dc5b99634694c535f72bcfb12c8bb1cf78e35f2afb41af4b3
+          expected_result=5777e3cc52297d4062c7bc01a4787a230cba818b3f8807edd1105345a691e0a5
+          expected_lock=3f604b510f56faa1ae091bc86fb3fdc69437c3c3dd167e051a660537b216cd5e
+          execution_id="reproduction-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          output="outputs/local/treasury_debt_study/$execution_id/result.json"
+          out="$RUNNER_TEMP/pinned-reproduction-evidence"
+          mkdir -p "$out"
+          test "$(git rev-parse HEAD)" = "$pinned"
+          test -z "$(git status --porcelain)"
+          test ! -e .venv
+          test ! -e "$output"
+          printf '%s  %s\n' "$input_hash" "$input" | sha256sum -c -
+          printf '%s  uv.lock\n' "$expected_lock" | sha256sum -c -
+          uv sync --locked
+          uv run --locked python -c 'import sys; assert sys.version_info[:3] == (3, 12, 16); print(sys.version)'
+          uv run --locked python -m scripts.treasury_debt_study --input "$input" --sha256 "$input_hash" --output "$output"
+          printf '%s  %s\n' "$expected_result" "$output" | sha256sum -c -
+          cp "$output" "$out/result.json"
+          cp "$input" "$out/source.json"
+          uv run --locked pytest
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+          uv run --locked python tools/check_repo.py --base 5f11eff971205b9a87c37b2661b75ea1f98b588a
+          test -z "$(git status --porcelain)"
+          {
+            git rev-parse HEAD
+            uv --version
+            uv run --locked python --version
+            sha256sum uv.lock "$input" "$output"
+            echo "original_execution_id=push-47749231783-1"
+            echo "execution_id=$execution_id"
+            echo "uv run --locked python -m scripts.treasury_debt_study --input $input --sha256 $input_hash --output $output"
+            echo "expected_result_sha256=$expected_result"
+            echo "comparison=exact SHA-256 match"
+          } > "$out/execution.txt"
+          cat "$out/execution.txt"
+          echo "IP06C_REPRODUCTION_PASS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pinned-reproduction-evidence
+          path: ${{ runner.temp }}/pinned-reproduction-evidence/
+          if-no-files-found: warn
+  historical_archive_comparison:
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [formal, independent]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 61a2b8803c1b574c7dec925b575aef751dbfb76e
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.13"
+          python-version: "3.12.16"
+          enable-cache: false
+      - name: Readiness and pre-execution
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/archive-comparison-$ROLE"
+          mkdir -p "$out"
+          exec > >(tee "$out/readiness.log") 2>&1
+          pinned=61a2b8803c1b574c7dec925b575aef751dbfb76e
+          input=datasets/treasury-debt-to-penny/data/2024-01.json
+          test "$(git rev-parse HEAD)" = "$pinned"
+          test -z "$(git status --porcelain)"
+          test ! -e .venv
+          printf '%s  %s\n' e6f74b163190525dc5b99634694c535f72bcfb12c8bb1cf78e35f2afb41af4b3 "$input" | sha256sum -c -
+          printf '%s  uv.lock\n' 3f604b510f56faa1ae091bc86fb3fdc69437c3c3dd167e051a660537b216cd5e | sha256sum -c -
+          for item in '16028653156 364b02965bb8284509104c41e6b1a40b71cc541cc68044449e3270e8992e6bf9 original' '16029816628 2ec807b28e661e6342956ff903d517e9c83c9fc3a55c5f9497eed135d7d05b91 prior'; do
+            read -r artifact digest label <<< "$item"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$RUNNER_TEMP/$label.zip"
+            printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$label.zip" | sha256sum -c -
+            mkdir -p "$RUNNER_TEMP/$label"
+            unzip -q "$RUNNER_TEMP/$label.zip" -d "$RUNNER_TEMP/$label"
+            cmp "$input" "$RUNNER_TEMP/$label/source.json"
+            printf '%s  %s\n' 5777e3cc52297d4062c7bc01a4787a230cba818b3f8807edd1105345a691e0a5 "$RUNNER_TEMP/$label/result.json" | sha256sum -c -
+            test -s "$RUNNER_TEMP/$label/execution.txt"
+            sha256sum "$RUNNER_TEMP/$label/"*
+          done
+          cmp "$RUNNER_TEMP/original/result.json" "$RUNNER_TEMP/prior/result.json"
+          uv sync --locked
+          uv run --locked python -c 'import sys; assert sys.version_info[:3] == (3, 12, 16); print(sys.version)'
+          test "$(uv --version)" = "uv 0.13.13" || uv --version | grep -E '^uv 0\.13\.13( |$)'
+          echo 'READINESS PASS: fixed bytes and historical archives; locked environment'
+          echo 'PRE_EXECUTION PASS: exact original conditions; no search; PIT unverified; descriptive only'
+      - name: Execute and verify original study
+        shell: bash
+        env:
+          ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/archive-comparison-$ROLE"
+          exec > >(tee "$out/execution.log") 2>&1
+          execution_id="archive-comparison-$ROLE-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          input=datasets/treasury-debt-to-penny/data/2024-01.json
+          input_hash=e6f74b163190525dc5b99634694c535f72bcfb12c8bb1cf78e35f2afb41af4b3
+          output="outputs/local/treasury_debt_study/$execution_id/result.json"
+          test ! -e "$output"
+          uv run --locked python -m scripts.treasury_debt_study --input "$input" --sha256 "$input_hash" --output "$output"
+          printf '%s  %s\n' 5777e3cc52297d4062c7bc01a4787a230cba818b3f8807edd1105345a691e0a5 "$output" | sha256sum -c -
+          cmp "$output" "$RUNNER_TEMP/original/result.json"
+          cmp "$output" "$RUNNER_TEMP/prior/result.json"
+          uv run --locked python - "$output" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          result = json.loads(Path(sys.argv[1]).read_text())
+          assert result["observation_count"] == 21
+          assert result["identity_violations"] == 0
+          print("POST_EXECUTION PASS: 21 observations; zero violations; original exact result")
+          PY
+          uv run --locked pytest
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+          uv run --locked python tools/check_repo.py --base 5f11eff971205b9a87c37b2661b75ea1f98b588a
+          test -z "$(git status --porcelain)"
+          cp "$input" "$out/source.json"
+          cp "$output" "$out/result.json"
+          {
+            echo "original_execution_id=push-47749231783-1"
+            echo "execution_id=$execution_id"
+            echo "research_commit=$(git rev-parse HEAD)"
+            uv --version
+            uv run --locked python --version
+            echo "command=uv run --locked python -m scripts.treasury_debt_study --input $input --sha256 $input_hash --output $output"
+            sha256sum uv.lock "$input" "$output"
+            echo 'PIT=UNVERIFIED; no trading, selection or prediction; seed NOT_APPLICABLE'
+            echo 'comparison=exact bytes'
+          } > "$out/execution.txt"
+          cat "$out/execution.txt"
+      - name: Local preservation
+        shell: bash
+        env:
+          ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/archive-comparison-$ROLE"
+          sha256sum source.json result.json execution.txt readiness.log execution.log > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+          echo 'PRESERVATION local PASS; archive retrieval and owner retention pending'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-comparison-${{ matrix.role }}-evidence
+          path: ${{ runner.temp }}/ip07f-${{ matrix.role }}/
+          if-no-files-found: error

@@ -2,7 +2,7 @@
 
 Spec category: Repository
 
-Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
+Authority status: EFFECTIVE on main.
 
 ## Objective
 
@@ -64,7 +64,7 @@ Dataset ID/version changes MUST preserve historical Snapshot and pinned research
 - DATA-008: Method: manual-review — Review size, rights, storage arrangement and actual contents prior to commit.
 - DATA-009: Method: manual-review — Compare pinned definitions and snapshot metadata across changes.
 
-Criteria are acceptance obligations, not claims of execution. Existing checks and gaps are listed in the [migration map](../../docs/ip07c-contract-map.md). A mapped criterion does not itself establish PASS.
+Criteria are acceptance obligations, not claims of execution. Historical migration checks and gaps are retained in the [contract index](../../docs/asset-contract.md#historical-provenance). A mapped criterion does not itself establish PASS.
 
 ## Dependencies
 

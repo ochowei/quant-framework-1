@@ -2,7 +2,7 @@
 
 Spec category: Repository
 
-Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
+Authority status: EFFECTIVE on main.
 
 ## Objective
 
@@ -77,7 +77,7 @@ Before submitting a formal PR and closing an implementation plan, MUST review ad
 - GOV-011: Method: manual-review — Inspect the proposed deliverables and their purpose, naming, authorized storage and evidence retrievability; distinguish protected records from temporary work.
 - GOV-012: Method: manual-review — Review the PR and plan completion disposition, affected references and actual applicable verification; confirm necessary history and evidence are preserved.
 
-Criteria are acceptance obligations, not claims of execution. Existing checks and gaps are listed in the [migration map](../../docs/ip07c-contract-map.md). A mapped criterion does not itself establish PASS.
+Criteria are acceptance obligations, not claims of execution. Historical migration checks and gaps are retained in the [contract index](../../docs/asset-contract.md#historical-provenance). A mapped criterion does not itself establish PASS.
 
 ## Dependencies
 

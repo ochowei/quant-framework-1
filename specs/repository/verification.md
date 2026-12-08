@@ -2,7 +2,7 @@
 
 Spec category: Repository
 
-Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
+Authority status: EFFECTIVE on main.
 
 ## Objective
 
@@ -115,7 +115,7 @@ MUST run the locked repository checker before submitting the formal PR. Applicab
 - VER-016: Method: pytest — Exercise sensitive-file and credential redaction cases without real credentials.
 - VER-017: Method: manual-review — Review link findings and pre-push checks without disclosing secrets.
 
-Criteria are acceptance obligations, not claims of execution. Existing checks and gaps are listed in the [migration map](../../docs/ip07c-contract-map.md). A mapped criterion does not itself establish PASS.
+Criteria are acceptance obligations, not claims of execution. Historical migration checks and gaps are retained in the [contract index](../../docs/asset-contract.md#historical-provenance). A mapped criterion does not itself establish PASS.
 
 ## Dependencies
 

@@ -2,7 +2,7 @@
 
 Spec category: Experiment
 
-Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
+Authority status: EFFECTIVE on main.
 
 ## Objective
 
@@ -10,7 +10,7 @@ Reproduce the original January 2024 descriptive study under its unchanged fixed 
 
 ## Scope
 
-The original authoritative study definition is docs/ip06b-study.md at commit 61a2b8803c1b574c7dec925b575aef751dbfb76e, with original run push-47749231783-1. This experiment specializes EXP-011, EXP-012, EXP-013, EXP-009, SNAP-007, RESULT-002 and ARCH-015/022. It does not redefine the original research question or shared requirements.
+The [original authoritative study definition](https://github.com/ochowei/quant-framework-1/blob/61a2b8803c1b574c7dec925b575aef751dbfb76e/docs/ip06b-study.md) is pinned at commit 61a2b8803c1b574c7dec925b575aef751dbfb76e, with original run push-47749231783-1. This experiment specializes EXP-011, EXP-012, EXP-013, EXP-009, SNAP-007, RESULT-002 and ARCH-015/022. It does not redefine the original research question or shared requirements.
 
 ## Requirements
 
@@ -60,7 +60,8 @@ Each run MUST record the readiness, pre-execution, post-execution and preservati
 
 ## Dependencies
 
-- Original [study](../../docs/ip06b-study.md), [formal execution](../../docs/ip06b-formal-execution.md) and [independent reproduction](../../docs/ip06c-reproduction.md).
+- Original [study](https://github.com/ochowei/quant-framework-1/blob/61a2b8803c1b574c7dec925b575aef751dbfb76e/docs/ip06b-study.md), [formal execution](https://github.com/ochowei/quant-framework-1/blob/3e5464c367fe27d8c33aecd580fec3cffba51473/docs/ip06b-formal-execution.md) and [independent reproduction](https://github.com/ochowei/quant-framework-1/blob/3e5464c367fe27d8c33aecd580fec3cffba51473/docs/ip06c-reproduction.md).
+- [Formal and independent execution evidence](https://github.com/ochowei/quant-framework-1/blob/3e5464c367fe27d8c33aecd580fec3cffba51473/docs/ip07f-experiment-evidence.md); [reproduction workflow](../../.github/workflows/treasury-reproduction.yml).
 - Repository experiment, dataset, Snapshot, result and verification contracts; run-experiment Skill.
 
 ## Non-goals

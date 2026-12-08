@@ -2,7 +2,7 @@
 
 Spec category: Repository
 
-Authority status: EFFECTIVE on main after the authorized IP-07G cutover merge.
+Authority status: EFFECTIVE on main.
 
 ## Objective
 
@@ -202,7 +202,7 @@ These criteria define acceptance obligations, not test results. Consult actual e
 ## Dependencies
 
 - [Specification Standard](specification-standard.md) defines writing, IDs, verification references and artifact paths.
-- [Agent instructions](../AGENTS.md) route operation under these Specs. The [contract index](../docs/asset-contract.md) links the authoritative domains and pinned legacy text; the [baseline inventory](../docs/ip07a-contract-inventory.md) preserves migration provenance.
+- [Agent instructions](../AGENTS.md) route operation under these Specs. The [contract index](../docs/asset-contract.md) links the authoritative domains and pinned legacy text; the [baseline inventory](https://github.com/ochowei/quant-framework-1/blob/3e5464c367fe27d8c33aecd580fec3cffba51473/docs/ip07a-contract-inventory.md) preserves migration provenance.
 - Design provenance: approved Architecture Spec V0.1 and confirmed decisions D01–D14, S1–S6, G01–G07 (2026-12-07). Decision labels are provenance only, not Requirement IDs.
 
 ## Non-goals

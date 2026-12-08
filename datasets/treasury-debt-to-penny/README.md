@@ -4,4 +4,4 @@ Source: U.S. Department of the Treasury, Bureau of the Fiscal Service, [Debt to 
 
 Query: https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?fields=record_date,debt_held_public_amt,intragov_hold_amt,tot_pub_debt_out_amt&filter=record_date:gte:2024-01-01,record_date:lte:2024-01-31&sort=record_date&page%5Bsize%5D=100&format=json
 
-Record dates are publication dates; precise historical availability and revisions are unverified. No point-in-time forecasting claims. See docs/ip06b-study.md for the fixed study specification.
+Record dates are publication dates; precise historical availability and revisions are unverified. No point-in-time forecasting claims. See the [fixed original study specification](https://github.com/ochowei/quant-framework-1/blob/61a2b8803c1b574c7dec925b575aef751dbfb76e/docs/ip06b-study.md) and the [reproduction Spec](../../specs/experiments/treasury-debt-reproduction.md).
