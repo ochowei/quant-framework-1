@@ -187,6 +187,7 @@ The repository MUST permit the specification, feature and test locations defined
 - ARCH-020: Method: manual-review — Review a real development change for specification-first acceptance and genuine Red/Green evidence; characterize existing behavior rather than inventing Red.
 - ARCH-021: Method: manual-review — Review an exploration-to-formal transition for fixed conditions and independent validation appropriate to the research.
 - ARCH-022: Method: reproduction — Re-execute a fixed formal experiment independently and compare under its predefined acceptance conditions.
+- ARCH-022: Method: manual-review — Review actual Run and result preservation, retrieval and integrity evidence under RESULT-002 and RESULT-007; reproduction alone does not establish preservation.
 - ARCH-023: Method: manual-review — Confirm applicable point-in-time, survivorship, leakage, selection, costs and baseline controls; do not equate test success with strategy efficacy.
 - ARCH-024: Method: manual-review — Review versioned acceptance rules and changes against prior decisions and actual evidence.
 - ARCH-025: Method: manual-review — Review scope decisions and approval history; distinguish a plan from execution authorization.
