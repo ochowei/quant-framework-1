@@ -16,7 +16,11 @@ Formal and exploratory experiments, research-method fidelity, actual timing, eva
 
 ### EXP-001 — Fixed definition
 
-Before formal execution, MUST establish the intended method, actual asset and Snapshot selection, parameter/search space, evaluation and verification rules; record exact code SHA, command, environment, applicable seeds and result location. Formal execution MUST NOT depend on external notes or chat history.
+Status: RETIRED
+
+Reason: Split independently verifiable obligations under the approved SEM-04 migration; original obligations preserved in the replacements.
+
+Replaced-by: EXP-011, EXP-012, EXP-013
 
 ### EXP-002 — Information boundary
 
@@ -54,9 +58,23 @@ Before formal verification, MUST define exact equality or justified numeric/stat
 
 Verification MUST NOT perform live trading operations.
 
+### EXP-011 — Fixed pre-execution definition
+
+Before formal execution, MUST establish the intended method, actual asset and Snapshot selection, parameter/search space, evaluation and verification rules. Acceptance independence is governed by ARCH-024.
+
+### EXP-012 — Actual Run provenance
+
+A formal Run MUST record the actual pinned conditions under ARCH-015, including exact code SHA, actual assets and Snapshots, parameters, command, environment, applicable seeds, verification rules and result location. Preservation is governed by RESULT-002.
+
+### EXP-013 — Execution independence
+
+Formal execution MUST NOT depend on external notes or chat history.
+
 ## Acceptance Criteria
 
-- EXP-001: Method: manual-review — Compare dated definition and actual run provenance; verify execution is possible from the recorded inputs without external notes or chat history; no post-outcome standard changes.
+- EXP-011: Method: manual-review — Compare the dated fixed definition with the actual execution and verify that evaluation and verification standards were not changed after observing outcomes.
+- EXP-012: Method: manual-review — Compare actual Run provenance and result location with the fixed definition, actual pinned inputs, commands, environment, parameters and applicable seeds and verification rules.
+- EXP-013: Method: manual-review — Verify actual execution can be performed independently using the recorded inputs, versioned code and commands, without external notes or chat history.
 - EXP-002: Method: data-validation — Inspect observation versus known-at times, publication/revision evidence and decision timing.
 - EXP-003: Method: manual-review — Inspect dated constituents, delisting and selection criteria, and limitations.
 - EXP-004: Method: manual-review — Review split, fitting and tuning boundaries and leakage controls.
