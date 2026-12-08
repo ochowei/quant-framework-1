@@ -588,3 +588,56 @@ def time_contract_output_is_explicit(time_contract_data):
     assert record["target_start_date"] == expected_decision
     assert record["target_end_date"] == expected_target_end
     assert record["label_maturity_date"] == expected_target_end
+
+
+@pytest.mark.requirement("SP-020")
+def test_two_stage_split_plan_purges_each_stage_boundary():
+    api = _two_stage()
+    prices = _daily_prices(500)
+    windows = api.build_windows(
+        prices, lookback=90, horizon=7, movement_threshold=0.002
+    )
+    split = api.build_split_plan(
+        len(prices), windows.decision_indices, windows.target_indices
+    )
+    for stage, boundary_name in (
+        ("m1_training", "m1_training_end"),
+        ("m1_validation", "m1_validation_end"),
+        ("m2_training", "m2_training_end"),
+        ("m2_model_validation", "m2_model_validation_end"),
+        ("m2_threshold_validation", "m2_threshold_validation_end"),
+    ):
+        assert np.all(
+            windows.target_indices[split["indices"][stage]]
+            < split["boundaries"][boundary_name]
+        )
+
+
+@pytest.mark.requirement("SP-021")
+def test_m1_direction_thresholds_are_calibrated_from_validation_values():
+    api = _two_stage()
+    p_up = np.array([0.91, 0.81, 0.61, 0.41, 0.31, 0.21])
+    p_down = np.array([0.12, 0.22, 0.32, 0.72, 0.82, 0.92])
+    truth = np.array([1, 1, 1, -1, -1, -1], dtype=np.int8)
+    thresholds = api.calibrate_direction_thresholds(p_up, p_down, truth)
+    assert thresholds == {
+        "tau_up": pytest.approx(0.61),
+        "tau_down": pytest.approx(0.72),
+    }
+
+
+@pytest.mark.requirement("SP-022")
+def test_all_reliability_variants_and_direction_specific_labels_are_available():
+    api = _two_stage()
+    assert api.supported_reliability_variants() == (
+        "baseline",
+        "revin",
+        "revin_learned_pe",
+    )
+    direction = np.array([1, -1, 1, -1, 0], dtype=np.int8)
+    truth = np.array([1, -1, 0, 0, 1], dtype=np.int8)
+    targets = api.reliability_targets(direction, truth)
+    assert targets[1][0].sum() == 2
+    np.testing.assert_array_equal(targets[1][1], [True, False])
+    assert targets[-1][0].sum() == 2
+    np.testing.assert_array_equal(targets[-1][1], [True, False])
