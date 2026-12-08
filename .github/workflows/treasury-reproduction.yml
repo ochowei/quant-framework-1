@@ -245,5 +245,5 @@ jobs:
         if: always()
         with:
           name: archive-comparison-${{ matrix.role }}-evidence
-          path: ${{ runner.temp }}/ip07f-${{ matrix.role }}/
+          path: ${{ runner.temp }}/archive-comparison-${{ matrix.role }}/
           if-no-files-found: error
