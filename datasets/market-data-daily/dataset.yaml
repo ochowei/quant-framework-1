@@ -43,5 +43,7 @@ sources:
     provider: FinanceData KRX-derived index cache
   - id: user-supplied-voo
     provider: User-supplied VOO CSV, upstream provider unknown
-frameworks: []
+frameworks:
+  - id: selective-prediction
+    relation: used-by
 references: []

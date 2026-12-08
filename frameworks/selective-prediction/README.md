@@ -1,0 +1,44 @@
+# Selective Prediction Framework 0.1.0
+
+Run daily confidence-based classification and monthly Variance-Adaptive Risk Defense (VARD) in an independent Python 3.12 environment. The input adapter checks registered price bytes. The methods own feature generation, fit and selection. Evaluation consumes predictions, with allocation separately implemented in `vard_strategy.py`.
+
+## Run
+
+From this directory, use `uv sync --locked` and `uv run --locked selective-prediction --help`. Tests run with `uv run --locked pytest`. Repository CI also invokes the independent Framework verification runner.
+
+```sh
+data=../../datasets/market-data-daily
+uv run --locked selective-prediction confidence \
+  --prices "$data/files/yahoo-finance-20261208/stocks/AAPL.csv" \
+  --manifest "$data/snapshots/yahoo-finance-20261208.yaml" --member stocks/AAPL.csv \
+  --instrument AAPL --price-column 'Adj Close' --start 2013-04-03 --end 2019-12-30 \
+  --output ../../outputs/local/selective-prediction/confidence-example
+
+uv run --locked selective-prediction vard \
+  --prices "$data/files/finance-data-krx-20261208/indices/KOSPI200.KS.csv" \
+  --manifest "$data/snapshots/finance-data-krx-20261208.yaml" \
+  --instrument KOSPI200.KS --start 2015-01-01 --end 2026-04-30 \
+  --output ../../outputs/local/selective-prediction/vard-example
+```
+
+The CSV requires ascending unique ISO session dates and a finite, positive price column. Outputs are `predictions.csv`, `evaluation.json`, `run.json`, and for VARD `strategy.csv`. Use a fresh output directory per execution. A decision date represents the exchange-local session close under the exploration timing assumption. `target_start` is the price anchor. The realized target end and actual return are blank until available. For VARD, start/end select **calendar months**, with the preceding month-end close as the signal price.
+
+## Confidence-based reconstruction
+
+Each instrument uses next-session adjusted-close direction, with ties treated as non-up. Features use past returns, volatility, and price relative to moving averages. Logistic regression, RBF SVC, random forest and extra trees refit at each 126-session boundary. The latest 126 mature observations of a maximum 756-observation window are reserved for calibration. Each session chooses the estimator with the largest class probability. Acceptance requires the winning score to meet the calibration quantile. Scores reflect the individual estimators and need not share a calibrated probability scale.
+
+The separate retrospective risk-coverage curve sorts realized outcomes by score across the evaluation sample. Its ranked subsets describe hindsight coverage and cannot be executed as signals. The settings and listed universe reconstruct the approach using accessible data. The original stock list and complete study settings are unknown. The registered individual stocks represent a current selection, with survivorship and retrospective price-adjustment limitations.
+
+## VARD approximation
+
+Daily features follow the 11-price-feature reconstruction. Training uses the first session on or after the one-calendar-month target, with expanding history limited to labels mature at the checkpoint strictly before the signal close. Realized evaluation uses calendar month-end to month-end returns. The registered month ends are inferred from the session data for exploration. The final observed month needs a later month in the input before its outcome is used.
+
+CatBoost 1.2.10 uses Gaussian uncertainty regression, posterior sampling and 100 virtual ensembles by default. The 500 iterations, depth 6, learning rate 0.03 and seed 42 are reconstruction assumptions. Uncertainty outputs are the native data and knowledge variances. Ranks are the fractions of the preceding 36 estimates at or below the current variance. A accepts any negative expected return, B also requires aleatoric rank ≤0.60, C requires epistemic rank ≤0.60, and D requires both. Incomplete warmup disallows filtered evaluation.
+
+The allocation study assumes initial full exposure, 60% on defense, zero cash yield, no leverage or distributions, priced at the signal close, and 10 bps per unit of exposure turnover. This convention is a simulation with unresolved same-close execution feasibility. Buy and Hold, Static 60%, and MA120 use the same observations. CAGR compounds net monthly returns, MDD includes initial wealth, and Sharpe annualizes mean divided by sample standard deviation at zero risk-free rate. Transaction cost is the sum of monthly fractions charged. This index price study has no trade integration.
+
+## Metrics and research status
+
+Coverage is accepted divided by all realized predictions. Rejected is realized minus accepted. Accuracy is directional accuracy over all realized predictions. Confidence precision is the fraction of predicted-up days that rise. VARD precision is the fraction of accepted defense calls followed by a decline. Selective risk is the fraction of accepted decisions with incorrect direction. Undefined rates have blank or null values. VARD also reports accepted divided by all negative-return candidates.
+
+The source manifest and byte hash fix data versions. The Yahoo and KRX Snapshots have unverified point-in-time status. Historical session availability, exchange-calendar coverage, revisions and applicable data rights require review before formal research. Runs through this entrypoint are Exploration. The KRX source differs from the original Quantiwise series. No fitness or investment-return threshold is used for engineering acceptance.

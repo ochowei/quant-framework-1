@@ -1,0 +1,12 @@
+id: selective-prediction
+version: '0.1.0'
+description: Walk-forward daily confidence selection and monthly VARD research.
+entrypoint: uv run --locked selective-prediction
+datasets:
+  - id: market-data-daily
+    relation: uses
+references:
+  - title: Confidence-Based Selection
+    locator: https://doi.org/10.1007/978-3-030-37838-7_9
+  - title: Selective Index Timing via Probabilistic Gradient Boosting
+    locator: https://doi.org/10.2139/ssrn.6836098
