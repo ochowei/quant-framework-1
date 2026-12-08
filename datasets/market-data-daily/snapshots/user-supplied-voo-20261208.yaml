@@ -1,0 +1,14 @@
+id: user-supplied-voo-20261208
+dataset_version: '1.2'
+source_id: user-supplied-voo
+acquired_at: '2026-12-08T09:25:16+00:00'
+coverage:
+  start: '2010-09-09'
+  end: '2026-12-07'
+sha256: 6dcc2340b245d250a0650473198a511f6dc9de94acf1bfa59aecd3be6b8c6771
+validation:
+  integrity: passed
+  point_in_time: unverified
+validation_evidence: Verified exact uploaded bytes, 4,086 rows, strictly increasing daily dates,
+  finite numeric values, OHLC ordering, and nonnegative integer volume. The acquisition timestamp
+  records import of the attachment.

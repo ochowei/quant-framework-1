@@ -1,0 +1,16 @@
+id: finance-data-krx-20261208
+dataset_version: '1.1'
+source_id: finance-data-krx
+source_revision: '143fef3cc0f2898d35f348c7c78fb918a7a4bec5'
+acquired_at: '2026-12-08T08:45:05+00:00'
+coverage:
+  start: '1990-01-03'
+  end: '2026-12-07'
+sha256: '2207f1c4f122ab03cd9d5c5779b2004c8e98ad714fd123ed10411579a1f7a01b'
+validation:
+  integrity: passed
+  point_in_time: unverified
+validation_evidence: >-
+  Verified the uploaded KOSPI200.KS CSV against its supplied SHA-256, 9,523 rows,
+  date bounds, and strictly increasing dates. OHLC ordering holds for complete
+  rows. The source manifest flags null values and an XKRX session for review.
