@@ -59,3 +59,9 @@ Feature: Two-stage Chronos reliability selection
     Given the registered daily Snapshot command inputs
     When the selective prediction command line is inspected
     Then the Two-Stage method and runtime options are available
+
+  @SP-020 @SP-024
+  Scenario: Each prediction identifies its observation window and label maturity
+    Given a sample with a 90-session observation window and seven-session target
+    When its common prediction output is assembled
+    Then the observation bounds, decision, target interval and label maturity are explicit
