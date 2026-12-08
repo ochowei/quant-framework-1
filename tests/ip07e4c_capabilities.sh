@@ -52,7 +52,7 @@ mkdir -p "$fw/src/cap_exec" "$fw/tests"
 cat > "$fw/framework.yaml" <<'YAML'
 id: cap-exec
 description: Isolated executable capability fixture
-entrypoint: uv run --locked python src/cap_exec/__main__.py 10 13
+entrypoint: uv run --locked python -m src.cap_exec 10 13
 datasets: []
 references: []
 YAML
@@ -61,7 +61,7 @@ cat > "$fw/README.md" <<'MD'
 
 Purpose: demonstrate an independently runnable calculation of the difference of two integers.
 Architecture: cap_exec exposes difference; its command delegates to that function.
-Usage and entrypoint (from Framework root): uv run --locked python src/cap_exec/__main__.py 10 13
+Usage and entrypoint (from Framework root): uv run --locked python -m src.cap_exec 10 13
 Input: two integers; output: integer difference (3 for the example).
 Dependencies: Python 3.12, standard library, pytest for development, own uv.lock.
 Limitations: synthetic isolated verification only; no research data, strategy or financial inference.
@@ -96,7 +96,7 @@ cat > "$fw/src/cap_exec/__main__.py" <<'PY'
 
 import sys
 
-from cap_exec import difference
+from . import difference
 
 if __name__ == "__main__":
     print(difference(int(sys.argv[1]), int(sys.argv[2])))
@@ -115,7 +115,7 @@ PY
     uv sync --locked
     uv run --locked python -c 'import sys; assert sys.version_info[:2] == (3,12); print(sys.prefix)'
     uv run --locked pytest
-    uv run --locked python src/cap_exec/__main__.py 10 13 | tee "$evidence/C01-output.txt"
+    uv run --locked python -m src.cap_exec 10 13 | tee "$evidence/C01-output.txt"
     grep -Fx 3 "$evidence/C01-output.txt"
 )
 echo "C01 PASS executable Framework"
