@@ -56,6 +56,7 @@ Register a formal index only for an actual preserved result with verified conten
 - RESULT-005: Method: pytest — Reject malformed hash or unsafe asset path.
 - RESULT-006: Method: pytest — Reject invalid, missing or unreachable commit and unresolved asset/Snapshot paths; accept pinned historical paths after rename.
 - RESULT-007: Method: pytest — Reject edited bytes or removed historical index; accept a new uniquely identified correction.
+- RESULT-007: Method: gherkin — Reject historical index edit and removal; accept a correction with a new execution ID and unchanged original index.
 - RESULT-008: Method: manual-review — Inspect actual run, hash and evidence before indexing; do not fabricate results.
 
 Criteria are acceptance obligations, not claims of execution. Existing checks and gaps are listed in the [migration map](../../docs/ip07c-contract-map.md). A mapped criterion does not itself establish PASS.
