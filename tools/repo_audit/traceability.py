@@ -385,6 +385,7 @@ def build_report(state):
     excess = collected - expected
     counts = {"A": 0, "T": 0, "E": 0, "V": 0}
     report = {}
+    excluded_not_applicable = []
     for ident, requirement in sorted(state["requirements"].items()):
         if requirement["retired"]:
             continue
@@ -420,21 +421,28 @@ def build_report(state):
                 row["status"] = evidence["status"]
                 row["evidence"] = evidence
             results.append(row)
+        applicable = [row for row in results if row["status"] != "NOT_APPLICABLE"]
+        fully_inapplicable = bool(results) and not applicable
         report[ident] = {
             "definition": requirement,
             "criteria": results,
             "supporting_nodes": supporting,
+            "applicable": not fully_inapplicable,
         }
         if requirement["mandatory"]:
+            if fully_inapplicable:
+                excluded_not_applicable.append(ident)
+                continue
             counts["A"] += 1
-            if results and all(row["mapped"] for row in results):
+            if applicable and all(row["mapped"] for row in applicable):
                 counts["T"] += 1
-                if all(row["status"] in {"PASS", "FAIL"} for row in results):
+                if all(row["status"] in {"PASS", "FAIL"} for row in applicable):
                     counts["E"] += 1
-                    if all(row["status"] == "PASS" for row in results):
+                    if all(row["status"] == "PASS" for row in applicable):
                         counts["V"] += 1
     return {
         "counts": counts,
+        "excluded_not_applicable": excluded_not_applicable,
         "coverage_percent": {
             "traceability": ratio(counts["T"], counts["A"]),
             "execution": ratio(counts["E"], counts["A"]),
@@ -512,7 +520,8 @@ def pytest_sessionfinish(session, exitstatus):
         "Non-test criteria without accepted reviewed evidence remain NOT_RUN.",
         "An approved digest binds evidence bytes, not independent proof of reviewer identity or semantic sufficiency.",
         "Multiple criteria with the same method and ID require explicit review; no guessed mapping.",
-        "Reports are environment-specific; other environments and reviewed inapplicability are not included.",
+        "Reports are environment-specific; other environments are not aggregated.",
+        "Only exact-subject reviewed repository-candidate non-test inapplicability is excluded; pilot-specific limitations cannot waive platform obligations.",
     ]
     failures = list(report["errors"])
     if config.getoption("verify_scenarios"):
@@ -538,10 +547,11 @@ def pytest_sessionfinish(session, exitstatus):
         for entry in state["non_test_evidence"].values()
         if entry["status"] == "FAIL"
     )
-    if config.getoption("require_complete_verification") and (
-        report["counts"]["V"] != report["counts"]["A"]
-    ):
-        failures.append("Incomplete mandatory verification")
+    if config.getoption("require_complete_verification"):
+        if not report["counts"]["A"]:
+            failures.append("No applicable mandatory requirements; completeness is N/A")
+        elif report["counts"]["V"] != report["counts"]["A"]:
+            failures.append("Incomplete mandatory verification")
     report["gate_errors"] = failures
     terminal = config.pluginmanager.get_plugin("terminalreporter")
     if terminal:

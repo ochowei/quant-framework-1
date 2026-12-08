@@ -216,3 +216,87 @@ def test_missing_evidence_cannot_pass_complete_verification(evidence_case):
     assert report["counts"] == {"A": 4, "T": 4, "E": 3, "V": 3}
     assert report["requirements"]["FIX-004"]["criteria"][0]["status"] == "NOT_RUN"
     assert "Incomplete mandatory verification" in result.stdout
+
+
+def mark_reviewed_na(row):
+    row["status"] = "NOT_APPLICABLE"
+    row["applicability_scope"] = "repository-candidate"
+    row["applicability_reason"] = (
+        "Synthetic condition absent throughout this exact candidate scope."
+    )
+
+
+@pytest.mark.requirement("SPEC-023", "SPEC-024")
+def test_reviewed_na_excludes_only_fully_inapplicable_requirement(evidence_case):
+    _, _, manifest = evidence_case
+    mark_reviewed_na(manifest["records"][0])
+    result, report = run_import(evidence_case, strict=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert report["counts"] == {"A": 3, "T": 3, "E": 3, "V": 3}
+    assert report["excluded_not_applicable"] == ["FIX-001"]
+    row = report["requirements"]["FIX-001"]
+    assert row["criteria"][0]["status"] == "NOT_APPLICABLE"
+    assert row["applicable"] is False
+    assert row["criteria"][0]["evidence"]["applicability_reason"]
+
+
+def add_mixed_test(case, *, failing=False):
+    root, _, manifest = case
+    spec = root / "specs/repository/fixture.md"
+    spec.write_text(
+        spec.read_text() + "- FIX-001: Method: pytest — Verify required behavior.\n"
+    )
+    (root / "test_fixture.py").write_text(
+        "import pytest\n@pytest.mark.requirement('FIX-001')\n"
+        f"def test_required(): assert {not failing}\n"
+    )
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "mixed criterion fixture")
+    manifest["subject_commit"] = git(root, "rev-parse", "HEAD")
+    manifest["records"][0]["executed_commit"] = manifest["subject_commit"]
+
+
+@pytest.mark.requirement("SPEC-023", "SPEC-024")
+@pytest.mark.parametrize("failing", [False, True])
+def test_reviewed_na_does_not_hide_remaining_test(evidence_case, failing):
+    add_mixed_test(evidence_case, failing=failing)
+    _, _, manifest = evidence_case
+    mark_reviewed_na(manifest["records"][0])
+    result, report = run_import(evidence_case, strict=True)
+    assert result.returncode == (1 if failing else 0), result.stdout + result.stderr
+    assert report["counts"] == {"A": 4, "T": 4, "E": 4, "V": 3 if failing else 4}
+    assert report["excluded_not_applicable"] == []
+    assert report["requirements"]["FIX-001"]["applicable"] is True
+
+
+@pytest.mark.requirement("SPEC-023", "SPEC-024")
+@pytest.mark.parametrize("defect", ["pilot_scope", "blank_reason", "historical_review"])
+def test_reviewed_na_requires_current_repository_scope(evidence_case, defect):
+    root, _, manifest = evidence_case
+    row = manifest["records"][0]
+    mark_reviewed_na(row)
+    if defect == "pilot_scope":
+        row["applicability_scope"] = "one descriptive experiment"
+    elif defect == "blank_reason":
+        row["applicability_reason"] = ""
+    else:
+        add_mixed_test(evidence_case)
+        row["executed_commit"] = git(root, "rev-parse", "HEAD^")
+    result, report = run_import(evidence_case)
+    assert result.returncode != 0
+    assert "applicability" in result.stdout
+    assert report["counts"]["A"] == 4
+    assert report["excluded_not_applicable"] == []
+    assert report["counts"]["V"] == 0 or defect == "historical_review"
+
+
+@pytest.mark.requirement("SPEC-023", "SPEC-024")
+def test_zero_applicable_requirements_not_a_complete_verification(evidence_case):
+    _, _, manifest = evidence_case
+    for row in manifest["records"]:
+        mark_reviewed_na(row)
+    result, report = run_import(evidence_case, strict=True)
+    assert result.returncode != 0
+    assert report["counts"] == {"A": 0, "T": 0, "E": 0, "V": 0}
+    assert all(value is None for value in report["coverage_percent"].values())
+    assert "No applicable mandatory requirements" in result.stdout

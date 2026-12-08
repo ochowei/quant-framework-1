@@ -13,7 +13,8 @@ from pathlib import Path, PurePosixPath
 SHA256 = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 NON_TEST_METHODS = {"manual-review", "static-audit", "data-validation", "reproduction"}
-STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT_RUN", "UNVERIFIED"}
+STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT_RUN", "UNVERIFIED", "NOT_APPLICABLE"}
+APPLICABILITY_FIELDS = {"applicability_scope", "applicability_reason"}
 TEXT_FIELDS = (
     "requirement",
     "spec_path",
@@ -133,7 +134,16 @@ def load_reviewed_evidence(root, path, pin, criteria, initial_commit):
     verified_files = {}
     commits = set()
     for row in records:
-        if not isinstance(row, dict) or set(row) != {*TEXT_FIELDS, "files"}:
+        if not isinstance(row, dict) or "status" not in row:
+            raise ValueError("invalid evidence record fields")
+        fields = {*TEXT_FIELDS, "files"}
+        if row.get("status") == "NOT_APPLICABLE":
+            if not APPLICABILITY_FIELDS <= row.keys():
+                raise ValueError(
+                    "unsupported evidence status without reviewed applicability"
+                )
+            fields |= APPLICABILITY_FIELDS
+        if set(row) != fields:
             raise ValueError("invalid evidence record fields")
         for field in TEXT_FIELDS:
             if not isinstance(row[field], str) or not row[field].strip():
@@ -148,6 +158,18 @@ def load_reviewed_evidence(root, path, pin, criteria, initial_commit):
         if row["reviewer"].strip().casefold() == row["verifier"].strip().casefold():
             raise ValueError("independent reviewer required")
         executed = row["executed_commit"]
+        if row["status"] == "NOT_APPLICABLE":
+            if row["applicability_scope"] != "repository-candidate":
+                raise ValueError(
+                    "applicability must cover the repository candidate, not a pilot"
+                )
+            reason = row["applicability_reason"]
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError("applicability reason required")
+            if executed != commit:
+                raise ValueError(
+                    "applicability review requires the exact subject commit"
+                )
         if executed not in commits:
             if not COMMIT.fullmatch(executed):
                 raise ValueError("invalid executed commit")
