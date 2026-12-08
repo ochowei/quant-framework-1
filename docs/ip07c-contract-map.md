@@ -125,4 +125,17 @@ The following references identify existing candidate tests by function family. T
 - No legacy rule is intentionally superseded or weakened. Some architecture-level and more detailed requirements cover adjacent scopes; references are used for higher-level obligations. Review actual normative duplication in E/G before removing old authority. The old files remain effective.
 - The foundation's general uniqueness requirement SPEC-009 covers all IDs including retired definitions; D Pilot B proposal remains subject to user approval, including exact scope. No ID checker, marker, BDD dependency or new test is introduced by C.
 - Existing regex private-link self-match remains REVIEW. The static checker cannot prove public accessibility, provenance, licensing or research validity. Original ZIP byte/member checks remain pending.
-- Requirements whose criterion declares manual review still need actual evidence and reviewer; do not declare final coverage or PASS. Candidate source mappings are not proof of semantic completeness; reviewer may identify omissions and require correction before G. 
+- Requirements whose criterion declares manual review still need actual evidence and reviewer; do not declare final coverage or PASS. Candidate source mappings are not proof of semantic completeness; reviewer may identify omissions and require correction before G.
+
+## SEM-04 lifecycle amendment (2026-12-08)
+
+The preceding source map is the historical IP-07C record. The authorized SEM-04 split preserves its source units and original IDs; read retired references in those historical rows through the replacements declared in the versioned Specs. The following is a historical migration crosswalk, not a second normative authority or a registry used by verification tooling.
+
+| Retired ID | Active replacements | Preserved responsibility |
+| --- | --- | --- |
+| SPEC-007 | SPEC-027, SPEC-028 | Shared authority and acyclic normative dependencies |
+| DEP-006 | DEP-009, DEP-010, DEP-011 | Script lock structure, actual generation, paired rename |
+| EXP-001 | EXP-011, EXP-012, EXP-013 | Fixed definition, actual Run provenance, execution independence |
+| VER-007 | VER-018, VER-019 | Actual locked verification and pre-PR checker |
+
+For G05, the historical EXP-001–010 range covers active EXP-002–010 and replacements EXP-011–013. Other historical rows retain their exact source baseline and original meaning. No historical evidence is transferred automatically; review current criteria against the exact candidate. Legacy authority and final acceptance remain unchanged.
