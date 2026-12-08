@@ -451,3 +451,65 @@ def test_two_stage_cli_exposes_explicit_runtime_options():
     assert "two-stage" in method_action.choices
     assert "--config" in options
     assert "--device" in options
+
+
+@scenario(
+    FEATURE,
+    "Each prediction identifies its observation window and label maturity",
+)
+def test_two_stage_prediction_time_contract():
+    pass
+
+
+@given(
+    "a sample with a 90-session observation window and seven-session target",
+    target_fixture="time_contract_sample",
+)
+def time_contract_sample():
+    return _two_stage(), _daily_prices(130)
+
+
+@when("its common prediction output is assembled", target_fixture="time_contract_data")
+def time_contract_data(time_contract_sample):
+    api, prices = time_contract_sample
+    windows = api.build_windows(
+        prices, lookback=90, horizon=7, movement_threshold=0.002
+    )
+    return api, windows, prices
+
+
+@then(
+    "the observation bounds, decision, target interval and label maturity are explicit"
+)
+def time_contract_output_is_explicit(time_contract_data):
+    api, windows, prices = time_contract_data
+    assert hasattr(windows, "observation_window_start_dates"), (
+        "Each Two-Stage sample must expose its 90-session observation window"
+    )
+    sample_index = 0
+    decision_index = int(windows.decision_indices[sample_index])
+    expected_start = str(prices.index[decision_index - 89].date())
+    expected_decision = str(windows.decision_dates[sample_index].date())
+    expected_target_end = str(windows.target_end_dates[sample_index].date())
+    record = api.prediction_record(
+        instrument="SPY",
+        observation_window_start_date=expected_start,
+        observation_window_end_date=expected_decision,
+        decision_date=expected_decision,
+        target_start_date=expected_decision,
+        target_end_date=expected_target_end,
+        variant="baseline",
+        p_up=0.8,
+        p_down=0.1,
+        primary_direction=1,
+        reliability_score=0.7,
+        reliability_threshold=0.65,
+        accepted=True,
+        abstention_reason=None,
+    )
+    assert record["observation_window_start_date"] == expected_start
+    assert record["observation_window_end_date"] == expected_decision
+    assert record["decision_date"] == expected_decision
+    assert record["target_start_date"] == expected_decision
+    assert record["target_end_date"] == expected_target_end
+    assert record["label_maturity_date"] == expected_target_end
