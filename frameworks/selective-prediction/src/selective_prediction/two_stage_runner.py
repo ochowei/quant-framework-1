@@ -305,6 +305,12 @@ def run_two_stage(
                 reason = None
             row = prediction_record(
                 instrument=instrument,
+                observation_window_start_date=_session_string(
+                    windows.observation_window_start_dates[sample_index]
+                ),
+                observation_window_end_date=_session_string(
+                    windows.observation_window_end_dates[sample_index]
+                ),
                 decision_date=_session_string(windows.decision_dates[sample_index]),
                 target_start_date=_session_string(
                     windows.target_start_dates[sample_index]
@@ -373,6 +379,19 @@ def run_two_stage(
                 "threshold_selection": "m2_threshold_validation",
             },
             **threshold_config,
+        },
+        "time_contract": {
+            "observation_window": (
+                f"{int(data_config['lookback'])} observed sessions through and "
+                "including the decision session"
+            ),
+            "decision": "after the observation session close; features use no later session",
+            "target_interval": (
+                "selected price from the decision session close to the close "
+                f"{int(data_config['horizon'])} observations later"
+            ),
+            "label_maturity": "the target-end session close",
+            "purge_rule": "a training or validation label is eligible only when target index is before the next stage's first decision index",
         },
         "split_boundaries": {
             "observation_indices": split_plan["boundaries"],

@@ -27,6 +27,8 @@ class TwoStageWindows:
     """Past-only features and forward labels with explicit information times."""
 
     observation_dates: pd.DatetimeIndex
+    observation_window_start_dates: pd.DatetimeIndex
+    observation_window_end_dates: pd.DatetimeIndex
     decision_dates: pd.DatetimeIndex
     target_start_dates: pd.DatetimeIndex
     target_end_dates: pd.DatetimeIndex
@@ -81,6 +83,8 @@ def build_windows(
     target_end_dates = dates.take(target_indices)
     return TwoStageWindows(
         observation_dates=dates,
+        observation_window_start_dates=dates.take(decision_indices - lookback + 1),
+        observation_window_end_dates=dates.take(decision_indices),
         decision_dates=decision_dates,
         target_start_dates=decision_dates,
         target_end_dates=target_end_dates,
@@ -380,6 +384,8 @@ def selection_metrics(
 def prediction_record(
     *,
     instrument: str,
+    observation_window_start_date: str | None = None,
+    observation_window_end_date: str | None = None,
     decision_date: str,
     target_start_date: str,
     target_end_date: str,
@@ -394,6 +400,8 @@ def prediction_record(
 ) -> dict[str, Any]:
     return {
         "instrument": instrument,
+        "observation_window_start_date": observation_window_start_date,
+        "observation_window_end_date": observation_window_end_date,
         "decision_date": decision_date,
         "target_start_date": target_start_date,
         "target_end_date": target_end_date,
