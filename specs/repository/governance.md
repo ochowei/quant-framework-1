@@ -20,7 +20,7 @@ Keep the repository small; MUST NOT add a research-management platform, registry
 
 ### GOV-002 — Change authorization
 
-Formal repository changes MUST follow ARCH-026; read-only work needs no PR. If unable to submit a required PR, report the blocker. Do not force-push or change repository visibility or agreed architecture without explicit approval.
+Formal repository changes MUST follow ARCH-026; read-only work needs no PR. If unable to submit a required PR, report the blocker. Do not force-push or change repository visibility or agreed architecture without explicit approval. Asset deletion remains subject to ASSET-028.
 
 ### GOV-003 — Pre-change inspection
 

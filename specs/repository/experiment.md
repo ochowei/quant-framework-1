@@ -16,7 +16,7 @@ Formal and exploratory experiments, research-method fidelity, actual timing, eva
 
 ### EXP-001 — Fixed definition
 
-Before formal execution, MUST establish the intended method, actual asset and Snapshot selection, parameter/search space, evaluation and verification rules; record exact code SHA, command, environment, applicable seeds and result location.
+Before formal execution, MUST establish the intended method, actual asset and Snapshot selection, parameter/search space, evaluation and verification rules; record exact code SHA, command, environment, applicable seeds and result location. Formal execution MUST NOT depend on external notes or chat history.
 
 ### EXP-002 — Information boundary
 
@@ -56,7 +56,7 @@ Verification MUST NOT perform live trading operations.
 
 ## Acceptance Criteria
 
-- EXP-001: Method: manual-review — Compare dated definition and actual run provenance; no post-outcome standard changes.
+- EXP-001: Method: manual-review — Compare dated definition and actual run provenance; verify execution is possible from the recorded inputs without external notes or chat history; no post-outcome standard changes.
 - EXP-002: Method: data-validation — Inspect observation versus known-at times, publication/revision evidence and decision timing.
 - EXP-003: Method: manual-review — Inspect dated constituents, delisting and selection criteria, and limitations.
 - EXP-004: Method: manual-review — Review split, fitting and tuning boundaries and leakage controls.

@@ -20,7 +20,7 @@ Local run outputs MUST use outputs/local/<asset>/<execution-id>/ and remain igno
 
 ### RESULT-002 — Complete preservation
 
-Formal runs MUST preserve complete results and reproducibility evidence, verify SHA-256, and ensure actual authorized retrieval without reliance on chat or external notes. No storage provider, archive format or location metadata field is mandated; private storage details remain outside Git.
+Formal runs MUST preserve complete results and reproducibility evidence, verify SHA-256, and ensure actual authorized retrieval without reliance on chat or external notes. No storage provider, archive format or location metadata field is mandated; private storage details remain outside Git. Execution independence is governed by EXP-001.
 
 ### RESULT-003 — Index location
 
@@ -40,7 +40,7 @@ Formal index git_commit MUST be a full Git commit containing the actual asset an
 
 ### RESULT-007 — Index immutability
 
-Existing formal result index bytes MUST NOT be changed or removed merely because an asset is renamed/deleted. A correction requires a new index with a new execution ID; retain prior indexes and results.
+Existing formal result indexes MUST be byte-immutable and MUST NOT be removed, including when an asset is renamed or deleted. A correction requires a new index with a new execution ID; retain prior indexes and results.
 
 ### RESULT-008 — Actual registration
 
