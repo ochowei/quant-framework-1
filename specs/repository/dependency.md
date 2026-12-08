@@ -54,6 +54,7 @@ Unresolved external imports are not repository assets; ambiguous internal names 
 - DEP-004: Method: manual-review — Review independent locked test/installation evidence and applicable commands.
 - DEP-005: Method: manual-review — Check actual invocation, dependencies and isolation.
 - DEP-006: Method: pytest — Reject invalid inline TOML, missing/extra/orphan locks; accept valid isolated and root cases.
+- DEP-006: Method: manual-review — Inspect actual uv lock --script generation and matching locked execution for isolated Scripts; verify the lock pair survives applicable renames.
 - DEP-007: Method: pytest — Check reverse imports, cross-Framework imports, legal Lib imports and cycle reports.
 - DEP-008: Method: manual-review — Inspect REVIEW findings, runtime paths and actual environment evidence.
 
