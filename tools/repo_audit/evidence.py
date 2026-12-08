@@ -167,7 +167,9 @@ def load_reviewed_evidence(root, path, pin, criteria, initial_commit):
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError("applicability reason required")
             if executed != commit:
-                raise ValueError("applicability review requires the exact subject commit")
+                raise ValueError(
+                    "applicability review requires the exact subject commit"
+                )
         if executed not in commits:
             if not COMMIT.fullmatch(executed):
                 raise ValueError("invalid executed commit")

@@ -221,7 +221,9 @@ def test_missing_evidence_cannot_pass_complete_verification(evidence_case):
 def mark_reviewed_na(row):
     row["status"] = "NOT_APPLICABLE"
     row["applicability_scope"] = "repository-candidate"
-    row["applicability_reason"] = "Synthetic condition absent throughout this exact candidate scope."
+    row["applicability_reason"] = (
+        "Synthetic condition absent throughout this exact candidate scope."
+    )
 
 
 @pytest.mark.requirement("SPEC-023", "SPEC-024")
