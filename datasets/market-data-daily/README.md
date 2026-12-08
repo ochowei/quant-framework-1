@@ -6,12 +6,17 @@ source. The original 20 files are covered by the
 [Yahoo Finance](snapshots/yahoo-finance-20261208.yaml) and
 [Binance Spot](snapshots/binance-spot-20261208.yaml) snapshots.
 
-In the import workspace, resolve the original snapshot member paths from
-`raw/20261208/`. The [KOSPI 200 snapshot](snapshots/finance-data-krx-20261208.yaml)
-is stored as `raw/finance-data-krx-20261208/indices/KOSPI200.KS.csv`. Each folder
-keeps its upload's `manifest.csv` with coverage, checksums, and validation notes.
-The raw directory is Git-ignored. A fresh checkout requires the authorized
-source files before use.
+The CSVs are available in a fresh Git checkout. Resolve each manifest's member
+paths relative to `files/<snapshot-id>/`.
+
+| Snapshot | CSVs in the checkout |
+| --- | --- |
+| Yahoo Finance | [`files/yahoo-finance-20261208/`](files/yahoo-finance-20261208/) |
+| Binance Spot | [`files/binance-spot-20261208/`](files/binance-spot-20261208/) |
+| [KOSPI 200](snapshots/finance-data-krx-20261208.yaml) | [`files/finance-data-krx-20261208/indices/KOSPI200.KS.csv`](files/finance-data-krx-20261208/indices/KOSPI200.KS.csv) |
+
+The Git-tracked copies were migrated from the upload after public redistribution
+was confirmed. All 21 files match the SHA-256 values in the existing snapshots.
 
 The original Yahoo Finance attempt for `^KS200` returned no rows. The follow-up
 upload supplies the KOSPI 200 as `KOSPI200.KS` from the
