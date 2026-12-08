@@ -1703,3 +1703,119 @@ def test_explicit_script_execution_coordination_is_not_an_import(repo):
         "import subprocess\nsubprocess.run(['python', '-m', 'scripts.target'], check=True)\n",
     )
     assert Audit(repo).run() == []
+
+HISTORY_FEATURE = "../features/repository/formal-history.feature"
+
+
+@scenario(HISTORY_FEATURE, "Reject editing a recorded result index")
+def test_bdd_reject_history_edit():
+    pass
+
+
+@scenario(HISTORY_FEATURE, "Reject removing a recorded result index")
+def test_bdd_reject_history_removal():
+    pass
+
+
+@scenario(HISTORY_FEATURE, "Register a correction with a new execution identity")
+def test_bdd_register_correction():
+    pass
+
+
+@scenario(HISTORY_FEATURE, "Reject removing an apparently unused Snapshot")
+def test_bdd_reject_unapproved_removal():
+    pass
+
+
+@scenario(HISTORY_FEATURE, "Reject removing a Snapshot used by a formal result")
+def test_bdd_reject_referenced_removal():
+    pass
+
+
+@given("a recorded formal result", target_fixture="recorded_result")
+def recorded_result(history):
+    repo, base, snapshot = history
+    path = "outputs/index/run.yaml"
+    dump(repo, path, result_record(base))
+    recorded = commit_tree(repo)
+    return repo, base, recorded, path, snapshot, (repo / path).read_bytes()
+
+
+@when("the recorded index is edited")
+def edit_recorded_index(recorded_result):
+    repo, _, _, path, _, original = recorded_result
+    (repo / path).write_bytes(b"# edited\n" + original)
+    stage_tree(repo)
+
+
+@then("the historical edit is rejected")
+def reject_recorded_edit(recorded_result):
+    repo, _, recorded, _, _, _ = recorded_result
+    assert any("result index is immutable" in e for e in Audit(repo).run(recorded))
+
+
+@when("the recorded index is removed")
+def remove_recorded_index(recorded_result):
+    repo, _, _, path, _, _ = recorded_result
+    (repo / path).unlink()
+    stage_tree(repo)
+
+
+@then("the historical removal is rejected")
+def reject_recorded_removal(recorded_result):
+    repo, _, recorded, _, _, _ = recorded_result
+    assert any("result index removal" in e for e in Audit(repo).run(recorded))
+
+
+@when("a correction uses a new execution ID")
+def register_correction(recorded_result):
+    repo, base, _, _, _, _ = recorded_result
+    correction = result_record(base, "run-2")
+    correction["sha256"] = "c" * 64
+    dump(repo, "outputs/index/run-2.yaml", correction)
+    stage_tree(repo)
+
+
+@then("the correction is accepted and the recorded index remains unchanged")
+def accept_correction(recorded_result):
+    repo, _, recorded, path, _, original = recorded_result
+    assert Audit(repo).run(recorded) == []
+    assert (repo / path).read_bytes() == original
+    assert (repo / "outputs/index/run-2.yaml").is_file()
+
+
+@given("a registered Snapshot without a recorded result", target_fixture="removal_case")
+def unused_snapshot(history):
+    return history
+
+
+@given("a registered Snapshot referenced by a formal result", target_fixture="removal_case")
+def referenced_snapshot(recorded_result):
+    repo, _, recorded, _, snapshot, _ = recorded_result
+    return repo, recorded, snapshot
+
+
+@when("removal is requested without authorization", target_fixture="removal_errors")
+def request_unapproved_removal(removal_case):
+    repo, base, path = removal_case
+    (repo / path).unlink()
+    stage_tree(repo)
+    return Audit(repo).run(base)
+
+
+@when("removal is requested with an exception", target_fixture="removal_errors")
+def request_referenced_removal(removal_case):
+    repo, base, path = removal_case
+    (repo / path).unlink()
+    stage_tree(repo)
+    return Audit(repo).run(base, [path], "Requested fixture removal")
+
+
+@then("the unauthorized removal is rejected")
+def reject_unapproved_removal(removal_errors):
+    assert any("explicit approval" in e for e in removal_errors)
+
+
+@then("the referenced removal is rejected")
+def reject_referenced_removal(removal_errors):
+    assert any("referenced Snapshot removal" in e for e in removal_errors)
