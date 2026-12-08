@@ -1,0 +1,35 @@
+seed: 17
+data:
+  start_date: "2000-01-03"
+  end_date_exclusive: "2025-11-12"
+  lookback: 90
+  horizon: 7
+  movement_threshold: 0.002
+split:
+  primary_train: 0.50
+  primary_validation: 0.10
+  meta_train: 0.70
+  meta_validation: 0.15
+primary:
+  model_id: "amazon/chronos-t5-tiny"
+  revision: "29d808298f1a62493e7b9a5e08529d0d930fa189"
+  samples: 30
+  inference_batch_size: 16
+  approved_checkpoint: null
+reliability:
+  risk_cap: 0.20
+  minimum_coverage: 0.05
+  minimum_training_samples: 20
+  minimum_model_validation_samples: 5
+  minimum_threshold_validation_samples: 5
+  conv_channels: 64
+  conv_kernel_size: 5
+  transformer_layers: 2
+  attention_heads: 4
+  dropout: 0.10
+  hidden_dim: 128
+  batch_size: 64
+  learning_rate: 0.0003
+  epochs: 60
+  patience: 8
+  variants: [baseline, revin, revin_learned_pe]

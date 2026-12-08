@@ -10,10 +10,8 @@ import pandas as pd
 import pytest
 import yaml
 from pytest_bdd import given, parsers, scenario, then, when
-
-from selective_prediction.data import load_prices
 from selective_prediction.cli import parser as cli_parser
-
+from selective_prediction.data import load_prices
 
 FEATURE = "../features/two-stage-selection.feature"
 
@@ -36,7 +34,10 @@ def test_two_stage_label_maturity():
     pass
 
 
-@given("daily observations with a seven-session forward target", target_fixture="price_series")
+@given(
+    "daily observations with a seven-session forward target",
+    target_fixture="price_series",
+)
 def price_series():
     return _daily_prices()
 
@@ -44,7 +45,9 @@ def price_series():
 @when("chronological stage boundaries are applied", target_fixture="stage_data")
 def stage_data(price_series):
     api = _two_stage()
-    windows = api.build_windows(price_series, lookback=90, horizon=7, movement_threshold=0.002)
+    windows = api.build_windows(
+        price_series, lookback=90, horizon=7, movement_threshold=0.002
+    )
     splits = api.build_split_plan(
         len(price_series), windows.decision_indices, windows.target_indices
     )
@@ -71,7 +74,10 @@ def test_two_stage_future_perturbation():
     pass
 
 
-@given("a fixed information cutoff and a pinned Chronos source", target_fixture="fixed_windows")
+@given(
+    "a fixed information cutoff and a pinned Chronos source",
+    target_fixture="fixed_windows",
+)
 def fixed_windows():
     api = _two_stage()
     prices = _daily_prices(120)
@@ -90,12 +96,19 @@ def extended_windows(fixed_windows):
     return earlier, api.build_windows(extended, 90, 7, 0.002)
 
 
-@then("the earlier feature window prediction and frozen direction thresholds are unchanged")
+@then(
+    "the earlier feature window prediction and frozen direction thresholds are unchanged"
+)
 def earlier_outputs_unchanged(fixed_windows, extended_windows):
     api, _ = fixed_windows
     earlier, extended = extended_windows
-    np.testing.assert_array_equal(earlier.decision_indices, extended.decision_indices[: len(earlier.decision_indices)])
-    np.testing.assert_array_equal(earlier.windows, extended.windows[: len(earlier.windows)])
+    np.testing.assert_array_equal(
+        earlier.decision_indices,
+        extended.decision_indices[: len(earlier.decision_indices)],
+    )
+    np.testing.assert_array_equal(
+        earlier.windows, extended.windows[: len(earlier.windows)]
+    )
     p_up = np.linspace(0.1, 0.9, len(earlier.labels))
     p_down = np.linspace(0.9, 0.1, len(earlier.labels))
     calibration = api.calibrate_direction_thresholds(
@@ -115,7 +128,10 @@ def test_direction_cutoffs_are_validation_only():
     pass
 
 
-@given("distinct Up and Down probability samples and validation labels", target_fixture="direction_data")
+@given(
+    "distinct Up and Down probability samples and validation labels",
+    target_fixture="direction_data",
+)
 def direction_data():
     return (
         np.array([0.9, 0.6, 0.3, 0.3, 0.4, 0.1]),
@@ -142,7 +158,10 @@ def test_direction_separated_reliability_targets():
     pass
 
 
-@given("frozen Up and Down M1 signals with Up Down and Same outcomes", target_fixture="signal_labels")
+@given(
+    "frozen Up and Down M1 signals with Up Down and Same outcomes",
+    target_fixture="signal_labels",
+)
 def signal_labels():
     return np.array([1, -1, 1, -1, 0]), np.array([1, -1, 0, 0, 1], dtype=np.int8)
 
@@ -152,7 +171,9 @@ def reliability_targets(signal_labels):
     return _two_stage().reliability_targets(*signal_labels)
 
 
-@then("each directional model receives only its side and Same outcomes count as incorrect calls")
+@then(
+    "each directional model receives only its side and Same outcomes count as incorrect calls"
+)
 def directional_targets_are_correct(reliability_targets):
     up_mask, up_target = reliability_targets[1]
     down_mask, down_target = reliability_targets[-1]
@@ -172,7 +193,10 @@ def variant_config():
     return {"variant": "baseline"}
 
 
-@when(parsers.parse("the reliability variant is {variant}"), target_fixture="selected_variant")
+@when(
+    parsers.parse("the reliability variant is {variant}"),
+    target_fixture="selected_variant",
+)
 def selected_variant(variant_config, variant):
     api = _two_stage()
     if variant not in api.supported_reliability_variants():
@@ -193,7 +217,10 @@ def test_infeasible_gate_abstains():
     pass
 
 
-@given("validation scores that cannot meet the risk and minimum coverage limits", target_fixture="gate_data")
+@given(
+    "validation scores that cannot meet the risk and minimum coverage limits",
+    target_fixture="gate_data",
+)
 def infeasible_gate_data():
     return np.array([0.1, 0.2, 0.3, 0.4]), np.array([False, False, False, False])
 
@@ -215,7 +242,9 @@ def infeasible_group_rejects(operating_point):
     np.testing.assert_array_equal(accepted, [False, False])
 
 
-@scenario(FEATURE, "Zero M1 directional signals produce no fabricated reliability score")
+@scenario(
+    FEATURE, "Zero M1 directional signals produce no fabricated reliability score"
+)
 def test_zero_m1_signals_have_undefined_metrics():
     pass
 
@@ -228,10 +257,14 @@ def zero_signal_data():
 @when("Two-Stage selection is evaluated", target_fixture="zero_signal_metrics")
 def zero_signal_metrics(zero_signal_data):
     direction, truth = zero_signal_data
-    return _two_stage().selection_metrics(direction, truth, np.zeros(len(direction), dtype=bool))
+    return _two_stage().selection_metrics(
+        direction, truth, np.zeros(len(direction), dtype=bool)
+    )
 
 
-@then("the group accepts zero signals and reports null reliability metrics with an explicit denominator")
+@then(
+    "the group accepts zero signals and reports null reliability metrics with an explicit denominator"
+)
 def zero_metrics_are_explicit(zero_signal_metrics):
     assert zero_signal_metrics["accepted"] == 0
     assert zero_signal_metrics["m2_coverage_denominator"] == 0
@@ -240,12 +273,17 @@ def zero_metrics_are_explicit(zero_signal_metrics):
     assert zero_signal_metrics["mean_reliability"] is None
 
 
-@scenario(FEATURE, "A registered input keeps its PIT status separate from engineering output")
+@scenario(
+    FEATURE, "A registered input keeps its PIT status separate from engineering output"
+)
 def test_registered_snapshot_pit_status_is_preserved():
     pass
 
 
-@given("a byte verified registered daily Snapshot with unknown point in time availability", target_fixture="snapshot_files")
+@given(
+    "a byte verified registered daily Snapshot with unknown point in time availability",
+    target_fixture="snapshot_files",
+)
 def snapshot_files(tmp_path):
     raw = b"Date,Close\n2020-01-01,100\n2020-01-02,101\n"
     digest = hashlib.sha256(raw).hexdigest()
@@ -256,7 +294,9 @@ def snapshot_files(tmp_path):
         "source_id": "yahoo-finance",
         "hash_scope": "manifest",
         "sha256": hashlib.sha256(
-            json.dumps(members, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+            json.dumps(
+                members, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode()
         ).hexdigest(),
         "members": members,
         "validation": {"integrity": "passed", "point_in_time": "unverified"},
@@ -274,7 +314,9 @@ def snapshot_provenance(snapshot_files):
     return load_prices(path, manifest, "Close", member="etfs/SPY.csv")[1]
 
 
-@then("the output identifies the Snapshot and retains point in time status as unverified")
+@then(
+    "the output identifies the Snapshot and retains point in time status as unverified"
+)
 def snapshot_pit_stays_unverified(snapshot_provenance):
     assert snapshot_provenance["snapshot"] == "snapshot-test"
     assert snapshot_provenance["point_in_time"] == "unverified"
@@ -286,21 +328,29 @@ def test_two_stage_cli_contract():
     pass
 
 
-@given("the registered daily Snapshot command inputs", target_fixture="two_stage_parser")
+@given(
+    "the registered daily Snapshot command inputs", target_fixture="two_stage_parser"
+)
 def two_stage_parser():
     return cli_parser()
 
 
-@when("the selective prediction command line is inspected", target_fixture="method_action")
+@when(
+    "the selective prediction command line is inspected", target_fixture="method_action"
+)
 def method_action(two_stage_parser):
-    return next(action for action in two_stage_parser._actions if action.dest == "method")
+    return next(
+        action for action in two_stage_parser._actions if action.dest == "method"
+    )
 
 
 @then("the Two-Stage method and runtime options are available")
 def two_stage_method_options(two_stage_parser, method_action):
     assert "two-stage" in method_action.choices
     option_strings = {
-        option for action in two_stage_parser._actions for option in action.option_strings
+        option
+        for action in two_stage_parser._actions
+        for option in action.option_strings
     }
     assert "--config" in option_strings
     assert "--device" in option_strings
@@ -321,7 +371,9 @@ def test_primary_source_requires_a_pinned_identity():
     assert public["revision"] == "29d808298f1a62493e7b9a5e08529d0d930fa189"
     assert public["fine_tuned"] is False
     with pytest.raises(ValueError, match="revision"):
-        api.resolve_primary_source({"model_id": "amazon/chronos-t5-tiny", "revision": None})
+        api.resolve_primary_source(
+            {"model_id": "amazon/chronos-t5-tiny", "revision": None}
+        )
     with pytest.raises(ValueError, match="approval"):
         api.resolve_primary_source(
             {

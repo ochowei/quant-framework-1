@@ -1,9 +1,11 @@
 """Run either method against a registered snapshot in exploration mode."""
 
 import argparse
+import hashlib
 import importlib.metadata
 import json
 import platform
+import sys
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -18,15 +20,21 @@ from .vard_strategy import strategy_metrics
 
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("method", choices=["confidence", "vard", "shmm"])
+    cli.add_argument("method", choices=["confidence", "vard", "shmm", "two-stage"])
     cli.add_argument("--prices", type=Path, required=True)
     cli.add_argument("--manifest", type=Path, required=True)
     cli.add_argument("--member")
     cli.add_argument("--instrument", required=True)
     cli.add_argument("--price-column", default="Close")
-    cli.add_argument("--start", type=date.fromisoformat, required=True)
-    cli.add_argument("--end", type=date.fromisoformat, required=True)
+    cli.add_argument("--start", type=date.fromisoformat)
+    cli.add_argument("--end", type=date.fromisoformat)
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument(
+        "--config",
+        type=Path,
+        default=Path(__file__).resolve().parents[2] / "config" / "two-stage.yaml",
+    )
+    cli.add_argument("--device", default="cpu")
     cli.add_argument("--seed", type=int)
     cli.add_argument("--quantile", type=float, default=0.9)
     cli.add_argument("--iterations", type=int, default=500)
@@ -51,8 +59,60 @@ def parser():
 def main():
     cli = parser()
     args = cli.parse_args()
-    if args.start > args.end or not args.instrument.strip():
-        cli.error("Require start <= end and a nonempty instrument")
+    if not args.instrument.strip():
+        cli.error("Require a nonempty instrument")
+    if args.method == "two-stage":
+        if args.member is None:
+            cli.error("Two-Stage requires the registered --member path")
+        if args.output.exists():
+            cli.error("Output directory already exists")
+        try:
+            import yaml
+
+            config_bytes = args.config.read_bytes()
+            config = yaml.safe_load(config_bytes)
+            if not isinstance(config, dict):
+                raise TypeError("Two-Stage config must contain a YAML mapping")
+            prices, provenance = load_prices(
+                args.prices, args.manifest, args.price_column, args.member
+            )
+            from .two_stage_runner import run_two_stage
+
+            run = run_two_stage(
+                prices,
+                provenance,
+                args.instrument,
+                config,
+                args.output,
+                config_sha256=hashlib.sha256(config_bytes).hexdigest(),
+                device=args.device,
+                command=sys.argv,
+            )
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            RuntimeError,
+            FileNotFoundError,
+            OSError,
+        ) as error:
+            cli.error(str(error))
+        print(
+            json.dumps(
+                {
+                    "status": run["status"],
+                    "instrument": run["instrument"],
+                    "snapshot": run["snapshot"]["snapshot"],
+                    "point_in_time": run["point_in_time"],
+                    "variants": list(run["variants"]),
+                    "output": str(args.output),
+                },
+                indent=2,
+            )
+        )
+        return
+    if args.start is None or args.end is None or args.start > args.end:
+        cli.error("Require start <= end")
     if args.method == "confidence" and not 0 <= args.quantile <= 1:
         cli.error("Quantile must be between zero and one")
     if args.method == "vard" and (
