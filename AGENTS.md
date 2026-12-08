@@ -28,6 +28,7 @@ Choose the primary skill for the requested outcome and read additional skills on
 - Identify applicable requirements, acceptance conditions, affected assets and verification scope before editing. Use manage-spec for proposed contract changes; public contract changes require human approval.
 - For new or corrected testable behavior, record genuine Red/Green evidence under VER-011 and ARCH-020. Existing behavior may be characterized without fabricated Red. Use applicable Gherkin and direct tests; follow the Specification Standard for references.
 - Run the repository audit and applicable locked checks described by audit-repo. Run the actual locked checker before opening a formal PR (VER-019). CI checks complete applicable requirement mapping and reports actual verification coverage separately. Independent Framework environments remain separate. See VER-012–014 for PR records, actual results and CI scope.
+- Apply GOV-011/012 when choosing deliverables and before submitting a PR or closing a plan. Record temporary-file disposition in the existing PR or external plan; do not create a separate repository report just to prove cleanup.
 - Use the [PR template](.github/pull_request_template.md). Distinguish implementation, verification and human acceptance. Report BLOCKED, NOT_RUN or UNVERIFIED work rather than claiming completion. Never automatically merge. Do not change branch protection, visibility, approved scope or effective authority without authorization.
 
 ### Research and history safeguards
