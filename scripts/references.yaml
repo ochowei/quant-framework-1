@@ -2,3 +2,4 @@ treasury_debt_study.py:
   - title: Debt to the Penny official dataset
     locator: https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/
     type: documentation
+    relation: data-source-documentation
