@@ -323,7 +323,7 @@ def test_coverage_order(repo, start, end, valid):
     assert (not errors) == valid
 
 
-@pytest.mark.requirement("DEP-006")
+@pytest.mark.requirement("DEP-009")
 def test_script_lock_pair(repo):
     write(repo, "scripts/plain.py", "print(1)\n")
     assert Audit(repo).run() == []
@@ -377,7 +377,7 @@ def test_git_index_paths_and_untracked_files(repo):
     assert any("unexpected repository root entry" in e for e in Audit(repo).run())
 
 
-@pytest.mark.requirement("DEP-006")
+@pytest.mark.requirement("DEP-009")
 def test_invalid_pep723_metadata_and_lock(repo):
     write(repo, "scripts/isolated.py", "# /// script\n# invalid\n# ///\n")
     write(repo, "scripts/isolated.py.lock", "version = 1\n")
