@@ -153,18 +153,49 @@ def earlier_outputs_unchanged(fixed_windows, extended_windows):
     np.testing.assert_array_equal(
         earlier.windows, extended.windows[: len(earlier.windows)]
     )
-    p_up = np.linspace(0.1, 0.9, len(earlier.labels))
-    p_down = np.linspace(0.9, 0.1, len(earlier.labels))
-    calibration = api.calibrate_direction_thresholds(
+    np.testing.assert_array_equal(earlier.labels[:24], extended.labels[:24])
+    p_up = np.linspace(0.1, 0.9, 100)
+    p_down = np.linspace(0.9, 0.1, 100)
+    calibration_before = api.calibrate_direction_thresholds(
         p_up[:20], p_down[:20], earlier.labels[:20]
     )
-    changed_later = api.calibrate_direction_thresholds(
-        p_up[:20], p_down[:20], earlier.labels[:20]
+    calibration_after = api.calibrate_direction_thresholds(
+        p_up[:20], p_down[:20], extended.labels[:20]
     )
-    assert calibration == changed_later
-    before = api.classify_directions(p_up[20:40], p_down[20:40], **calibration)
-    after = api.classify_directions(p_up[20:40], p_down[20:40], **changed_later)
-    np.testing.assert_array_equal(before, after)
+    assert calibration_before == calibration_after
+    prediction_before = api.classify_directions(
+        p_up[20:24], p_down[20:24], **calibration_before
+    )
+    prediction_after = api.classify_directions(
+        p_up[20:24], p_down[20:24], **calibration_after
+    )
+    np.testing.assert_array_equal(prediction_before, prediction_after)
+
+    validation_prediction_before = api.classify_directions(
+        p_up[:20], p_down[:20], **calibration_before
+    )
+    validation_prediction_after = api.classify_directions(
+        p_up[:20], p_down[:20], **calibration_after
+    )
+    reliability_scores = np.linspace(0.05, 0.95, 100)
+    gate_before = api.select_reliability_threshold(
+        reliability_scores[:20],
+        validation_prediction_before == earlier.labels[:20],
+        risk_cap=1.0,
+    )
+    gate_after = api.select_reliability_threshold(
+        reliability_scores[:20],
+        validation_prediction_after == extended.labels[:20],
+        risk_cap=1.0,
+    )
+    assert gate_before == gate_after
+    accepted_before = api.apply_reliability_threshold(
+        reliability_scores[20:24], gate_before
+    )
+    accepted_after = api.apply_reliability_threshold(
+        reliability_scores[20:24], gate_after
+    )
+    np.testing.assert_array_equal(accepted_before, accepted_after)
 
 
 @scenario(FEATURE, "Direction cutoffs are calibrated separately on M1 validation")
