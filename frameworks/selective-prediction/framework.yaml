@@ -12,3 +12,5 @@ references:
     locator: https://doi.org/10.1007/978-3-030-37838-7_9
   - title: Selective Index Timing via Probabilistic Gradient Boosting
     locator: https://doi.org/10.2139/ssrn.6836098
+  - title: A two-stage learning architecture for reliable financial time series forecasting
+    locator: https://doi.org/10.1016/j.neucom.2026.134703

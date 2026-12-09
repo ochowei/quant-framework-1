@@ -4,11 +4,11 @@ Spec category: Asset
 
 ## Objective
 
-Run confidence-based daily classification and VARD monthly defense-signal selection from pinned daily prices.
+Run four selective prediction workflows from pinned daily prices: confidence-based next-session classification, VARD monthly defense-signal selection, selective HMM next-session prediction, and Chronos Two-Stage seven-observation forecasting and reliability selection.
 
 ## Scope
 
-The executable accepts one instrument, a daily CSV, source manifest, input member digest, evaluation dates, and an output directory. Observation dates are session dates. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
+Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-003–SP-005 and SP-007–SP-009 describe the original confidence/VARD workflows where applicable; SP-010–SP-018 define selective HMM behavior and SP-019–SP-025 define Chronos Two-Stage behavior. Shared requirements retain their stated scope. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
 
 ## Requirements
 
@@ -38,7 +38,7 @@ Evaluation MUST divide accepted count by the number of evaluated predictions and
 
 ### SP-007 — Prediction output
 
-Both methods MUST emit instrument, decision and target period, prediction value, and acceptance, with method-specific reliability diagnostics.
+The confidence-based and VARD workflows MUST emit instrument, decision and target period, prediction value, and acceptance, with method-specific reliability diagnostics.
 
 ### SP-008 — Allocation independence
 
@@ -120,7 +120,7 @@ Two-Stage execution MUST consume a registered and byte-verified Snapshot or equi
 - SP-004: Method: pytest — Verify warmup and a prior-only empirical rank.
 - SP-005: Method: pytest — Check all four ablations on positive and negative predictions.
 - SP-006: Method: pytest — Verify acceptance counts and coverage when outcomes include rejected observations.
-- SP-007: Method: pytest — Exercise both walk-forward workflows and inspect the contract.
+- SP-007: Method: pytest — Exercise the confidence-based and VARD walk-forward workflows and inspect the contract.
 - SP-008: Method: pytest — Evaluate the same predictions against the VARD allocation and buy-and-hold baseline.
 - SP-009: Method: pytest — Compute ranked risk without replacing the original acceptance mask.
 - SP-010: Method: pytest — Check categorical-symbol encoding, normalized HMM parameters, Baum-Welch fitting and seeded restart selection.
