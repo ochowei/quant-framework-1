@@ -202,7 +202,7 @@ MD
 [project]
 name = "$name"
 version = "0.1.0"
-requires-python = ">=3.12"
+requires-python = ">=3.13.5,<3.14"
 dependencies = []
 
 [dependency-groups]
@@ -215,7 +215,7 @@ package = false
 testpaths = ["tests"]
 pythonpath = ["src"]
 TOML
-    (cd "$fw" && uv lock --python 3.12 && uv sync --locked && test "$(uv run --locked python src/e3_package/__main__.py)" = 42)
+    (cd "$fw" && uv lock --python 3.13.5 && uv sync --locked && uv run --locked python -c 'import sys; assert sys.version_info[:3] == (3,13,5)' && test "$(uv run --locked python src/e3_package/__main__.py)" = 42)
     sha256sum "$fw/uv.lock"
 done
 

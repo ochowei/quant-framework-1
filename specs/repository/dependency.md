@@ -16,7 +16,7 @@ Code import direction, environments, lockfiles and the static audit's limits.
 
 ### DEP-001 — Default environment
 
-The repository MUST use Python 3.12 as its default and uv for locked installation and execution. Root project metadata and .python-version must remain consistent with this default.
+The repository MUST use CPython 3.13.5 as its current default runtime and uv for locked installation and execution. Root project metadata, .python-version, current CI and environment verification must remain consistent with this exact runtime. Frameworks migrated to the current default MUST declare a compatible Python range and pin the actual 3.13.5 runtime independently. Historical experiments and reproductions MUST retain their explicitly pinned interpreter versions, locks and evidence; a historical pin does not change the current default.
 
 ### DEP-002 — Generated locks
 
@@ -64,7 +64,7 @@ A rename of an isolated PEP 723 Script MUST preserve its matching .py.lock pair.
 
 ## Acceptance Criteria
 
-- DEP-001: Method: pytest — Inspect project config and actual locked CI Python version.
+- DEP-001: Method: pytest — Verify current project constraints, exact Python 3.13.5 runtime in current locked CI, and preservation of explicitly pinned historical environments.
 - DEP-002: Method: manual-review — Review lock generation, configuration and locked install evidence.
 - DEP-003: Method: pytest — Reject invalid TOML, missing project.name or noninteger lock version.
 - DEP-004: Method: manual-review — Review independent locked test/installation evidence and applicable commands.

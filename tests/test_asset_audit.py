@@ -330,7 +330,7 @@ def test_script_lock_pair(repo):
     write(
         repo,
         "scripts/isolated.py",
-        '# /// script\n# requires-python = ">=3.12"\n# dependencies = []\n# ///\n',
+        '# /// script\n# requires-python = ">=3.13.5,<3.14"\n# dependencies = []\n# ///\n',
     )
     write(repo, "scripts/isolated.py.lock", "version = 1\n")
     assert Audit(repo).run() == []

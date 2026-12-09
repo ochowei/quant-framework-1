@@ -24,7 +24,7 @@ Under the current specification-driven contract, the [architecture specification
 Install [uv](https://docs.astral.sh/uv/), then from the repository root:
 
 ```sh
-uv python install 3.12
+uv python install 3.13.5
 uv sync --locked
 uv run --locked python tools/check_repo.py
 uv run --locked pytest
@@ -32,7 +32,7 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
 
-The default Python version is 3.12. The repository includes a committed `uv.lock`. Use locked installs and runs for routine work. If dependencies intentionally change, run `uv lock`, review the updated lockfile, and submit it with `pyproject.toml` in the same PR. Independent frameworks may use their own `pyproject.toml` and lockfile. Do not force conflicting dependencies into one environment.
+The current default Python version is CPython 3.13.5. The repository includes a committed `uv.lock`. Use locked installs and runs for routine work. If dependencies intentionally change, run `uv lock`, review the updated lockfile, and submit it with `pyproject.toml` in the same PR. Independent frameworks may use their own `pyproject.toml` and lockfile. Historical reproductions keep their pinned interpreter and lock. Do not force conflicting dependencies into one environment.
 
 For a script using repository libraries, run from the repository root with `uv run --locked python -m scripts.<module_name>`. A standalone script with PEP 723 inline dependencies has its own environment; deliberately generate its script lockfile using `uv lock --script scripts/<name>.py`, then use `uv run --locked scripts/<name>.py` for routine runs.
 

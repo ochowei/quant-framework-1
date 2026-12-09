@@ -21,12 +21,12 @@ jobs:
           ref: ${{ github.sha }}
       - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.12"
+          python-version: "3.13.5"
           enable-cache: false
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Verify Python
-        run: uv run --locked python -c "import sys; assert sys.version_info[:2] == (3, 12); print(sys.version)"
+        run: uv run --locked python -c "import sys; assert sys.version_info[:3] == (3, 13, 5); print(sys.version)"
       - name: Repository audit
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
@@ -53,6 +53,12 @@ jobs:
           set -o pipefail
           export QF_ROOT_TRACEABILITY_REPORT="$RUNNER_TEMP/traceability.json"
           uv run --locked python -m tools.repo_audit.framework_verification --output "$RUNNER_TEMP/framework-evidence" 2>&1 | tee "$RUNNER_TEMP/framework-verification.log"
+      - name: Verify Selective Prediction Two-Stage extra
+        working-directory: frameworks/selective-prediction
+        run: |
+          uv sync --locked --extra two-stage
+          uv run --locked --extra two-stage python -c "import sys; assert sys.version_info[:3] == (3, 13, 5); print(sys.version)"
+          PYTHONPATH=../.. uv run --locked --extra two-stage python -m pytest -p tools.repo_audit.traceability --strict-markers --verify-scenarios --traceability-repository=../.. --traceability-framework=selective-prediction --traceability-report="$RUNNER_TEMP/two-stage-traceability.json" --rootdir=. tests
       - name: Preserve Framework evidence
         if: always()
         uses: actions/upload-artifact@v4

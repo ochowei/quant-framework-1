@@ -2,7 +2,7 @@
 name = "quant-framework-1"
 version = "0.1.0"
 description = "Reusable quantitative research code and data definitions."
-requires-python = ">=3.12"
+requires-python = ">=3.13.5,<3.14"
 dependencies = []
 
 [dependency-groups]
@@ -12,7 +12,7 @@ dev = ["pytest>=8,<10", "ruff>=0.11,<1", "pyyaml>=6,<7", "pytest-bdd>=9.0.1,<10"
 package = false
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py313"
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "libs"]
