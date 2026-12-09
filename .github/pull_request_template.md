@@ -20,7 +20,7 @@
 
 ## Evidence
 
-<!-- Actual Red/Green where applicable, CI runs, test IDs, generated traceability and result references. Never claim unexecuted work passed. -->
+<!-- For VER-020 applicability: summarize each capability's Spec/Feature references, actual stage SHAs, justified omissions or approved exceptions, and relevant history/diff review. For VER-011: actual Red/Green commit, test IDs/commands, execution time, expected/observed failure, Green result, environment/dependencies, refactor regression and necessary original evidence. Shared records may be referenced. Include CI runs, generated traceability, final results and durable evidence locations; preserve necessary artifacts before expiration. Record Merge Commit/activation checks when applicable, including post-merge evidence in the authorized record. No invented or unexecuted PASS. -->
 
 ## Limitations
 
