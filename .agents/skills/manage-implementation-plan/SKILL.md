@@ -1,11 +1,11 @@
 ---
 name: manage-implementation-plan
-description: Create, update, review, refactor, or track implementation plans using the complete V1.4 plan document standard; preserve requirements, clarify work type and scope, align overview and detailed specifications, and verify execution evidence without executing the plan itself.
+description: Create, update, review, refactor, or track implementation plans using the complete V1.5 plan document standard; preserve requirements, clarify work type and scope, align overview and detailed specifications, and verify execution evidence without executing the plan itself.
 ---
 
 # 計畫文件架構規範 — IP-05 / IP-06 整合實作計畫
 
-文件設計 V1.4｜quant-framework-1｜2026-12-08
+文件設計 V1.5｜quant-framework-1｜2026-12-09
 
 目的：定義整合實作計畫應如何組織，讓人能快速理解方向，Coding Agent 能依明確工作規格執行，並以獨立紀錄追蹤實際成果。此文件描述文件架構；實際工作內容與驗收要求以整合實作計畫為準。
 
@@ -109,7 +109,23 @@ Out of Scope：本階段明確不做的事情。即使看似有幫助，也不�
 
 Acceptance Criteria：定義可客觀判定的完成條件，明示驗證對象、適用案例、品質門檻與證據；工具測試不可替代實際流程驗收。
 
-Deliverables：與主要工作性質對齊的成果，例如可重用工具、實際執行結果、驗收證據、程式、測試或文件。依 Governance Spec GOV-011/012 標示每類成果的保存位置及長期用途；計畫與階段進度預設放於外部計畫，PR 摘要放於 PR，暫時執行證據放於授權的 CI Artifact 或外部封存，必要證據須持久可存取。一次性工具不因屬於交付物而必須合併至 main。
+Deliverables：與工作性質及 Acceptance Criteria 對齊的成果。依 GOV-011/012 在本欄明確定義每類交付物的用途、保存位置、保存期限（可用事件而非固定日期表示）及清理條件，包括清理後仍須保留的必要證據。
+
+**交付物分類與生命週期**
+
+MUST：於開發或驗收前依實際用途區分下列類型，不因使用真實資料、產生研究格式輸出或屬於交付物，就推定需要永久保存。
+
+- 長期工程資產：正式 Spec、可重用程式、測試及操作文件，依適用契約置於 Repository；具有持續用途期間保留，淘汰時依 GOV-012 處置並保護相依與歷史紀錄。
+- 正式研究成果：依 Experiment／Result Specs 保存正式 Run 的完整結果、復現證據及索引；使用授權且可實際取回的外部儲存，遵守不可變及歷史保護要求。不得以工程驗收清理規則縮減正式研究保存義務。
+- 暫時工程驗收證據與工具：一次性測試輸出、預測 CSV、模型權重、完整日誌、臨時腳本等，若僅用於驗證工程能力，保存於工作環境、授權的 CI Artifact 或其他暫存位置。保留至適用驗收完成且必要證據已保存；屆期或完成清理條件後移除，不預設合併至 main 或永久封存。
+
+MUST：明定每項驗收需要哪些證據及其最低充分內容。優先重用既有測試、PR 或 Part 3 的摘要、固定版本、命令與實際結果；若摘要足以支持驗收且不違反正式契約，不另存完整原始輸出。若必要原始證據不可由摘要替代，須在暫存到期或清理前保存至持久可存取位置。依 VER-011/012/015 保留適用的 Red／Green、失敗與未驗證紀錄。
+
+MUST：只將已確認具持續用途、必要證據或正式契約要求的內容長期保存。用途、必要性或保存義務不明時，列為 OPEN 並於執行前釐清；不得自行擴大永久保存或結案條件，也不得自行縮減既有已核准交付與證據義務。
+
+例：Framework 新增預測模型並以真實資料進行工程驗收時，可將程式與迴歸測試保留於 Git、固定模型與 Snapshot 版本、執行命令及驗收結果記錄於 PR；本次預測 CSV、訓練權重與報告若無其他必要用途，在驗收完成且必要證據保存後清理。若同一執行是正式 Run，則依 Result Spec 保存完整結果，不適用上述暫時清理方式。
+
+例：驗收一次性資料遷移時，保留可重用的匯入功能及必要迴歸測試，將遷移工具與中間檔案放於暫存環境。PR 記錄固定版本、驗收結果與必要失敗／修正證據；完成驗收且確認不再依賴工具後移除。受保護的 Snapshot、正式結果與必要原始證據不得隨之清理。
 
 ### 要求類型
 
@@ -155,7 +171,7 @@ Decision Log：經使用者確認的範圍變更或設計決策。
 
 ### 進度更新原則
 
-結案時依 GOV-012 檢查本次新增或受影響檔案的處置、必要歷史證據與相依引用；將結果摘要於既有 PR 或 Part 3，不另建逐條稽核報告。
+結案時依 Deliverables 與 GOV-012 核對暫時交付物的清理條件、必要證據及相依引用；清理已無用途且不受保護的暫時檔案，記錄保留例外與理由。將實際處置摘要於既有 PR 或 Part 3，不另建逐條稽核報告。
 
 每次階段工作完成或狀態改變時更新執行紀錄；總覽只同步簡短狀態與下一步。不要將 PR URL、完整測試輸出、逐項錯誤及歷史紀錄複製到總覽。
 
@@ -274,6 +290,8 @@ Acceptance Criteria：3–7 項。Deliverables：1–5 項。
 MUST：檢查總覽、階段及紀錄的工作性質、對象、目標、範圍、選用性、順序與狀態一致。
 
 MUST：確認名稱、Objective、Acceptance Criteria 與 Deliverables 對齊。每條必要要求仍有唯一完整規格及可驗收條件。
+
+MUST：確認各類交付物的用途、保存位置、期限及清理條件已明定，工程驗收與正式研究的保存義務已區分，必要證據與保護紀錄不因清理而遺失；不得將非必要的永久封存另立為結案條件。
 
 MUST：總覽的主子階段視覺層級與實際階段關係一致；同層級縮排與字重一致。
 
