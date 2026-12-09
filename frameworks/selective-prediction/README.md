@@ -1,6 +1,6 @@
 # Selective Prediction Framework 0.1.0
 
-Run daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), selective HMM methods from El-Yaniv and Pidan (2011), and the Chronos Two-Stage reliability method in an independent Python 3.12 environment. The input adapter checks registered price bytes. The methods own feature generation, fit and selection. Evaluation consumes predictions, with allocation separately implemented in `vard_strategy.py`.
+Run daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), selective HMM methods from El-Yaniv and Pidan (2011), and the Chronos Two-Stage reliability method in an independent CPython 3.13.5 environment. The input adapter checks registered price bytes. The methods own feature generation, fit and selection. Evaluation consumes predictions, with allocation separately implemented in `vard_strategy.py`.
 
 ## Run
 

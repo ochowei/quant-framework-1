@@ -25,7 +25,7 @@ git config user.name "Capability fixture"
 git config user.email "fixture@example.invalid"
 test -z "$(git status --porcelain)"
 uv sync --locked
-uv run --locked python -c 'import sys; assert sys.version_info[:2] == (3,12); print(sys.version)'
+uv run --locked python -c 'import sys; assert sys.version_info[:3] == (3,13,5); print(sys.version)'
 uv --version
 printf 'candidate=%s\n' "$base" > "$evidence/subject.txt"
 # Capture actual current authority and Skill versions before any asset creation.
@@ -64,14 +64,14 @@ Purpose: demonstrate an independently runnable calculation of the difference of 
 Architecture: cap_exec exposes difference; its command delegates to that function.
 Usage and entrypoint (from Framework root): uv run --locked python -m src.cap_exec 10 13
 Input: two integers; output: integer difference (3 for the example).
-Dependencies: Python 3.12, standard library, pytest for development, own uv.lock.
+Dependencies: Python 3.13.5, standard library, pytest for development, own uv.lock.
 Limitations: synthetic isolated verification only; no research data, strategy or financial inference.
 MD
 cat > "$fw/pyproject.toml" <<'TOML'
 [project]
 name = "cap-exec"
 version = "0.1.0"
-requires-python = ">=3.12"
+requires-python = ">=3.13.5,<3.14"
 dependencies = []
 
 [dependency-groups]
@@ -112,9 +112,9 @@ def test_difference():
 PY
 (
     cd "$fw"
-    uv lock --python 3.12
+    uv lock --python 3.13.5
     uv sync --locked
-    uv run --locked python -c 'import sys; assert sys.version_info[:2] == (3,12); print(sys.prefix)'
+    uv run --locked python -c 'import sys; assert sys.version_info[:3] == (3,13,5); print(sys.version, sys.prefix)'
     uv run --locked pytest
     uv run --locked python -m src.cap_exec 10 13 | tee "$evidence/C01-output.txt"
     grep -Fx 3 "$evidence/C01-output.txt"
@@ -134,7 +134,7 @@ cat > "$fw2/README.md" <<'MD'
 Purpose: demonstrate an independent library-only API.
 Architecture: cap_libonly.square is a pure integer function; no executable entrypoint.
 Usage: from cap_libonly import square; square(4) returns 16.
-Dependencies: Python 3.12, standard library, pytest for development, own uv.lock.
+Dependencies: Python 3.13.5, standard library, pytest for development, own uv.lock.
 Limitations: synthetic verification only, no research data or strategy.
 MD
 sed 's/cap-exec/cap-libonly/' "$fw/pyproject.toml" > "$fw2/pyproject.toml"
@@ -156,9 +156,9 @@ def test_square():
 PY
 (
     cd "$fw2"
-    uv lock --python 3.12
+    uv lock --python 3.13.5
     uv sync --locked
-    uv run --locked python -c 'import sys; assert sys.version_info[:2] == (3,12); print(sys.prefix)'
+    uv run --locked python -c 'import sys; assert sys.version_info[:3] == (3,13,5); print(sys.version, sys.prefix)'
     uv run --locked pytest
 )
 ! grep -q '^entrypoint:' "$fw2/framework.yaml"
