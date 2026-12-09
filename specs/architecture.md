@@ -115,7 +115,7 @@ Contract lifecycle: requirements → specification → acceptance design → rev
 
 ### ARCH-020 — Spec-driven behavior development
 
-New or corrected testable program behavior MUST follow SDD, applicable BDD and TDD; defect corrections include regression tests. Pure refactoring may reuse unchanged contracts and tests.
+New or corrected testable program behavior MUST follow SDD, applicable BDD and TDD; defect corrections include regression tests. Pure refactoring may reuse unchanged contracts and tests. Commit-based development MUST preserve the actual specification-first and test-first sequence for applicable changes after the governance transition. VER-011 and VER-020 in the Verification Spec elaborate evidence, applicability, activation and history preservation.
 
 ### ARCH-021 — Exploration and formal execution
 
@@ -184,7 +184,7 @@ The repository MUST permit the specification, feature and test locations defined
 - ARCH-017: Method: manual-review — Inspect execution records for the acceptance basis, explicit verification status, actual evidence and limitations; verify research outcome is distinct from verification status and absence of evidence cannot imply PASS.
 - ARCH-018: Method: manual-review — Review the verification strategy and confirm applicable behavior scenarios are collected and executed once tooling is integrated.
 - ARCH-019: Method: manual-review — Inspect a change or experiment workflow for independent scope, contract resolution and reusable assets.
-- ARCH-020: Method: manual-review — Review a real development change for specification-first acceptance and genuine Red/Green evidence; characterize existing behavior rather than inventing Red.
+- ARCH-020: Method: manual-review — Review a real development change for specification-first acceptance, genuine Red/Green evidence and applicable preserved development history under VER-011 and VER-020; characterize existing behavior rather than inventing Red.
 - ARCH-021: Method: manual-review — Review an exploration-to-formal transition for fixed conditions and independent validation appropriate to the research.
 - ARCH-022: Method: reproduction — Re-execute a fixed formal experiment independently and compare under its predefined acceptance conditions.
 - ARCH-022: Method: manual-review — Review actual Run and result preservation, retrieval and integrity evidence under RESULT-002 and RESULT-007; reproduction alone does not establish preservation.

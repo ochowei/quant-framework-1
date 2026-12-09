@@ -60,7 +60,9 @@ Formal changes MUST preserve existing correct behavior and include focused tests
 
 ### VER-011 — Actual TDD evidence
 
-New or corrected testable behavior MUST have genuine Red evidence (test identifier, command, expected and observed failure due to behavior, not environment/syntax), then the same test passing after implementation with version/command. If refactored, rerun applicable checks. Do not fabricate Red for legacy characterization or require three separate commits.
+New or corrected testable behavior MUST have genuine Red evidence: an actual identified test failing for the expected missing or incorrect behavior, not an environment, syntax or collection failure, followed by the same test passing after implementation. MUST NOT weaken the test to obtain Green. If refactored, rerun applicable checks. MUST NOT fabricate Red for characterization of existing behavior; a passing initial characterization test is legitimate.
+
+For development subject to VER-020, MUST record Red and Green at their corresponding exact commit states, with no uncommitted changes affecting execution, before proceeding to the next formal stage. Preserve test identifiers, commands, actual execution times, expected and observed Red failure, Green result, commit SHAs, environment/dependency versions and necessary original execution evidence. Conditions MUST be compatible; explain relevant differences and establish that they do not account for Green. Reuse existing local or remote environments and focused tests; final applicable locked verification remains governed by VER-018/019. Shared evidence may be referenced. Record evidence in the existing PR under VER-012/015 and preserve necessary evidence durably under GOV-011/012, including before temporary artifacts expire.
 
 ### VER-012 — PR verification record
 
@@ -94,6 +96,19 @@ For formal changes MUST run applicable locked checker, pytest, Ruff lint and for
 
 MUST run the locked repository checker before submitting the formal PR. Applicable exact-base verification is governed by VER-005 and PR/main CI by VER-006.
 
+### VER-020 — Preserved commit-based development history
+
+For formal development of new or corrected testable program behavior, MUST preserve the genuine development sequence in Git by cohesive, independently verifiable capability, not by individual Requirement, Scenario or test. Multiple capabilities and complete cycles may share a PR; a stage may have multiple commits.
+
+- MUST establish applicable specifications and acceptance conditions before implementing the target behavior (`spec:`), then applicable Gherkin behavior (`feature:`), executable tests with genuine Red (`test:`), and target implementation with Green (`feat:` or `fix:`). Optional behavior-preserving refactoring (`refactor:`) follows verified implementation. VER-011 governs actual Red/Green. Commit each formal stage when it occurs; do not retroactively construct a sequence.
+- MUST reuse sufficient existing Spec/Feature/test versions where applicable and identify their exact references or justified inapplicability in the PR; no empty or duplicate stage commits. Existing regression tests may establish Red at an identified existing commit. Public contract changes require human approval. If a contract is found insufficient, resolve it before further affected implementation and preserve the actual correction cycle.
+- MUST determine applicability from actual changed behavior: defect corrections include regression evidence; pure refactoring may retain existing contracts and tests; characterization tests may initially pass; imported existing behavior is distinct from new integration behavior. Pure specification/documentation, data registration, dependency maintenance or experiment execution without new or corrected testable program behavior does not require a synthetic Red/Green cycle. Exceptions outside these rules require recorded human approval; evidence fabrication is never permitted.
+- MUST use a truthful conventional-style commit message with type and nonempty description; scope SHOULD be included (`type(scope): description`, or `type: description`). Types include `spec`, `feature` (behavior specification, distinct from implementation `feat`), `test`, `feat`, `fix`, `refactor`, `docs`, `data`, `chore`, `ci` and `build`. Requirement traceability is required where applicable, not necessarily in the message. Plan ID and body are optional. The actual diff MUST reflect the stage: no target implementation in its preceding specification, feature or Red test commit; necessary fixtures or nonfunctional scaffolding are allowed.
+- MUST preserve original formal stage commit SHAs and ancestry; MUST NOT amend, rebase, reset, force-push or otherwise rewrite established formal development history. Draft exploration may be organized before formal stages without misrepresenting actual work; imported behavior MUST NOT be represented as a newly performed TDD cycle. History-preserving merges and reverts are allowed. Use new corrective commits for discovered errors.
+- Formal PRs MUST use Merge Commit; repository merge settings MUST allow merge commits and disable squash and rebase merging, keep auto-merge disabled, and remain compatible with non-linear history. Preserve necessary evidence before deleting merged branches. Review the actual history, diff and execution evidence; message order alone MUST NOT be treated as proof of the real development process.
+
+Activation: The new commit-based obligations in ARCH-020, VER-011 and this requirement take effect for formal development cycles started after the coordinated contract and operating-guidance PR is merged, main CI passes, and the required merge settings are verified. MUST record the effective baseline and evidence in the authorized plan/PR. Until then the existing SDD/BDD/TDD and actual evidence obligations remain mandatory; do not retrospectively apply the new commit requirements to previous work. Do not claim activation while a prerequisite remains unverified.
+
 ## Acceptance Criteria
 
 - VER-001: Method: pytest — Verify legal roots, mandatory paths and rejection of unapproved entries; specs/features remain optional directories.
@@ -107,7 +122,8 @@ MUST run the locked repository checker before submitting the formal PR. Applicab
 - VER-008: Method: manual-review — Inspect report limitations, distinct manual findings and underlying evidence.
 - VER-009: Method: manual-review — Review audit task scope, outputs and unchanged assets; verify a requested repair was independently authorized.
 - VER-010: Method: manual-review — Review changed behavior, focused coverage and baseline regression evidence.
-- VER-011: Method: manual-review — Inspect actual Red/Green and any refactor evidence; confirm no misleading failure reason.
+- VER-011: Method: manual-review — Inspect actual Red/Green and any refactor evidence, equivalent test conditions and retained assertions; for applicable post-activation changes confirm exact commit states, actual execution records and durable necessary evidence. Confirm no misleading failure reason.
+- VER-020: Method: manual-review — Inspect actual capability-level development history, applicability, Spec/Feature references, stage diffs, test evidence and authorized exceptions; confirm original stage SHAs are retained after Merge Commit, settings and activation conditions are verified, and historical work is not retroactively represented as compliant. Use a real post-activation change to establish operational conformance.
 - VER-012: Method: manual-review — Review actual PR and acceptance status against underlying evidence.
 - VER-013: Method: manual-review — Check actual collection and results; inspect skipped or blocked checks and approved reasons.
 - VER-014: Method: manual-review — Review applicable CI gates, impact decisions and separately triggered formal runs.
