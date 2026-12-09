@@ -84,6 +84,34 @@ Each deployable sHMM prediction MUST use forward filtering and record its inform
 
 The sHMM output MUST retain method identity, direction, abstention, actual coverage, hit rate and selective risk alongside the timing fields. If a training-only ambiguity threshold cannot be established, affected predictions MUST abstain; test results MUST NOT be used to relax it.
 
+### SP-019 — Chronos source identity
+
+The Two-Stage M1 MUST record the exact Chronos model source, immutable revision, forecast sampling settings and any approved fine-tuned checkpoint identity. The public Chronos T5-Tiny checkpoint MUST be identified as a pretrained public checkpoint; it MUST NOT be described as the paper's fine-tuned Chronos T5-Large. Loading an approved fine-tuned checkpoint MUST be explicit and MUST NOT silently replace the configured public checkpoint.
+
+### SP-020 — Two-Stage information timing
+
+Each Two-Stage sample MUST identify its observation/decision time, 90-session feature window, target start, target end and label maturity time. A seven-observation target label MUST be used for training or validation only when its target end is strictly before the next split's first decision time. Chronological split boundaries MUST be fixed before evaluating the final test block; test labels MUST NOT affect model fitting, epoch selection, directional thresholds or reliability thresholds. Appending or perturbing observations after a fixed decision time MUST NOT change that decision's features, prediction or selection threshold.
+
+### SP-021 — M1 probability and direction threshold
+
+The Two-Stage M1 MUST derive Up and Down probabilities from the pinned Chronos forecast endpoint at the configured movement threshold and MUST calibrate separate direction thresholds on the chronological M1 validation block. The fitted direction thresholds MUST be frozen before M2 fitting and final testing. Each prediction MUST retain the forecast probabilities and selected direction or abstention.
+
+### SP-022 — M2 reliability variants
+
+The Two-Stage M2 MUST train CNN–Transformer reliability models separately for Up and Down M1 signals and separately for each configured variant: CNN–Transformer, CNN–Transformer with RevIN, and CNN–Transformer with RevIN plus learnable positional encoding. Its target MUST be whether the frozen M1 directional prediction is correct, including a false directional call when the realized label is Same. M2 features MUST end at the associated decision time.
+
+### SP-023 — M2 validation operating point
+
+For each instrument, variant and direction, M2 MUST select its reliability threshold from the designated validation predictions only, subject to validation selective risk no greater than 20% and coverage no less than 5% of eligible M1 directional signals. If no threshold satisfies both limits, M2 MUST abstain for that group and report the infeasibility; it MUST NOT lower the required coverage or raise the risk limit after observing results.
+
+### SP-024 — Two-Stage output and denominators
+
+Two-Stage outputs MUST identify the instrument, decision time, target interval, method and variant, M1 probabilities and direction, M2 reliability score where applicable, acceptance/abstention and applicable diagnostic reason. M1 coverage and M2 gate coverage MUST declare their denominators; M2 coverage MUST use eligible M1 directional signals, including signals later rejected by M2. Empty or undefined reliability scores MUST remain null rather than being represented as fabricated probabilities.
+
+### SP-025 — Two-Stage data and research status
+
+Two-Stage execution MUST consume a registered and byte-verified Snapshot or equivalent explicitly identified input. It MUST report point-in-time availability as unverified when the Dataset does not establish it and MUST NOT describe engineering exploration as formal point-in-time validation or exact paper reproduction.
+
 ## Acceptance Criteria
 
 - SP-001: Method: pytest — Verify bytes and reject invalid price rows.
@@ -110,10 +138,22 @@ The sHMM output MUST retain method identity, direction, abstention, actual cover
 - SP-017: Method: gherkin — Expose the four required timing fields for each daily out-of-sample prediction.
 - SP-018: Method: pytest — Reconcile emitted predictions, abstentions, expected rejection, actual coverage, hit rate and selective risk.
 - SP-018: Method: gherkin — Abstain when a training-only ambiguity threshold is unavailable and retain that reason in output.
+- SP-019: Method: manual-review — Verify model ID, immutable revision, sampling settings, checkpoint identity and explicit distinction between public Tiny and fine-tuned Large.
+- SP-019: Method: pytest — Reject an unpinned source or a silent switch between the public checkpoint and an approved fine-tuned checkpoint.
+- SP-020: Method: gherkin — Exclude a seven-observation label whose target end reaches the next split's first decision time.
+- SP-020: Method: pytest — Verify observation, decision, target and maturity times; purge labels across each split; perturb future rows and compare frozen earlier outputs.
+- SP-021: Method: pytest — Derive distinct Up and Down thresholds from the M1 validation block and prove later outcomes cannot change them.
+- SP-021: Method: gherkin — Emit the validation-calibrated direction or abstention with forecast probabilities.
+- SP-022: Method: pytest — Verify all three model variants, direction-separated fitting and correctness labels that count Same outcomes as incorrect directional calls.
+- SP-023: Method: pytest — Select only feasible risk/coverage operating points, abstain when none is feasible and retain the configured limits.
+- SP-023: Method: gherkin — Reject a signal when the validation group has no threshold satisfying both limits.
+- SP-024: Method: pytest — Reconcile common prediction fields and M1-signal coverage denominators across accepted, rejected and empty groups.
+- SP-025: Method: data-validation — Verify actual Snapshot bytes and member hash; review the declared PIT status separately from engineering execution.
+- SP-025: Method: manual-review — Compare the recorded source and method boundaries with the Chronos T5 paper and the 2026 Two-Stage paper; report unavailable weights/data and non-reproduced steps.
 
 ## Dependencies
 
-Daily prices, pinned environment, and method-specific models. A run must supply its own prices and manifest paths.
+Daily prices, pinned environment, and method-specific models. A run must supply its own prices and manifest paths. The Two-Stage method uses Chronos T5 probabilistic forecasts and optional PyTorch CNN–Transformer reliability models; its optional runtime dependencies must not trigger model downloads or GPU requirements for the other methods. See the Two-Stage research paper: https://doi.org/10.1016/j.neucom.2026.134703.
 
 ## Non-goals
 

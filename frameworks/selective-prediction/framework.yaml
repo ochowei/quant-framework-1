@@ -1,6 +1,6 @@
 id: selective-prediction
 version: '0.1.0'
-description: Walk-forward confidence selection, VARD, and sHMM research.
+description: Walk-forward confidence selection, VARD, sHMM, and Chronos Two-Stage research.
 entrypoint: uv run --locked selective-prediction
 datasets:
   - id: market-data-daily

@@ -1,6 +1,6 @@
 # Selective Prediction Framework 0.1.0
 
-Run daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), and the selective HMM methods from El-Yaniv and Pidan (2011) in an independent Python 3.12 environment. The input adapter checks registered price bytes. The methods own feature generation, fit and selection. Evaluation consumes predictions, with allocation separately implemented in `vard_strategy.py`.
+Run daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), selective HMM methods from El-Yaniv and Pidan (2011), and the Chronos Two-Stage reliability method in an independent Python 3.12 environment. The input adapter checks registered price bytes. The methods own feature generation, fit and selection. Evaluation consumes predictions, with allocation separately implemented in `vard_strategy.py`.
 
 ## Run
 
@@ -22,6 +22,24 @@ uv run --locked selective-prediction vard \
 ```
 
 The CSV requires ascending unique ISO session dates and a finite, positive price column. Outputs are `predictions.csv`, `evaluation.json`, `run.json`, and for VARD `strategy.csv`. Use a fresh output directory per execution. A decision date represents the exchange-local session close under the exploration timing assumption. `target_start` is the price anchor. The realized target end and actual return are blank until available. For VARD, start/end select **calendar months**, with the preceding month-end close as the signal price.
+
+## Chronos Two-Stage
+
+The optional `two-stage` extra pins the CPU-only Chronos and PyTorch runtime. Other methods do not install or load these packages. From this directory, install the extra and run against one byte-verified Snapshot member:
+
+```sh
+data=../../datasets/market-data-daily
+uv sync --locked --extra two-stage
+uv run --locked --extra two-stage selective-prediction two-stage \
+  --prices "$data/files/yahoo-finance-20261208/etfs/QQQ.csv" \
+  --manifest "$data/snapshots/yahoo-finance-20261208.yaml" \
+  --member etfs/QQQ.csv --instrument QQQ --price-column 'Adj Close' \
+  --output ../../outputs/local/selective-prediction/two-stage-qqq
+```
+
+The default configuration fixes the public Chronos T5-Tiny revision, 30 forecast samples, seed 17, 90-session lookback, seven-observation target, ±0.2% direction labels, and the chronological stage proportions. It is a public pretrained checkpoint, not the paper's fine-tuned T5-Large. An approved fine-tuned checkpoint can be supplied in a separate config with its immutable revision or local SHA-256 and approval reference. The run writes common predictions, per-variant diagnostics, run metadata, and trained direction-specific M2 weights. It splits M2 model-selection and threshold calibration into separate chronological blocks. If a direction has no validation threshold meeting risk ≤20% and coverage ≥5% of its M1 signals, that group abstains.
+
+Each prediction identifies the 90-session observation window, decision session, target interval, and label-maturity session. Outputs retain the registered member digest and PIT status; the current Yahoo Snapshot is marked `unverified`. A run is engineering exploration and does not establish formal PIT validation, exact paper reproduction, or strategy performance.
 
 ## Confidence-based reconstruction
 
