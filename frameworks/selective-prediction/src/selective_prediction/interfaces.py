@@ -30,7 +30,14 @@ class PredictionRequest:
 
 
 class DataInput(Protocol):
-    def load(self, reference: str, *, instrument: str) -> MarketData: ...
+    def load(
+        self,
+        reference: str,
+        *,
+        instrument: str,
+        price_field: str,
+        member: str | None = None,
+    ) -> MarketData: ...
 
 
 class FeaturePreparation(Protocol[PreparedT]):
