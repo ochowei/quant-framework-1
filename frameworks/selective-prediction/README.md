@@ -102,3 +102,24 @@ The default method set is `naive`, `rli`, `rr-original`, `rr-approximation`, and
 For state statistics, training posteriors use the completed training sequence, whose labels are mature at `training_cutoff`. Out-of-sample states use forward filtering one observation at a time. Section 3.3.2 of the 2011 paper describes posterior-state inference with forward-backward; this implementation uses forward filtering on test observations and therefore does not claim to reproduce the paper's test-time inference or full evaluation exactly. Every prediction row records `information_cutoff`, `feature_end_date`, `target_end_date`, and `training_cutoff`; its target direction is the next close-to-close direction, and its features end before that target. Evaluation reports hit rate on accepted predictions, coverage, selective risk, expected rejection and realized rejection.
 
 The registered `^GSPC` Snapshot has passed byte-integrity validation; its point-in-time status is `unverified`, and the Dataset availability `known_at` value is `unknown`. This case is engineering exploration only and does not establish formal PIT validity or research performance.
+
+Long sHMM runs can be checkpointed by original walk-forward folds. `--batch-folds 1` saves each completed fold; `--max-batches 1` runs one batch and exits with a resumable checkpoint. Resume with the same input, dates, method settings, and batch size by adding `--resume`. The checkpoint verifies the Snapshot digest, settings, implementation, runtime, and batch files before continuing. Later batches retain the original full-sample training windows and seeds; do not split the request by changing `--start` or `--end`.
+
+```sh
+uv run --locked selective-prediction shmm \
+  --prices "$data/files/yahoo-finance-20261208/indices/GSPC.csv" \
+  --manifest "$data/snapshots/yahoo-finance-20261208.yaml" \
+  --member indices/GSPC.csv --instrument '^GSPC' --price-column Close \
+  --start 1999-01-27 --end 2010-12-31 \
+  --rejection-bound 0.9 --seed 2011 --batch-folds 1 --max-batches 1 \
+  --output ../../outputs/local/selective-prediction/shmm-gspc-batched
+
+# Continue the same run in later batches.
+uv run --locked selective-prediction shmm \
+  --prices "$data/files/yahoo-finance-20261208/indices/GSPC.csv" \
+  --manifest "$data/snapshots/yahoo-finance-20261208.yaml" \
+  --member indices/GSPC.csv --instrument '^GSPC' --price-column Close \
+  --start 1999-01-27 --end 2010-12-31 \
+  --rejection-bound 0.9 --seed 2011 --batch-folds 1 --resume \
+  --output ../../outputs/local/selective-prediction/shmm-gspc-batched
+```
