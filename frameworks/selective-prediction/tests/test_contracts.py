@@ -3,6 +3,7 @@
 from datetime import date, datetime, timezone
 import importlib
 import importlib.util
+import hashlib
 import json
 
 import pytest
@@ -395,3 +396,37 @@ def test_timestamps_are_aware_and_numeric_values_are_finite():
         observed_at=datetime(2026, 1, 2, 16, tzinfo=timezone.utc),
     )
     assert aware.observed_at.utcoffset().total_seconds() == 0
+
+
+@pytest.mark.requirement("SP-027", "SP-033")
+def test_snapshot_data_input_reuses_verified_loader(tmp_path):
+    import yaml
+
+    from selective_prediction.data import SnapshotDataInput
+
+    price_file = tmp_path / "prices.csv"
+    payload = b"Date,Close\n2026-01-02,100\n2026-01-05,101\n"
+    price_file.write_bytes(payload)
+    manifest_file = tmp_path / "snapshot.yaml"
+    manifest_file.write_text(
+        yaml.safe_dump(
+            {
+                "id": "snapshot-1",
+                "source_id": "market-source",
+                "dataset_version": "daily-v1",
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            }
+        )
+    )
+
+    data = SnapshotDataInput(manifest_file).load(
+        price_file, instrument="XYZ", price_field="Close"
+    )
+
+    assert [item.session_date for item in data.observations] == [
+        date(2026, 1, 2),
+        date(2026, 1, 5),
+    ]
+    assert data.observations[0].available_at is None
+    assert data.snapshot_id == "snapshot-1"
+    assert data.input_sha256 == hashlib.sha256(payload).hexdigest()

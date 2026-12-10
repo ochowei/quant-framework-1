@@ -110,8 +110,10 @@ class MarketData:
         if (self.dataset_id is None) != (self.snapshot_id is None):
             raise ContractValidationError("dataset_id and snapshot_id must be supplied together")
         if self.snapshot_id is not None:
-            for name in ("dataset_id", "snapshot_id", "member"):
+            for name in ("dataset_id", "snapshot_id"):
                 _identifier(getattr(self, name), name)
+        if self.member is not None:
+            _identifier(self.member, "member")
         if not isinstance(self.input_sha256, str) or not re.fullmatch(
             r"[0-9a-fA-F]{64}", self.input_sha256
         ):
