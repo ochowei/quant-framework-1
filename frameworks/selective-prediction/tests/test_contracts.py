@@ -1,14 +1,13 @@
 """Specification examples and validation for shared decision contracts."""
 
-from datetime import date, datetime, timezone
+import hashlib
 import importlib
 import importlib.util
-import hashlib
 import json
+from datetime import UTC, date, datetime
 
 import pytest
 from pytest_bdd import given, scenario, then, when
-
 
 FEATURE = "../features/shared-prediction-contracts.feature"
 
@@ -64,13 +63,18 @@ def _prediction(api, **overrides):
         "reliability": api.ReliabilityEstimate(
             name="confidence_score", value=0.8, unit="model_score"
         ),
-        "diagnostics": {"selected_model": "random_forest"},
+        "diagnostics": {
+            "class_labels": {"0": "non_up", "1": "up"},
+            "selected_model": "random_forest",
+        },
     }
     fields.update(overrides)
     return api.Prediction(**fields)
 
 
-def _selection(api, prediction_id="prediction-1", status="accepted", reason="selected_by_rule"):
+def _selection(
+    api, prediction_id="prediction-1", status="accepted", reason="selected_by_rule"
+):
     return api.Selection(
         prediction_id=prediction_id,
         status=status,
@@ -79,13 +83,18 @@ def _selection(api, prediction_id="prediction-1", status="accepted", reason="sel
     )
 
 
-@scenario(FEATURE, "A MarketData record retains verified identity and unknown source times")
+@scenario(
+    FEATURE, "A MarketData record retains verified identity and unknown source times"
+)
 @pytest.mark.requirement("SP-027", "SP-033")
 def test_market_data_contract():
     pass
 
 
-@given("a verified daily price series with an unknown source availability time", target_fixture="raw_market_data")
+@given(
+    "a verified daily price series with an unknown source availability time",
+    target_fixture="raw_market_data",
+)
 def verified_series():
     return {"instrument": "XYZ", "sha256": "a" * 64, "available_at": None}
 
@@ -119,9 +128,7 @@ def prediction_and_selection():
 def create_prediction_batch(prediction_selection):
     api = _contracts()
     prediction, selection = prediction_selection
-    return api.PredictionBatch(
-        predictions=(prediction,), selections=(selection,)
-    )
+    return api.PredictionBatch(predictions=(prediction,), selections=(selection,))
 
 
 @then("it links the selection and contains no realized outcome fields")
@@ -185,7 +192,10 @@ def prediction_for_outcome():
     return _prediction(api)
 
 
-@when("its realized Outcome has a maturity time but unknown source availability", target_fixture="outcome")
+@when(
+    "its realized Outcome has a maturity time but unknown source availability",
+    target_fixture="outcome",
+)
 def realized_outcome_unknown_availability(outcome_prediction):
     api = _contracts()
     return api.Outcome(
@@ -214,7 +224,9 @@ def test_realized_outcome_requires_maturity():
     pass
 
 
-@when("its realized Outcome omits the label maturity time", target_fixture="outcome_error")
+@when(
+    "its realized Outcome omits the label maturity time", target_fixture="outcome_error"
+)
 def missing_outcome_maturity(outcome_prediction):
     api = _contracts()
     with pytest.raises(api.ContractValidationError, match="label_matured_at") as error:
@@ -242,7 +254,10 @@ def test_information_cutoff_must_precede_decision():
     pass
 
 
-@given("a prediction whose information cutoff follows its decision time", target_fixture="invalid_prediction_fields")
+@given(
+    "a prediction whose information cutoff follows its decision time",
+    target_fixture="invalid_prediction_fields",
+)
 def future_information_prediction():
     return {"information_cutoff": date(2026, 1, 5)}
 
@@ -265,7 +280,9 @@ def validate_future_information(invalid_prediction_fields):
         "reliability": None,
         "diagnostics": {},
     }
-    with pytest.raises(api.ContractValidationError, match="information_cutoff") as error:
+    with pytest.raises(
+        api.ContractValidationError, match="information_cutoff"
+    ) as error:
         api.Prediction(**fields)
     return error.value
 
@@ -346,7 +363,9 @@ def test_market_data_rejects_empty_or_unordered_observations(prices):
 def test_batch_rejects_duplicate_prediction_ids_and_unknown_outcomes():
     api = _contracts()
     first = _prediction(api)
-    second = _prediction(api, target_start=date(2026, 1, 3), target_end=date(2026, 1, 6))
+    second = _prediction(
+        api, target_start=date(2026, 1, 3), target_end=date(2026, 1, 6)
+    )
     selections = (
         _selection(api),
         _selection(api, reason="selected_by_rule"),
@@ -357,9 +376,7 @@ def test_batch_rejects_duplicate_prediction_ids_and_unknown_outcomes():
             selections=selections,
         )
 
-    batch = api.PredictionBatch(
-        predictions=(first,), selections=(_selection(api),)
-    )
+    batch = api.PredictionBatch(predictions=(first,), selections=(_selection(api),))
     unknown = api.Outcome(
         prediction_id="unknown",
         target_observed_start=date(2026, 1, 2),
@@ -393,15 +410,31 @@ def test_timestamps_are_aware_and_numeric_values_are_finite():
     aware = api.MarketObservation(
         session_date=date(2026, 1, 2),
         price=100.0,
-        observed_at=datetime(2026, 1, 2, 16, tzinfo=timezone.utc),
+        observed_at=datetime(2026, 1, 2, 16, tzinfo=UTC),
     )
     assert aware.observed_at.utcoffset().total_seconds() == 0
+
+
+@pytest.mark.requirement("SP-028", "SP-033")
+def test_prediction_type_value_encodings_are_validated():
+    api = _contracts()
+    with pytest.raises(api.ContractValidationError, match="binary_direction"):
+        _prediction(api, prediction_value=2)
+    with pytest.raises(api.ContractValidationError, match="class_labels"):
+        _prediction(api, diagnostics={})
+    with pytest.raises(api.ContractValidationError, match="sum to one"):
+        _prediction(
+            api,
+            prediction_type="probability_distribution",
+            prediction_value={"up": 0.7, "down": 0.2},
+        )
+    with pytest.raises(api.ContractValidationError, match="direction"):
+        _prediction(api, prediction_type="direction", prediction_value=0)
 
 
 @pytest.mark.requirement("SP-027", "SP-033")
 def test_snapshot_data_input_reuses_verified_loader(tmp_path):
     import yaml
-
     from selective_prediction.data import SnapshotDataInput
 
     price_file = tmp_path / "prices.csv"
