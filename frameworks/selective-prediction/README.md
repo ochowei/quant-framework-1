@@ -2,6 +2,19 @@
 
 Run daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), selective HMM methods from El-Yaniv and Pidan (2011), and the Chronos Two-Stage reliability method in an independent CPython 3.13.5 environment. The input adapter checks registered price bytes. The methods own feature generation, fit and selection. Evaluation consumes predictions, with allocation separately implemented in `vard_strategy.py`.
 
+## Supported methods
+
+All four workflows consume daily price observations from a registered Snapshot. Prediction horizons and implementation fidelity differ:
+
+| Method / CLI | Research reference | Input frequency | Prediction horizon | Implementation and fidelity |
+| --- | --- | --- | --- | --- |
+| Confidence-Based Selection (`confidence`) | [Confidence-Based Selection](https://doi.org/10.1007/978-3-030-37838-7_9) | Daily | Next session | Walk-forward selection among logistic regression, RBF SVC, random forest and extra trees with historical confidence calibration; reconstruction with incomplete original settings and universe. |
+| Variance-Adaptive Risk Defense (`vard`) | [Selective Index Timing via Probabilistic Gradient Boosting](https://doi.org/10.2139/ssrn.6836098) | Daily | Approximately one calendar month; monthly decisions | CatBoost uncertainty estimates and historical variance ranks; approximation using reconstructed features, settings and a different KOSPI 200 source. |
+| Selective HMM (`shmm`) | [Selective Prediction of Financial Trends with Hidden Markov Models (2011)](https://proceedings.neurips.cc/paper/2011/file/dd458505749b2941217ddd59394240e8-Paper.pdf) | Daily | Next session | Naive, RLI, RR Original, RR Approximation and ambiguity baseline; causal forward filtering differs from the paper's test-time inference. |
+| Chronos Two-Stage (`two-stage`) | [A two-stage learning architecture for reliable financial time series forecasting (2026)](https://doi.org/10.1016/j.neucom.2026.134703) | Daily | Seven observations ahead | Public pretrained Chronos T5-Tiny and three CNN–Transformer reliability variants; differs from the original fine-tuned T5-Large and training data. |
+
+These are implemented research workflows, not four exact paper reproductions. The existing data availability and methodological limitations below apply; implementation alone does not establish formal point-in-time validity or investment performance.
+
 ## Run
 
 From this directory, use `uv sync --locked` and `uv run --locked selective-prediction --help`. Tests run with `uv run --locked pytest`. Repository CI also invokes the independent Framework verification runner.
