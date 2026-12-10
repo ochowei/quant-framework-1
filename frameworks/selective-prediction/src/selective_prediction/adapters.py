@@ -297,8 +297,11 @@ class VardMethod(SelectivePredictionMethod):
             str(end),
             settings,
         )
-        variant = str(request.settings.get("variant", "D"))
-        return vard_batches(rows, variant)
+        batches = [vard_batches(rows, variant) for variant in "ABCD"]
+        return _batch(
+            [item for batch in batches for item in batch.predictions],
+            [item for batch in batches for item in batch.selections],
+        )
 
 
 class ShmmMethod(SelectivePredictionMethod):
