@@ -8,7 +8,7 @@ Provide four selective prediction workflows over pinned daily prices through sha
 
 ## Scope
 
-Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-036 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters and equivalence criteria. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
+Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters, equivalence and resumable fold execution criteria. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
 
 The shared capability contracts are:
 
@@ -178,6 +178,10 @@ Common adapters MUST preserve Confidence's historical calibration and ex-post ri
 
 Before implementing adapters, maintainers MUST freeze one fixed representative existing input/configuration for each of Confidence, VARD, sHMM and Two-Stage, including data/member digests, settings, seed and model revision where applicable. Compare decision and target times, method/variant IDs, prediction types/values, selection masks/reasons, method-specific diagnostics, metric sample counts/denominators, and the seven VARD strategy outputs. IDs, ordering keys, dates, types, booleans, status/reason codes, counts and null placement MUST match exactly. Finite numeric values MUST satisfy `abs(candidate - reference) <= 1e-8 + 1e-6 * abs(reference)`; any selection change at a threshold boundary is a failure regardless of numeric tolerance. Compare reliability only within the same method and unit.
 
+### SP-037 — Resumable sHMM fold batches
+
+An sHMM run MAY be divided into contiguous batches of its original walk-forward folds. Every batch MUST use the same complete requested sample, input digest, settings, method set, implementation and runtime fingerprint. Fold indices, training windows, training cutoffs, seeds and target dates MUST match a monolithic run exactly; date-slicing that re-anchors a later batch is not equivalent. A batch MUST be checkpointed atomically with its fold range, row count and digest before progress advances. Resume MUST verify the manifest and every committed batch digest and MUST reject changed inputs, settings, code, runtime or batch size. Interrupted, uncommitted output MUST be safely rerunnable. Final predictions and evaluation files MUST be emitted only after all folds complete; assembled rows MUST have complete method/target coverage, unique keys and the same ordering and values as a monolithic run.
+
 ## Acceptance Criteria
 
 - SP-001: Method: pytest — Verify bytes and reject invalid price rows.
@@ -229,6 +233,8 @@ Before implementing adapters, maintainers MUST freeze one fixed representative e
 - SP-034: Method: manual-review — Compare CLI help, invocations, output filenames, legacy schemas and method behaviors before and after integration.
 - SP-035: Method: manual-review — Compare each adapter with SP-001–025 and its method variant/denominator semantics; verify Two-Stage optional dependencies remain isolated.
 - SP-036: Method: reproduction — Run each fixed representative case from the pinned inputs and compare the adapter against its frozen existing workflow under the declared field and numeric tolerances.
+- SP-037: Method: pytest — Interrupt and resume a deterministic sHMM fold batch; reject checkpoint drift or corruption and compare assembled rows with a monolithic run.
+- SP-037: Method: gherkin — Resume contiguous folds from the same complete sample without changing original training windows or seeds.
 
 ## Dependencies
 

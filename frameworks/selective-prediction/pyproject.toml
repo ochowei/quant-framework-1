@@ -70,4 +70,5 @@ markers = [
   "SP-034: legacy compatibility behavior",
   "SP-035: method identity and dependency behavior",
   "SP-036: compatibility equivalence behavior",
+  "SP-037: resumable sHMM fold batch behavior",
 ]
