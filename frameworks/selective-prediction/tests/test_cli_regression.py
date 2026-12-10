@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from selective_prediction.vard_strategy import strategy_metrics
 
 ROOT = Path(__file__).resolve().parents[3]
 FRAMEWORK = ROOT / "frameworks" / "selective-prediction"
@@ -181,6 +182,13 @@ def test_vard_cli_writes_predictions_evaluation_and_strategy(tmp_path):
     evaluation = json.loads((output / "evaluation.json").read_text())
     run = json.loads((output / "run.json").read_text())
     strategy = pd.read_csv(output / "strategy.csv").set_index("strategy")
+    pd.testing.assert_frame_equal(
+        strategy,
+        strategy_metrics(predictions).set_index("strategy"),
+        check_exact=False,
+        rtol=1e-6,
+        atol=1e-8,
+    )
     assert {
         "instrument",
         "decision_date",

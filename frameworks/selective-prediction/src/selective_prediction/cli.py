@@ -11,11 +11,11 @@ from datetime import date
 from pathlib import Path
 
 from .confidence import confidence
-from .data import load_prices
+from .data import load_prices, market_data_from_verified_prices
 from .evaluation import metrics, risk_coverage
 from .shmm import METHOD_IDS, ShmmSettings, evaluate_shmm, shmm
+from .strategy import vard_metrics_from_contract
 from .vard import VardSettings, vard
-from .vard_strategy import strategy_metrics
 
 
 def parser():
@@ -241,7 +241,12 @@ def main():
         json.dumps(metadata, indent=2, allow_nan=False) + "\n"
     )
     if args.method == "vard":
-        strategy_metrics(rows).to_csv(args.output / "strategy.csv", index=False)
+        market_data = market_data_from_verified_prices(
+            close, provenance, args.instrument, args.price_column
+        )
+        vard_metrics_from_contract(market_data, rows).to_csv(
+            args.output / "strategy.csv", index=False
+        )
 
 
 if __name__ == "__main__":

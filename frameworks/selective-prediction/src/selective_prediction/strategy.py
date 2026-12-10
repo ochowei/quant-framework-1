@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from dataclasses import replace as dataclass_replace
 from datetime import date
 from typing import Any
 
@@ -244,3 +245,87 @@ class VardStrategyEvaluator(StrategyEvaluator):
                 )
             )
         return tuple(performance)
+
+
+def vard_metrics_from_contract(market_data: MarketData, prediction_rows):
+    """Produce the legacy strategy table through StrategyResult contracts."""
+    import pandas as pd
+
+    from .adapters import vard_batches
+
+    if prediction_rows.empty:
+        return pd.DataFrame()
+    realized_rows = prediction_rows.dropna(subset=["actual", "target_end"])
+    if realized_rows.empty:
+        return pd.DataFrame()
+    batches = [vard_batches(prediction_rows, variant) for variant in "ABCD"]
+    signals = PredictionBatch(
+        predictions=tuple(
+            prediction for batch in batches for prediction in batch.predictions
+        ),
+        selections=tuple(
+            selection for batch in batches for selection in batch.selections
+        ),
+    )
+    results = VardAllocationStrategy().run(market_data, signals)
+    row_by_decision = {
+        pd.Timestamp(row.decision_date).date(): row
+        for row in realized_rows.itertuples(index=False)
+    }
+    selected = sorted(
+        (item for item in results.results if item.decision_time in row_by_decision),
+        key=lambda item: (
+            item.decision_time,
+            STRATEGY_IDS.index(item.strategy_id),
+        ),
+    )
+    previous = {strategy_id: 1.0 for strategy_id in STRATEGY_IDS}
+    selected_results = []
+    for item in selected:
+        turnover = abs(item.target_exposure - previous[item.strategy_id])
+        selected_results.append(
+            dataclass_replace(
+                item,
+                turnover=turnover,
+                transaction_cost=0.001 * turnover,
+            )
+        )
+        previous[item.strategy_id] = item.target_exposure
+    selected_results = tuple(selected_results)
+    result_batch = StrategyResultBatch(selected_results)
+    outcomes = StrategyOutcomeBatch(
+        tuple(
+            StrategyOutcome(
+                result_id=result.result_id,
+                target_observed_start=result.decision_time,
+                target_observed_end=result.target_end,
+                realized_return=float(row_by_decision[result.decision_time].actual),
+                label_matured_at=result.target_end,
+                outcome_available_at=None,
+            )
+            for result in selected_results
+        )
+    )
+    performance = VardStrategyEvaluator().evaluate(result_batch, outcomes)
+    labels = {
+        "buy_and_hold": "Buy and Hold",
+        "static_60": "Static 60%",
+        "ma120": "MA120",
+        **{f"vard_{letter.lower()}": letter for letter in "ABCD"},
+    }
+    return pd.DataFrame(
+        [
+            {
+                "strategy": labels[item.strategy_id],
+                "months": item.periods,
+                "defense_count": item.defense_count,
+                "defense_hit_rate": item.defense_hit_rate,
+                "coverage": item.coverage,
+                "cagr": item.cagr,
+                "sharpe": item.sharpe,
+                "mdd": item.mdd,
+                "transaction_cost": item.transaction_cost,
+            }
+            for item in performance
+        ]
+    )

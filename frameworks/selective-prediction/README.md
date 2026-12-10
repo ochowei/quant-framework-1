@@ -1,6 +1,14 @@
 # Selective Prediction Framework 0.1.0
 
-Run daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), selective HMM methods from El-Yaniv and Pidan (2011), and the Chronos Two-Stage reliability method in an independent CPython 3.13.5 environment. The input adapter checks registered price bytes. The methods own feature generation, fit and selection. Evaluation consumes predictions, with allocation separately implemented in `vard_strategy.py`.
+Run daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), selective HMM methods from El-Yaniv and Pidan (2011), and the Chronos Two-Stage reliability method in an independent CPython 3.13.5 environment. The input adapter checks registered price bytes. Legacy method functions retain their feature generation, fitting, and selection behavior; the shared method adapters expose decision-only `PredictionBatch` values to the common evaluator. Realized values use separate, maturity-checked Outcome records.
+
+## Shared contracts
+
+`SnapshotDataInput` reuses the existing byte, manifest, date, and positive-price checks to create `MarketData`. The public Protocols describe the nine capability boundaries and the high-level `SelectivePredictionMethod.run(request)` entrypoint. Method-specific reliability values retain their own names and units.
+
+`PredictionBatch` carries predictions and linked selections without realized returns, directions, or labels. `OutcomeBatch` joins by prediction ID only after label maturity; unknown source availability remains null. The shared evaluator reports each method's existing metric denominators, nulls undefined rates, and keeps Confidence's retrospective risk-coverage analysis separate from executable decisions.
+
+The independent `Strategy` contract accepts `MarketData` and optional decision signals. `VardAllocationStrategy` exposes Buy and Hold, Static 60%, MA120, and VARD A–D through `StrategyResult`; `VardStrategyEvaluator` consumes separate matured market outcomes. It preserves the initial full exposure, 60% defense exposure, 10 bps turnover cost, zero cash return, and monthly CAGR/MDD/Sharpe conventions. The legacy CLI and `strategy.csv` schema remain supported. Execution is still modeled at the decision close, and actual tradability is unverified.
 
 ## Supported methods
 
