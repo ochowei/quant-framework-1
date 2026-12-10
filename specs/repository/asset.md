@@ -112,7 +112,7 @@ Asset maintenance SHOULD preserve stable IDs where feasible; when changed, updat
 
 ### ASSET-025 — Compatible asset changes
 
-When updating or renaming an asset, maintainers MUST keep applicable callers, package, metadata, tests, entrypoint, reference keys and output provenance consistent. Lib compatibility SHOULD be preserved where feasible; record breaking changes.
+When updating or renaming an asset, maintainers MUST keep applicable callers, package, Asset Specs, operational documentation, metadata, tests, entrypoint, source references, reference keys and output provenance consistent under ARCH-031. Lib compatibility SHOULD be preserved where feasible; record breaking changes.
 
 ### ASSET-026 — Deletion impact
 
@@ -162,7 +162,7 @@ Before creating a Framework, MUST confirm its purpose, stable ID, input/output a
 - ASSET-022: Method: pytest — Reject absolute, escaping and nonexistent keys.
 - ASSET-023: Method: manual-review — Check sources and visibility before publication; verify references refer to real assets.
 - ASSET-024: Method: manual-review — Review rename impacts and consistent current references without rewriting pinned history.
-- ASSET-025: Method: manual-review — Review caller and metadata changes, existing behavior, provenance and breaking-change disclosures.
+- ASSET-025: Method: manual-review — Review affected callers, implementation, Asset Specs, operational documentation, metadata, tests, entrypoint, source references and reference keys against existing and changed behavior, provenance and breaking-change disclosures under ARCH-031.
 - ASSET-026: Method: manual-review — Review impact analysis and approval or resolved references prior to deletion.
 - ASSET-027: Method: manual-review — Compare requested unused asset or approved migration target with actual deletion; confirm associated current reference keys or reverse links were removed and no active dangling references remain.
 - ASSET-028: Method: manual-review — Confirm original histories, callers, other assets, Snapshots, formal indexes and archives survive deletion; verify Git history preservation, no automatic remote deletion, and authorized external changes or reported external notes.

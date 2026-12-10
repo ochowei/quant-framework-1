@@ -159,6 +159,10 @@ Formal historical data, results, evidence, licensing and sensitive information M
 
 The repository MUST permit the specification, feature and test locations defined by the specification standard without requiring unused directories.
 
+### ARCH-031 — Semantic consistency
+
+When changing a system capability, behavior, responsibility, interface or contract, maintainers MUST identify affected current specifications, implementation, verification definitions, metadata, documentation and references, and reconcile necessary changes within the authorized scope before acceptance. Semantic consistency MUST be reviewed separately from automated verification, while preserving authoritative definitions and protected historical records.
+
 ## Acceptance Criteria
 
 - ARCH-001: Method: manual-review — Confirm each capability is within the repository charter and that research methods can be delivered as executable assets without a report-management system.
@@ -196,6 +200,8 @@ The repository MUST permit the specification, feature and test locations defined
 - ARCH-028: Method: manual-review — Inspect enforcement coverage and known limits; ensure an automated green result is not treated as proof of unverified research properties.
 - ARCH-029: Method: manual-review — Review history checks, original evidence access and security/licensing review without publishing private storage details.
 - ARCH-030: Method: pytest — Verify both optional root directories are accepted, files at those roots rejected, and pre-existing root restrictions preserved; later verify applicable asset-local collection.
+
+- ARCH-031: Method: manual-review — Compare the change with affected current contracts, implementation, verification, metadata, documentation and references; confirm necessary reconciliation, preserved authority and history, and explicit disposition of unresolved findings.
 
 These criteria define acceptance obligations, not test results. Consult actual evidence and report any unverified condition honestly.
 
