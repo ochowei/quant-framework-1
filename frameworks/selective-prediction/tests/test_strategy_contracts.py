@@ -1,5 +1,5 @@
-from datetime import date
 import importlib.util
+from datetime import date
 
 import pytest
 from pytest_bdd import given, scenario, then, when
@@ -49,7 +49,10 @@ def _market_data():
     )
 
 
-@given("a verified daily market series without prediction signals", target_fixture="strategy_data")
+@given(
+    "a verified daily market series without prediction signals",
+    target_fixture="strategy_data",
+)
 def strategy_data():
     return _market_data()
 
@@ -73,7 +76,9 @@ def verify_strategy_allocations(strategy_results):
         "vard_d",
     }
     assert all(item.realized_return is None for item in strategy_results.results)
-    static = [item for item in strategy_results.results if item.strategy_id == "static_60"]
+    static = [
+        item for item in strategy_results.results if item.strategy_id == "static_60"
+    ]
     assert [item.turnover for item in static] == [0.4, 0.0]
     assert [item.transaction_cost for item in static] == [0.0004, 0.0]
 
@@ -87,7 +92,10 @@ def test_strategy_evaluator_uses_separate_outcomes():
     pass
 
 
-@given("strategy decisions and separately matured monthly returns", target_fixture="strategy_inputs")
+@given(
+    "strategy decisions and separately matured monthly returns",
+    target_fixture="strategy_inputs",
+)
 def strategy_inputs():
     api = _strategy_module()
     results = api.VardAllocationStrategy().run(_market_data())
@@ -107,7 +115,9 @@ def strategy_inputs():
     return results, outcomes
 
 
-@when("strategy evaluation computes portfolio metrics", target_fixture="strategy_metrics")
+@when(
+    "strategy evaluation computes portfolio metrics", target_fixture="strategy_metrics"
+)
 def evaluate_strategy(strategy_inputs):
     api = _strategy_module()
     results, outcomes = strategy_inputs
@@ -116,6 +126,9 @@ def evaluate_strategy(strategy_inputs):
 
 @then("it applies monthly exposure and transaction cost semantics")
 def verify_strategy_metrics(strategy_metrics):
+    import pandas as pd
+    from selective_prediction.vard_strategy import strategy_metrics as legacy_metrics
+
     by_strategy = {item.strategy_id: item for item in strategy_metrics}
     assert set(by_strategy) == {
         "buy_and_hold",
@@ -129,3 +142,26 @@ def verify_strategy_metrics(strategy_metrics):
     assert by_strategy["buy_and_hold"].transaction_cost == 0
     assert by_strategy["static_60"].transaction_cost == pytest.approx(0.0004)
     assert by_strategy["static_60"].cagr is not None
+    legacy_rows = pd.DataFrame(
+        [
+            {
+                "target_month": "2026-02",
+                "actual": 0.02,
+                "below_ma120": False,
+                **{f"accepted_{variant}": False for variant in "ABCD"},
+            },
+            {
+                "target_month": "2026-03",
+                "actual": 0.02,
+                "below_ma120": False,
+                **{f"accepted_{variant}": False for variant in "ABCD"},
+            },
+        ]
+    )
+    legacy = legacy_metrics(legacy_rows).set_index("strategy")
+    assert by_strategy["static_60"].cagr == pytest.approx(
+        legacy.loc["Static 60%", "cagr"]
+    )
+    assert by_strategy["static_60"].mdd == pytest.approx(
+        legacy.loc["Static 60%", "mdd"]
+    )

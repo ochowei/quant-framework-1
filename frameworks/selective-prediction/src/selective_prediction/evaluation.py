@@ -1,5 +1,7 @@
 """Prediction metrics, independent of any allocation rule."""
 
+import pandas as pd
+
 from .contracts import (
     ContractValidationError,
     Metric,
@@ -43,9 +45,7 @@ def risk_coverage(correct, scores):
 class SharedPredictionEvaluator:
     """Evaluate shared decisions against separately supplied matured outcomes."""
 
-    def evaluate(
-        self, predictions: PredictionBatch, outcomes: OutcomeBatch
-    ) -> Metrics:
+    def evaluate(self, predictions: PredictionBatch, outcomes: OutcomeBatch) -> Metrics:
         validate_outcome_links(predictions, outcomes)
         outcome_by_id = {item.prediction_id: item for item in outcomes.outcomes}
         selection_by_id = {item.prediction_id: item for item in predictions.selections}
@@ -67,6 +67,11 @@ class SharedPredictionEvaluator:
                 for prediction, outcome in matched
                 if outcome.label_matured_at is not None
                 and outcome.target_observed_end is not None
+                and (
+                    outcome.realized_return is not None
+                    if prediction.method_id == "vard"
+                    else outcome.realized_direction is not None
+                )
             ]
             evaluated = []
             for prediction, outcome in mature:
@@ -75,7 +80,9 @@ class SharedPredictionEvaluator:
                     evaluated.append((prediction, outcome, correct))
             mature_count = len(mature)
             status = {
-                prediction.prediction_id: selection_by_id[prediction.prediction_id].status
+                prediction.prediction_id: selection_by_id[
+                    prediction.prediction_id
+                ].status
                 for prediction, _ in mature
             }
             accepted = [
@@ -100,11 +107,14 @@ class SharedPredictionEvaluator:
             def add(
                 name: str,
                 value: float | None,
-                numerator: int | float | None = None,
-                denominator: int | float | None = None,
+                numerator: float | None = None,
+                denominator: float | None = None,
                 definition: str | None = None,
                 *,
                 cohort: str = "mature",
+                _method_id: str = method_id,
+                _variant_id: str = variant_id,
+                _window: str | None = window,
             ) -> None:
                 result.append(
                     Metric(
@@ -113,10 +123,10 @@ class SharedPredictionEvaluator:
                         numerator=numerator,
                         denominator=denominator,
                         denominator_definition=definition,
-                        method_id=method_id,
-                        variant_id=variant_id,
+                        method_id=_method_id,
+                        variant_id=_variant_id,
                         cohort_id=cohort,
-                        window_id=window,
+                        window_id=_window,
                     )
                 )
 
@@ -154,9 +164,7 @@ class SharedPredictionEvaluator:
                 )
                 if method_id == "confidence":
                     positive = [
-                        item
-                        for item in evaluated
-                        if item[0].prediction_value == 1
+                        item for item in evaluated if item[0].prediction_value == 1
                     ]
                     true_positive = sum(correct for _, _, correct in positive)
                     add(
@@ -166,6 +174,29 @@ class SharedPredictionEvaluator:
                         len(positive),
                         "correct up predictions / predicted-up predictions",
                     )
+                    ranked = [
+                        (prediction, correct)
+                        for prediction, _, correct in evaluated
+                        if prediction.reliability is not None
+                        and prediction.reliability.value is not None
+                    ]
+                    if ranked:
+                        scores = pd.Series(
+                            [prediction.reliability.value for prediction, _ in ranked]
+                        )
+                        correctness = pd.Series(
+                            [correct for _, correct in ranked], dtype=bool
+                        )
+                        for point in risk_coverage(correctness, scores):
+                            errors = round(point["risk"] * point["accepted"])
+                            add(
+                                f"ex_post_risk_at_coverage_{point['coverage']:.2f}",
+                                point["risk"],
+                                errors,
+                                point["accepted"],
+                                "retrospective score-ranked errors / top-scored realized predictions",
+                                cohort="ex_post_ranked",
+                            )
                 elif method_id == "vard":
                     candidates = [
                         prediction

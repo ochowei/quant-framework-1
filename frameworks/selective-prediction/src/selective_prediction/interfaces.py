@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Mapping, Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from .contracts import (
     MarketData,
@@ -13,11 +14,12 @@ from .contracts import (
     PredictionBatch,
     ReliabilityEstimate,
     Selection,
+    StrategyOutcomeBatch,
+    StrategyResultBatch,
 )
 
-
-PreparedT = TypeVar("PreparedT", covariant=True)
-PredictionValueT = TypeVar("PredictionValueT", covariant=True)
+PreparedT = TypeVar("PreparedT")
+PredictionValueT = TypeVar("PredictionValueT")
 StateT = TypeVar("StateT")
 
 
@@ -51,7 +53,9 @@ class FeaturePreparation(Protocol[PreparedT]):
 
 
 class Predictor(Protocol[PreparedT, PredictionValueT, StateT]):
-    def fit(self, prepared: PreparedT, *, training_cutoff: date | datetime) -> StateT: ...
+    def fit(
+        self, prepared: PreparedT, *, training_cutoff: date | datetime
+    ) -> StateT: ...
 
     def predict(self, prepared: PreparedT, *, state: StateT) -> PredictionValueT: ...
 
@@ -78,3 +82,17 @@ class PredictionEvaluator(Protocol):
     def evaluate(
         self, predictions: PredictionBatch, outcomes: OutcomeBatch
     ) -> Metrics: ...
+
+
+class Strategy(Protocol):
+    def run(
+        self,
+        market_data: MarketData,
+        predictions: PredictionBatch | None = None,
+    ) -> StrategyResultBatch: ...
+
+
+class StrategyEvaluator(Protocol):
+    def evaluate(
+        self, results: StrategyResultBatch, outcomes: StrategyOutcomeBatch
+    ) -> Any: ...

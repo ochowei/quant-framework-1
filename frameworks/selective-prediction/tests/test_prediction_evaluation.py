@@ -80,12 +80,18 @@ def test_evaluator_uses_only_mature_outcomes():
     pass
 
 
-@given("a decision batch and one mature plus one immature outcome", target_fixture="evaluation_inputs")
+@given(
+    "a decision batch and one mature plus one immature outcome",
+    target_fixture="evaluation_inputs",
+)
 def evaluation_inputs():
     return _api()
 
 
-@when("the shared prediction evaluator computes metrics", target_fixture="evaluation_metrics")
+@when(
+    "the shared prediction evaluator computes metrics",
+    target_fixture="evaluation_metrics",
+)
 def evaluate(evaluation_inputs):
     from selective_prediction.evaluation import SharedPredictionEvaluator
 
@@ -111,7 +117,9 @@ def test_evaluator_all_rejected_null_risk():
     pass
 
 
-@given("a mature cohort with no accepted predictions", target_fixture="evaluation_inputs")
+@given(
+    "a mature cohort with no accepted predictions", target_fixture="evaluation_inputs"
+)
 def rejected_cohort():
     batch, outcomes = _api()
     from selective_prediction.contracts import PredictionBatch, Selection

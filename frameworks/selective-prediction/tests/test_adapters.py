@@ -16,7 +16,10 @@ def test_confidence_adapter_contract():
     pass
 
 
-@given("legacy confidence rows with an accepted and a rejected prediction", target_fixture="confidence_rows")
+@given(
+    "legacy confidence rows with an accepted and a rejected prediction",
+    target_fixture="confidence_rows",
+)
 def confidence_rows():
     return pd.DataFrame(
         [
@@ -83,7 +86,10 @@ def test_vard_adapter_non_candidate_semantics():
     pass
 
 
-@given("legacy VARD rows with and without a downside defense candidate", target_fixture="vard_rows")
+@given(
+    "legacy VARD rows with and without a downside defense candidate",
+    target_fixture="vard_rows",
+)
 def vard_rows():
     return pd.DataFrame(
         [
@@ -122,7 +128,9 @@ def vard_rows():
     )
 
 
-@when("each VARD ablation is adapted to a PredictionBatch", target_fixture="vard_batches")
+@when(
+    "each VARD ablation is adapted to a PredictionBatch", target_fixture="vard_batches"
+)
 def adapt_vard_rows(vard_rows):
     spec = importlib.util.find_spec("selective_prediction.adapters")
     assert spec is not None, "shared method adapters are not implemented"
@@ -136,3 +144,74 @@ def verify_vard_batches(vard_batches):
     assert vard_batches["A"].selections[0].status.value == "not_a_candidate"
     assert vard_batches["A"].selections[1].status.value == "accepted"
     assert vard_batches["B"].selections[1].status.value == "rejected"
+
+
+@pytest.mark.requirement("SP-028", "SP-035")
+def test_shmm_adapter_preserves_all_method_identities():
+    from selective_prediction.adapters import shmm_batch
+
+    methods = ("naive", "rli", "rr-original", "rr-approximation", "ambiguity")
+    frame = pd.DataFrame(
+        [
+            {
+                "instrument": "XYZ",
+                "method": method,
+                "method_label": method,
+                "decision_date": "2026-01-02",
+                "information_cutoff": "2026-01-02",
+                "target_start": "2026-01-02",
+                "target_end": "2026-01-05",
+                "training_cutoff": "2025-12-31",
+                "prediction": None if method == "ambiguity" else 1,
+                "accepted": method != "ambiguity",
+                "actual": 0.01,
+                "actual_direction": 1,
+                "expected_rejection_probability": 0.2,
+                "training_expected_rejection_rate": 0.2,
+                "abstention_reason": "threshold_unavailable"
+                if method == "ambiguity"
+                else None,
+            }
+            for method in methods
+        ]
+    )
+    batch = shmm_batch(frame)
+    assert [item.method_id for item in batch.predictions] == [
+        f"shmm.{method}" for method in methods
+    ]
+    assert batch.selections[-1].status.value == "abstained"
+    assert all("actual" not in str(item.diagnostics) for item in batch.predictions)
+
+
+@pytest.mark.requirement("SP-024", "SP-028", "SP-035")
+def test_two_stage_adapter_keeps_variants_and_infeasible_threshold_reason():
+    from selective_prediction.adapters import two_stage_batch
+
+    batch = two_stage_batch(
+        pd.DataFrame(
+            [
+                {
+                    "instrument": "QQQ",
+                    "observation_window_start_date": "2025-09-01",
+                    "observation_window_end_date": "2025-12-31",
+                    "decision_date": "2025-12-31",
+                    "target_start_date": "2025-12-31",
+                    "target_end_date": "2026-01-12",
+                    "variant": "revin",
+                    "p_up": 0.7,
+                    "p_down": 0.1,
+                    "primary_direction": 1,
+                    "reliability_score": None,
+                    "reliability_threshold": None,
+                    "accepted": False,
+                    "abstention_reason": "no_feasible_validation_threshold",
+                    "truth": 1,
+                    "realized_return": 0.02,
+                }
+            ]
+        )
+    )
+    assert batch.predictions[0].variant_id == "revin"
+    assert batch.predictions[0].diagnostics["p_up"] == 0.7
+    assert batch.selections[0].status.value == "abstained"
+    assert "realized_return" not in str(batch)

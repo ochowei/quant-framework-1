@@ -6,12 +6,12 @@ realized labels or returns into a PredictionBatch.
 
 from __future__ import annotations
 
-from datetime import date
 import math
+from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from .contracts import (
@@ -47,6 +47,12 @@ def _bool(value: Any) -> bool:
     if pd.isna(value):
         return False
     return bool(value)
+
+
+def _text_or_none(value: Any) -> str | None:
+    if value is None or pd.isna(value):
+        return None
+    return str(value)
 
 
 def _batch(
@@ -138,7 +144,10 @@ def vard_batches(rows: pd.DataFrame, variant: str) -> PredictionBatch:
         if not has_candidate:
             status, reason = SelectionStatus.NOT_A_CANDIDATE, "no_defense_candidate"
         elif accepted:
-            status, reason = SelectionStatus.ACCEPTED, f"vard_{variant}_defense_selected"
+            status, reason = (
+                SelectionStatus.ACCEPTED,
+                f"vard_{variant}_defense_selected",
+            )
         else:
             status, reason = SelectionStatus.REJECTED, f"vard_{variant}_filter_rejected"
         selections.append(
@@ -175,8 +184,16 @@ def shmm_batch(rows: pd.DataFrame) -> PredictionBatch:
             f"{_date(row['decision_date'], 'decision_date')}:{index}"
         )
         reliability_value = _number(row.get("posterior_confidence"))
+        reliability_name, reliability_unit = (
+            "state_posterior_probability",
+            "posterior_probability",
+        )
         if reliability_value is None:
             reliability_value = _number(row.get("confidence"))
+            reliability_name, reliability_unit = (
+                "ambiguity_confidence",
+                "normalized_log_likelihood_margin",
+            )
         predictions.append(
             Prediction(
                 prediction_id=prediction_id,
@@ -184,20 +201,23 @@ def shmm_batch(rows: pd.DataFrame) -> PredictionBatch:
                 method_id=f"shmm.{method_id}",
                 variant_id=method_id,
                 decision_time=_date(row["decision_date"], "decision_date"),
-                information_cutoff=_date(row["information_cutoff"], "information_cutoff"),
+                information_cutoff=_date(
+                    row["information_cutoff"], "information_cutoff"
+                ),
                 training_cutoff=_date(row.get("training_cutoff"), "training_cutoff"),
                 target_start=_date(row["target_start"], "target_start"),
                 target_end=_date(row["target_end"], "target_end", optional=True),
                 prediction_type="binary_direction",
                 prediction_value=value,
                 reliability=ReliabilityEstimate(
-                    "native_method_score", reliability_value, "method_specific_score"
+                    reliability_name, reliability_value, reliability_unit
                 )
                 if reliability_value is not None
                 else None,
                 diagnostics={
                     "method_label": str(row.get("method_label", method_id)),
-                    "state_path": row.get("state_path"),
+                    "class_labels": {"0": "down", "1": "up"},
+                    "state_path": _text_or_none(row.get("state_path")),
                     "state_visit_rate": _number(row.get("state_visit_rate")),
                     "state_risk": _number(row.get("state_risk")),
                     "posterior_confidence": _number(row.get("posterior_confidence")),
@@ -270,7 +290,13 @@ class VardMethod(SelectivePredictionMethod):
 
         start, end = request.settings["start"], request.settings["end"]
         settings = request.settings.get("vard_settings", VardSettings())
-        rows = vard(_series(request.market_data), request.instrument, str(start), str(end), settings)
+        rows = vard(
+            _series(request.market_data),
+            request.instrument,
+            str(start),
+            str(end),
+            settings,
+        )
         variant = str(request.settings.get("variant", "D"))
         return vard_batches(rows, variant)
 
@@ -281,7 +307,13 @@ class ShmmMethod(SelectivePredictionMethod):
 
         start, end = request.settings["start"], request.settings["end"]
         settings = request.settings.get("shmm_settings", ShmmSettings())
-        rows = shmm(_series(request.market_data), request.instrument, str(start), str(end), settings)
+        rows = shmm(
+            _series(request.market_data),
+            request.instrument,
+            str(start),
+            str(end),
+            settings,
+        )
         return shmm_batch(rows)
 
 
@@ -312,13 +344,22 @@ def two_stage_batch(rows: pd.DataFrame) -> PredictionBatch:
         direction = int(row["primary_direction"])
         accepted = _bool(row["accepted"])
         reason = row.get("abstention_reason")
-        status = (
-            SelectionStatus.ACCEPTED
-            if accepted
-            else SelectionStatus.REJECTED
-            if direction != 0
-            else SelectionStatus.ABSTAINED
-        )
+        if accepted:
+            status = SelectionStatus.ACCEPTED
+        elif direction == 0 or (
+            isinstance(reason, str)
+            and reason
+            in {
+                "no_feasible_validation_threshold",
+                "insufficient_training_samples",
+                "insufficient_model_validation_samples",
+                "insufficient_threshold_validation_samples",
+                "m2_model_unavailable",
+            }
+        ):
+            status = SelectionStatus.ABSTAINED
+        else:
+            status = SelectionStatus.REJECTED
         decision = _date(row["decision_date"], "decision_date")
         variant = str(row["variant"])
         prediction_id = f"two-stage:{variant}:{row['instrument']}:{decision}:{index}"
