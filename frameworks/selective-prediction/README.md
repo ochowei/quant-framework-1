@@ -34,7 +34,7 @@ uv run --locked selective-prediction vard \
   --output ../../outputs/local/selective-prediction/vard-example
 ```
 
-The CSV requires ascending unique ISO session dates and a finite, positive price column. Outputs are `predictions.csv`, `evaluation.json`, `run.json`, and for VARD `strategy.csv`. Use a fresh output directory per execution. A decision date represents the exchange-local session close under the exploration timing assumption. `target_start` is the price anchor. The realized target end and actual return are blank until available. For VARD, start/end select **calendar months**, with the preceding month-end close as the signal price.
+The CSV requires ascending unique ISO session dates and a finite, positive price column. Confidence, VARD and sHMM write `predictions.csv`, `evaluation.json`, `run.json`, and VARD also writes `strategy.csv`. Two-Stage outputs are described below. Use a fresh output directory per execution. A decision date represents the exchange-local session close under the exploration timing assumption. `target_start` is the price anchor. The realized target end and actual return are blank until available. For VARD, start/end select **calendar months**, with the preceding month-end close as the signal price.
 
 ## Chronos Two-Stage
 
@@ -50,7 +50,7 @@ uv run --locked --extra two-stage selective-prediction two-stage \
   --output ../../outputs/local/selective-prediction/two-stage-qqq
 ```
 
-The default configuration fixes the public Chronos T5-Tiny revision, 30 forecast samples, seed 17, 90-session lookback, seven-observation target, ±0.2% direction labels, and the chronological stage proportions. It is a public pretrained checkpoint, not the paper's fine-tuned T5-Large. An approved fine-tuned checkpoint can be supplied in a separate config with its immutable revision or local SHA-256 and approval reference. The run writes common predictions, per-variant diagnostics, run metadata, and trained direction-specific M2 weights. It splits M2 model-selection and threshold calibration into separate chronological blocks. If a direction has no validation threshold meeting risk ≤20% and coverage ≥5% of its M1 signals, that group abstains.
+The default configuration fixes the public Chronos T5-Tiny revision, 30 forecast samples, seed 17, 90-session lookback, seven-observation target, ±0.2% direction labels, and the chronological stage proportions. It is a public pretrained checkpoint, not the paper's fine-tuned T5-Large. An approved fine-tuned checkpoint can be supplied in a separate config with its immutable revision or local SHA-256 and approval reference. The run writes `predictions.csv`, per-variant diagnostics in `report.json`, metadata in `run.json`, and trained direction-specific M2 weights under `models/`. It splits M2 model-selection and threshold calibration into separate chronological blocks. If a direction has no validation threshold meeting risk ≤20% and coverage ≥5% of its M1 signals, that group abstains.
 
 Each prediction identifies the 90-session observation window, decision session, target interval, and label-maturity session. Outputs retain the registered member digest and PIT status; the current Yahoo Snapshot is marked `unverified`. A run is engineering exploration and does not establish formal PIT validation, exact paper reproduction, or strategy performance.
 
@@ -70,7 +70,7 @@ The allocation study assumes initial full exposure, 60% on defense, zero cash yi
 
 ## Metrics and research status
 
-Coverage is accepted divided by all realized predictions. Rejected is realized minus accepted. Accuracy is directional accuracy over all realized predictions. Confidence precision is the fraction of predicted-up days that rise. VARD precision is the fraction of accepted defense calls followed by a decline. Selective risk is the fraction of accepted decisions with incorrect direction. Undefined rates have blank or null values. VARD also reports accepted divided by all negative-return candidates.
+For Confidence and VARD, coverage is accepted divided by all realized predictions. Rejected is realized minus accepted. Accuracy is directional accuracy over all realized predictions. Confidence precision is the fraction of predicted-up days that rise. VARD precision is the fraction of accepted defense calls followed by a decline. Selective risk is the fraction of accepted decisions with incorrect direction. Undefined rates have blank or null values. VARD also reports accepted divided by all negative-return candidates. sHMM reports per-method coverage over evaluated rows, accuracy over non-abstaining predictions and hit rate over accepted predictions. Two-Stage reports M1 directional signals divided by valid prediction rows and M2 accepted signals divided by eligible M1 directional signals; undefined rates remain null.
 
 The source manifest and byte hash fix data versions. The Yahoo and KRX Snapshots have unverified point-in-time status. Historical session availability, exchange-calendar coverage, revisions and applicable data rights require review before formal research. Runs through this entrypoint are Exploration. The KRX source differs from the original Quantiwise series. No fitness or investment-return threshold is used for engineering acceptance.
 

@@ -1,4 +1,4 @@
-"""Run either method against a registered snapshot in exploration mode."""
+"""Run a selective prediction workflow against a registered snapshot in exploration mode."""
 
 import argparse
 import hashlib
