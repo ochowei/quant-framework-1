@@ -4,11 +4,27 @@ Spec category: Asset
 
 ## Objective
 
-Run four selective prediction workflows from pinned daily prices: confidence-based next-session classification, VARD monthly defense-signal selection, selective HMM next-session prediction, and Chronos Two-Stage seven-observation forecasting and reliability selection.
+Provide four selective prediction workflows over pinned daily prices through shared data, prediction, selection and evaluation contracts, while preserving method-specific algorithms and outputs. Keep investment strategy and strategy evaluation as separate capabilities.
 
 ## Scope
 
-Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-003–SP-005 and SP-007–SP-009 describe the original confidence/VARD workflows where applicable; SP-010–SP-018 define selective HMM behavior and SP-019–SP-025 define Chronos Two-Stage behavior. Shared requirements retain their stated scope. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
+Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-036 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters and equivalence criteria. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
+
+The shared capability contracts are:
+
+| ID | Input | Output | Responsibility |
+|---|---|---|---|
+| I01 Data Input | Explicit data path/reference, Snapshot manifest/member, instrument and price field | `MarketData` | Verify source identity, bytes and daily observation structure. |
+| I02 Feature Preparation | `MarketData`, information cutoff and method configuration | Time-bounded feature/observation values | Prepare only values available by the information cutoff. |
+| I03 Predictor | Prepared features and method-specific fitted state | Typed prediction value | Preserve each method's target and encoding. |
+| I04 Reliability Estimator | Method-specific fitted/calibrated state and permitted prediction inputs | Native-scale `ReliabilityEstimate` or null with reason | Preserve probability, score, variance, rank or risk meaning. |
+| I05 Selector | Prediction, optional reliability estimate and method policy | `Selection` | Record the method's acceptance, rejection, abstention or non-candidate decision. |
+| I06 Prediction Output | Predictions and selections | Decision-only `PredictionBatch` | Validate and expose the shared prediction contract without outcomes. |
+| I07 Prediction Evaluation | `PredictionBatch` and mature `OutcomeBatch` | Prediction `Metrics` | Evaluate only linked, mature outcomes with explicit denominators. |
+| I08 Strategy | `MarketData` and optional decision-only predictions/selections | `StrategyResult` | Make investment decisions and record execution/valuation under explicit assumptions. |
+| I09 Strategy Evaluation | `StrategyResult` and matured market outcomes | Strategy `Metrics` | Evaluate realized strategy performance separately from decisions. |
+
+`SelectivePredictionMethod.run(request)` is the high-level entry point; the request identifies validated `MarketData` or its explicit input reference, instrument and method-specific settings. It coordinates method-specific fitting/training, calibration, prediction and selection and returns a `PredictionBatch`. Method internals may combine I02–I05 when separation would change research behavior or create an unused abstraction. Strategy has no required prediction input.
 
 ## Requirements
 
@@ -112,6 +128,56 @@ Two-Stage outputs MUST identify the instrument, decision time, target interval, 
 
 Two-Stage execution MUST consume a registered and byte-verified Snapshot or equivalent explicitly identified input. It MUST report point-in-time availability as unverified when the Dataset does not establish it and MUST NOT describe engineering exploration as formal point-in-time validation or exact paper reproduction.
 
+### SP-026 — Shared capability boundaries
+
+The Framework MUST define the responsibilities and public inputs/outputs of I01 Data Input, I02 Feature Preparation, I03 Predictor, I04 Reliability Estimator, I05 Selector, I06 Prediction Output, I07 Prediction Evaluation, I08 Strategy, and I09 Strategy Evaluation. A high-level `SelectivePredictionMethod` Protocol MUST coordinate method-specific training, calibration, prediction and selection. These are logical responsibilities; the Framework MUST NOT require one concrete class per capability or interchangeable internals where method semantics are coupled. Protocols or composition boundaries MUST have an actual consumer.
+
+### SP-027 — MarketData contract
+
+`MarketData` MUST identify its nonempty instrument, ordered observations, source and registered Dataset/Snapshot/member identity where applicable, verified input digest, frequency, price field and units/adjustment semantics when known. Each observation MUST distinguish its session/observation date from optional actual `observed_at`, `available_at` and `tradable_at` times. Unknown values MUST remain null/unknown; a session date MUST NOT imply a timestamp or point-in-time availability. Existing byte, date and price validation MUST be reused.
+
+### SP-028 — PredictionBatch contract
+
+Each prediction MUST contain a unique nonempty `prediction_id` within its batch; instrument; `method_id`; `variant_id`; decision time; information cutoff; optional training cutoff; target start and planned target end when knowable; prediction type and value; optional reliability `{name, value, unit}`; selection status and reason; and method-specific diagnostics. Prediction values MUST follow the declared type/encoding: expected return values use decimal return fractions; class values MUST declare their labels and meaning in diagnostics; probability distributions, if used, MUST be finite and sum to one within the declared numeric tolerance. Numeric values MUST be finite. A planned target end MUST NOT be inferred from future observations. A decision-facing batch MUST contain no realized return, direction, label, or other future outcome. Reliability MUST retain its method-native name and unit; methods MUST NOT be normalized to a common confidence scale.
+
+Daily session dates MAY be represented as calendar dates. Timestamp values MUST be timezone-aware. A batch MUST NOT compare or order mixed date/timestamp granularities without an explicit conversion rule. `information_cutoff` MUST NOT be later than `decision_time`; an applicable `training_cutoff` MUST NOT be later than the information cutoff. Unknown target or cutoff times MUST remain null. If `prediction_value` is null, the prediction MUST be marked abstained and provide a reason.
+
+### SP-029 — Selection status semantics
+
+Selection records MUST identify their `prediction_id`, status, reason and method-specific diagnostics. Status MUST distinguish `accepted`, `rejected`, `abstained`, `not_applicable`, and `not_a_candidate`. Every status MUST have a nonempty reason code. `not_a_candidate` MUST mean the method's candidate condition did not apply, not low confidence. VARD's absence of a downside-defense candidate MUST use `not_a_candidate` and MUST NOT be represented as a generic abstention or reliability rejection.
+
+### SP-030 — Outcome separation and maturity
+
+`Outcome` MUST be stored independently from `PredictionBatch` and MUST reference exactly one known `prediction_id`. Outcome fields MUST distinguish actual target observation start/end, realized return, realized direction/label where applicable, label maturity time, and outcome availability time. A realized value MUST include its maturity and availability times. Outcome IDs MUST be unique; duplicates, unknown prediction references, or realized values without maturity metadata MUST fail validation. An Outcome MUST NOT be passed to a predictor, feature preparation step, selector, or Strategy decision. Immature outcomes MUST be excluded from evaluation and reported as ineligible.
+
+### SP-031 — Prediction evaluation and Metrics
+
+Prediction Evaluation MUST join predictions only with mature outcomes by `prediction_id`. Every metric MUST identify its name, value, method/variant/cohort and applicable sample window; rate metrics MUST expose numerator, denominator and denominator definition. Undefined metric values MUST be null. Evaluation MUST preserve the existing method-specific denominators: Confidence accuracy over all realized predictions, precision over predicted-up rows, coverage as accepted/all realized, selective risk as errors/accepted, and ex-post ranked risk-coverage as a separate analysis; VARD accuracy over realized rows, defense precision over accepted defensive calls, coverage as accepted/all realized and candidate retention as accepted/negative-expected-return defense candidates; sHMM coverage and actual rejection over evaluated rows, accuracy over non-abstaining predictions, hit-rate and selective risk over accepted predictions, and expected rejection distinct from actual rejection; Two-Stage M1 coverage over valid rows and M2 acceptance over eligible M1 directional signals, including those subsequently rejected by M2. It MUST NOT collapse Accuracy, Precision, Coverage and Selective Risk into one metric.
+
+### SP-032 — Strategy and StrategyResult boundary
+
+`Strategy` MUST accept `MarketData` and optional decision-only Prediction/Selection signals and MUST NOT depend directly on a concrete predictor/model. A strategy that does not use predictions MUST be callable without signals. Its decision path MUST NOT receive Outcome. `StrategyResult` MUST identify the strategy and instrument and distinguish decision time, intended and actual execution time/price where known, target and actual exposure, turnover, costs, asset/cash/total value, and realized period return. `Strategy Evaluation` MUST be a separate consumer of StrategyResult and matured market outcomes; it MUST report undefined metrics as null and MUST NOT alter prior decisions.
+
+The VARD allocation integration MUST retain its seven existing allocations—Buy and Hold, Static 60%, MA120, A, B, C and D—and monthly semantics: initial full exposure, 60% defensive exposure, 10 bps cost per unit exposure change, zero cash return, and current CAGR, MDD and Sharpe calculations. CAGR MUST continue to annualize monthly compounding over 12 months; MDD MUST include initial wealth; Sharpe MUST annualize the mean divided by sample standard deviation of monthly net returns at zero risk-free rate. The same-close execution assumption and unresolved tradability limitation MUST remain explicit; it MUST NOT be described as resolved or live-tradable.
+
+For the existing VARD allocation, exposure values are portfolio fractions with no leverage, returns/costs are decimal portfolio-return fractions, the transaction-cost rate is 0.001 per unit of exposure turnover, and cash return is zero. Market prices and asset values retain their declared source units/currency; unknown currency MUST remain unknown rather than inferred.
+
+### SP-033 — Contract validation and serialization
+
+Shared contract validation MUST reject missing or duplicate identifiers, malformed or impossible time ordering, non-finite numeric values, inconsistent prediction type/value pairs, duplicate Outcomes and invalid maturity metadata. Undefined or unknown fields MUST serialize as JSON null, never NaN or infinity. Validation failures MUST raise a documented `ContractValidationError` identifying the invalid field or relationship. A valid abstention, infeasible threshold, or VARD non-candidate MUST be represented as data with a reason, not as a malformed-contract error.
+
+### SP-034 — Legacy compatibility
+
+Integration MUST preserve the existing CLI method names, flags, defaults, command behavior, output filenames and legacy columns. New decision-facing adapters MUST omit realized Outcome fields even where a legacy output retains them for compatibility. Any future breaking output migration MUST be separately versioned and approved before implementation.
+
+### SP-035 — Method identity and optional dependencies
+
+Common adapters MUST preserve Confidence's historical calibration and ex-post risk-coverage distinction; VARD's native aleatoric/epistemic estimates, prior-only ranks and A–D defensive semantics; all five sHMM method identities, causal filtering and expected/realized rejection distinctions; and Two-Stage M1/M2, three reliability variants, direction-specific thresholds, separate denominators, pinned model source and infeasible-threshold abstention. Method diagnostics MUST preserve method-native details without implying cross-method score comparability. Optional Two-Stage dependencies MUST remain isolated so common contracts and other methods work without that extra.
+
+### SP-036 — Predeclared compatibility equivalence
+
+Before implementing adapters, maintainers MUST freeze one fixed representative existing input/configuration for each of Confidence, VARD, sHMM and Two-Stage, including data/member digests, settings, seed and model revision where applicable. Compare decision and target times, method/variant IDs, prediction types/values, selection masks/reasons, method-specific diagnostics, metric sample counts/denominators, and the seven VARD strategy outputs. IDs, ordering keys, dates, types, booleans, status/reason codes, counts and null placement MUST match exactly. Finite numeric values MUST satisfy `abs(candidate - reference) <= 1e-8 + 1e-6 * abs(reference)`; any selection change at a threshold boundary is a failure regardless of numeric tolerance. Compare reliability only within the same method and unit.
+
 ## Acceptance Criteria
 
 - SP-001: Method: pytest — Verify bytes and reject invalid price rows.
@@ -150,6 +216,19 @@ Two-Stage execution MUST consume a registered and byte-verified Snapshot or equi
 - SP-024: Method: pytest — Reconcile common prediction fields and M1-signal coverage denominators across accepted, rejected and empty groups.
 - SP-025: Method: data-validation — Verify actual Snapshot bytes and member hash; review the declared PIT status separately from engineering execution.
 - SP-025: Method: manual-review — Compare the recorded source and method boundaries with the Chronos T5 paper and the 2026 Two-Stage paper; report unavailable weights/data and non-reproduced steps.
+- SP-026: Method: manual-review — Review the nine capability responsibilities and SelectivePredictionMethod coordination boundary; confirm no empty or forced one-class-per-capability abstractions.
+- SP-027: Method: pytest — Validate MarketData identifiers, Snapshot/member identity, ordered observations, nullable availability/tradability times, and reuse of existing data verification.
+- SP-028: Method: pytest — Validate required prediction fields, unique IDs, type/value shape, method-native reliability, future-data exclusion and abstention reasons.
+- SP-028: Method: gherkin — Perturb observations after an information cutoff and verify prior decisions and selection outputs are unchanged.
+- SP-029: Method: pytest — Exercise all selection statuses and require a reason, including a VARD positive-return/no-defense candidate without converting it to abstention.
+- SP-030: Method: pytest — Reject duplicate/unknown outcome IDs and realized values without maturity metadata; prevent immature outcomes from reaching evaluation or Strategy decisions.
+- SP-030: Method: gherkin — Keep a label unavailable to a decision until its maturity and outcome-availability times.
+- SP-031: Method: pytest — Check mature-outcome joins, per-method numerators/denominators, all-rejected and empty cohorts, and null undefined metrics.
+- SP-032: Method: pytest — Run a strategy without prediction signals, prove later outcomes cannot change earlier decisions, and preserve all seven VARD allocation formulas and assumptions.
+- SP-033: Method: pytest — Reject invalid IDs, timestamps, time ordering, infinities, type/value mismatches and maturity contradictions; serialize undefined values as JSON null.
+- SP-034: Method: manual-review — Compare CLI help, invocations, output filenames, legacy schemas and method behaviors before and after integration.
+- SP-035: Method: manual-review — Compare each adapter with SP-001–025 and its method variant/denominator semantics; verify Two-Stage optional dependencies remain isolated.
+- SP-036: Method: reproduction — Run each fixed representative case from the pinned inputs and compare the adapter against its frozen existing workflow under the declared field and numeric tolerances.
 
 ## Dependencies
 
@@ -157,4 +236,4 @@ Daily prices, pinned environment, and method-specific models. A run must supply 
 
 ## Non-goals
 
-A general portfolio simulator, cross-method score calibration, and a formal PIT determination by the executable.
+A general portfolio simulator, cross-method score calibration, forced internal algorithm interchangeability, changes to the four research algorithms, and a formal PIT determination by the executable.
