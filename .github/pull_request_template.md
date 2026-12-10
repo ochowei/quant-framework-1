@@ -16,7 +16,7 @@
 
 ## Verification
 
-<!-- Pre-PR checker evidence (actual candidate/base SHA, time, command and output before opening this PR); then applicable Gherkin/pytest/manual verification, environment and actual status. Distinguish implementation complete, verification complete and accepted. -->
+<!-- Pre-PR checker evidence (actual candidate/base SHA, time, command and output before opening this PR); then applicable Gherkin/pytest/manual verification, environment and actual status. For ARCH-031 and applicable SPEC-002/ASSET-025, record affected current scope, manual semantic consistency findings/disposition and any unresolved items separately from automated verification. Distinguish implementation complete, verification complete and accepted. -->
 
 ## Evidence
 

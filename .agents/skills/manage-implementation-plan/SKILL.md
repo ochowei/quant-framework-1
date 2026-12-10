@@ -1,11 +1,11 @@
 ---
 name: manage-implementation-plan
-description: Create, update, review, refactor, or track implementation plans using the complete V1.5 plan document standard; preserve requirements, clarify work type and scope, align overview and detailed specifications, and verify execution evidence without executing the plan itself.
+description: Create, update, review, refactor, or track implementation plans using the complete V1.6 plan document standard; preserve requirements, clarify work type and scope, align overview and detailed specifications, and verify execution evidence without executing the plan itself.
 ---
 
 # 計畫文件架構規範 — IP-05 / IP-06 整合實作計畫
 
-文件設計 V1.5｜quant-framework-1｜2026-12-09
+文件設計 V1.6｜quant-framework-1｜2026-12-10
 
 目的：定義整合實作計畫應如何組織，讓人能快速理解方向，Coding Agent 能依明確工作規格執行，並以獨立紀錄追蹤實際成果。此文件描述文件架構；實際工作內容與驗收要求以整合實作計畫為準。
 
@@ -171,6 +171,8 @@ Decision Log：經使用者確認的範圍變更或設計決策。
 
 ### 進度更新原則
 
+結案時依 ARCH-031、適用的 SPEC-002/ASSET-025 確認受影響的現行規格、實作、驗證、Metadata、文件與引用語意一致；以既有 PR 或執行紀錄呈現人工審查的實際範圍、結果及未解決事項，不新增驗收關卡。
+
 結案時依 Deliverables 與 GOV-012 核對暫時交付物的清理條件、必要證據及相依引用；清理已無用途且不受保護的暫時檔案，記錄保留例外與理由。將實際處置摘要於既有 PR 或 Part 3，不另建逐條稽核報告。
 
 每次階段工作完成或狀態改變時更新執行紀錄；總覽只同步簡短狀態與下一步。不要將 PR URL、完整測試輸出、逐項錯誤及歷史紀錄複製到總覽。
@@ -287,7 +289,7 @@ Acceptance Criteria：3–7 項。Deliverables：1–5 項。
 
 ### 7.1 文件驗收
 
-MUST：檢查總覽、階段及紀錄的工作性質、對象、目標、範圍、選用性、順序與狀態一致。
+MUST：檢查總覽、階段及紀錄的工作性質、對象、目標、範圍、選用性、順序與狀態一致。依 ARCH-031 檢查變更影響的驗收、交付物、相依及現行引用；保留歷史執行紀錄，不以局部文字更新或格式檢查替代語意審查。
 
 MUST：確認名稱、Objective、Acceptance Criteria 與 Deliverables 對齊。每條必要要求仍有唯一完整規格及可驗收條件。
 

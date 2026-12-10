@@ -17,7 +17,7 @@ Read root AGENTS.md and the applicable Specs first; docs/asset-contract.md is th
 - Document usage, limitations and dependencies. For executable frameworks set entrypoint in framework.yaml to the actual launch command from the framework root; library-only frameworks may omit it. Verify the command in the intended environment. Set datasets and references lists; register each Dataset relationship on both sides. Do not create fake Datasets to satisfy references.
 
 ## Update / rename
-- Preserve stable ID where possible. Update package, tests, callers and metadata together, including entrypoint when the launch command changes. If ID must change, update Dataset reverse links and current references. Retain historical pinned commits and output indexes.
+- Preserve stable ID where possible. Apply ARCH-031/ASSET-025: review the changed capability against affected Asset Spec sections, README (including method identity, usage and limitations), package, tests, callers, metadata and source references; reconcile necessary changes, including entrypoint when the launch command changes. If ID must change, update Dataset reverse links and current references. Retain historical pinned commits and output indexes.
 - Regenerate the framework lockfile when dependencies change and test within its own environment. Do not add direct Framework-to-Framework dependencies.
 
 ## Delete

@@ -17,7 +17,7 @@ Read root AGENTS.md and the applicable Specs first; docs/asset-contract.md is th
 - Record known public references in scripts/references.yaml by relative .py path. Add focused tests under tests/ where needed. Never run a live trading operation as part of verification.
 
 ## Update / rename
-- Preserve intended behavior and output provenance. Update callers, tests and reference key. Do not overwrite previous formal outputs or pinned commit/path references.
+- Apply ARCH-031/ASSET-025: review changed task, input/timing, parameters and outputs against affected Specs, documented invocation, actual implementation, callers, tests and source references; reconcile necessary current changes. Preserve intended behavior and output provenance; update the reference key when affected. Do not overwrite previous formal outputs or pinned commit/path references.
 
 ## Delete
 - Inspect callers, active references and formal output indexes; remove only the requested script after resolving active dependencies. Remove its current reference key. Preserve archived outputs and history. Report external references needing manual updates.
