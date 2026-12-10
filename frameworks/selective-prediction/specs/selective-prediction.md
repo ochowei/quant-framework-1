@@ -148,7 +148,7 @@ Selection records MUST identify their `prediction_id`, status, reason and method
 
 ### SP-030 — Outcome separation and maturity
 
-`Outcome` MUST be stored independently from `PredictionBatch` and MUST reference exactly one known `prediction_id`. Outcome fields MUST distinguish actual target observation start/end, realized return, realized direction/label where applicable, label maturity time, and outcome availability time. A realized value MUST include its maturity and availability times. Outcome IDs MUST be unique; duplicates, unknown prediction references, or realized values without maturity metadata MUST fail validation. An Outcome MUST NOT be passed to a predictor, feature preparation step, selector, or Strategy decision. Immature outcomes MUST be excluded from evaluation and reported as ineligible.
+`Outcome` MUST be stored independently from `PredictionBatch` and MUST reference exactly one known `prediction_id`. Outcome fields MUST distinguish actual target observation start/end, realized return, realized direction/label where applicable, label maturity time, and outcome availability time. A realized value MUST include its actual target observation end and label maturity time. Outcome availability time MUST remain null when its source availability is unknown and MUST NOT be inferred from the observation date. Outcome IDs MUST be unique; duplicates, unknown prediction references, or realized values without maturity metadata MUST fail validation. An Outcome MUST NOT be passed to a predictor, feature preparation step, selector, or Strategy decision. Immature outcomes MUST be excluded from evaluation and reported as ineligible.
 
 ### SP-031 — Prediction evaluation and Metrics
 
