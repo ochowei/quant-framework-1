@@ -55,6 +55,41 @@ class SharedPredictionEvaluator:
                 prediction
             )
 
+        if not groups:
+            return Metrics(
+                (
+                    Metric(
+                        name="accuracy",
+                        value=None,
+                        numerator=0,
+                        denominator=0,
+                        denominator_definition="evaluable predictions with mature outcomes",
+                        cohort_id="empty",
+                    ),
+                    Metric(
+                        name="coverage",
+                        value=None,
+                        numerator=0,
+                        denominator=0,
+                        denominator_definition="accepted predictions / predictions with mature outcomes",
+                        cohort_id="empty",
+                    ),
+                    Metric(
+                        name="selective_risk",
+                        value=None,
+                        numerator=0,
+                        denominator=0,
+                        denominator_definition="incorrect accepted predictions / accepted predictions",
+                        cohort_id="empty",
+                    ),
+                    Metric(
+                        name="ineligible_outcomes",
+                        value=0.0,
+                        cohort_id="empty",
+                    ),
+                )
+            )
+
         result: list[Metric] = []
         for (method_id, variant_id), members in groups.items():
             matched = [
