@@ -66,6 +66,8 @@ def confidence_batch(rows: pd.DataFrame) -> PredictionBatch:
     predictions, selections = [], []
     for index, row in rows.reset_index(drop=True).iterrows():
         accepted = _bool(row["accepted"])
+        decision_time = _date(row["decision_date"], "decision_date")
+        training_cutoff = _date(row.get("checkpoint"), "checkpoint")
         prediction_id = f"confidence:{row['instrument']}:{_date(row['decision_date'], 'decision_date')}:{index}"
         score = _number(row.get("confidence"))
         predictions.append(
@@ -74,9 +76,9 @@ def confidence_batch(rows: pd.DataFrame) -> PredictionBatch:
                 instrument=str(row["instrument"]),
                 method_id="confidence",
                 variant_id="historical",
-                decision_time=_date(row["decision_date"], "decision_date"),
-                information_cutoff=_date(row.get("checkpoint"), "checkpoint"),
-                training_cutoff=_date(row.get("checkpoint"), "checkpoint"),
+                decision_time=decision_time,
+                information_cutoff=decision_time,
+                training_cutoff=training_cutoff,
                 target_start=_date(row["target_start"], "target_start"),
                 target_end=_date(row.get("target_end"), "target_end", optional=True),
                 prediction_type="binary_direction",
@@ -114,6 +116,7 @@ def vard_batches(rows: pd.DataFrame, variant: str) -> PredictionBatch:
         has_candidate = estimate is not None and estimate < 0
         accepted = _bool(row[f"accepted_{variant}"])
         decision = _date(row["decision_date"], "decision_date")
+        training_cutoff = _date(row.get("checkpoint"), "checkpoint")
         prediction_id = f"vard:{variant}:{row['instrument']}:{decision}:{index}"
         predictions.append(
             Prediction(
@@ -122,8 +125,8 @@ def vard_batches(rows: pd.DataFrame, variant: str) -> PredictionBatch:
                 method_id="vard",
                 variant_id=variant,
                 decision_time=decision,
-                information_cutoff=_date(row.get("checkpoint"), "checkpoint"),
-                training_cutoff=_date(row.get("checkpoint"), "checkpoint"),
+                information_cutoff=decision,
+                training_cutoff=training_cutoff,
                 target_start=_date(row["target_start"], "target_start"),
                 target_end=_date(row.get("target_end"), "target_end", optional=True),
                 prediction_type="expected_return",
