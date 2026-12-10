@@ -1,0 +1,364 @@
+"""Validated, method-neutral contracts for selective prediction.
+
+Decision records deliberately contain no realized outcome fields. Outcomes are
+joined separately after their labels have matured.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields, is_dataclass
+from datetime import date, datetime
+from enum import Enum
+import math
+import re
+from typing import Any, Mapping
+
+
+class ContractValidationError(ValueError):
+    """Raised when a shared contract contains invalid or contradictory data."""
+
+
+def _identifier(value: str, field: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ContractValidationError(f"{field} must be a non-empty string")
+
+
+def _time(value: date | datetime | None, field: str, *, optional: bool = False) -> None:
+    if value is None and optional:
+        return
+    if not isinstance(value, date):
+        raise ContractValidationError(f"{field} must be a date or timezone-aware datetime")
+    if isinstance(value, datetime) and (
+        value.tzinfo is None or value.utcoffset() is None
+    ):
+        raise ContractValidationError(f"{field} must be timezone-aware")
+
+
+def _finite(value: float | int | None, field: str, *, optional: bool = False) -> None:
+    if value is None and optional:
+        return
+    if isinstance(value, bool) or not isinstance(value, (float, int)):
+        raise ContractValidationError(f"{field} must be a finite number")
+    if not math.isfinite(value):
+        raise ContractValidationError(f"{field} must be finite")
+
+
+def _not_after(left: date | datetime, right: date | datetime, field: str) -> bool:
+    if isinstance(left, datetime) != isinstance(right, datetime):
+        raise ContractValidationError(f"{field} values must use the same date/time precision")
+    return left <= right
+
+
+def _json_value(value: Any, field: str) -> None:
+    if value is None or isinstance(value, (str, bool, int)):
+        return
+    if isinstance(value, float):
+        _finite(value, field)
+        return
+    if isinstance(value, (date, datetime)):
+        _time(value, field)
+        return
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            _json_value(item, f"{field}[{index}]")
+        return
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ContractValidationError(f"{field} keys must be strings")
+            _json_value(item, f"{field}.{key}")
+        return
+    raise ContractValidationError(f"{field} must contain JSON-compatible values")
+
+
+@dataclass(frozen=True, slots=True)
+class MarketObservation:
+    session_date: date
+    price: float
+    observed_at: date | datetime | None = None
+    available_at: date | datetime | None = None
+    tradable_at: date | datetime | None = None
+
+    def __post_init__(self) -> None:
+        _time(self.session_date, "session_date")
+        if isinstance(self.session_date, datetime):
+            raise ContractValidationError("session_date must be a date")
+        _finite(self.price, "price")
+        if self.price <= 0:
+            raise ContractValidationError("price must be positive")
+        for name in ("observed_at", "available_at", "tradable_at"):
+            _time(getattr(self, name), name, optional=True)
+
+
+@dataclass(frozen=True, slots=True)
+class MarketData:
+    instrument: str
+    observations: tuple[MarketObservation, ...]
+    source_id: str
+    dataset_id: str | None
+    snapshot_id: str | None
+    member: str | None
+    input_sha256: str
+    price_field: str
+    frequency: str
+    price_unit: str | None = None
+    adjustment_semantics: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("instrument", "source_id", "price_field", "frequency"):
+            _identifier(getattr(self, name), name)
+        if (self.dataset_id is None) != (self.snapshot_id is None):
+            raise ContractValidationError("dataset_id and snapshot_id must be supplied together")
+        if self.snapshot_id is not None:
+            for name in ("dataset_id", "snapshot_id", "member"):
+                _identifier(getattr(self, name), name)
+        if not isinstance(self.input_sha256, str) or not re.fullmatch(
+            r"[0-9a-fA-F]{64}", self.input_sha256
+        ):
+            raise ContractValidationError("input_sha256 must be a 64-character SHA-256 digest")
+        if not self.observations:
+            raise ContractValidationError("observations must not be empty")
+        if any(not isinstance(item, MarketObservation) for item in self.observations):
+            raise ContractValidationError("observations must contain MarketObservation records")
+        dates = [item.session_date for item in self.observations]
+        if any(isinstance(item, datetime) for item in dates):
+            raise ContractValidationError("session_date must be a date")
+        if dates != sorted(dates) or len(set(dates)) != len(dates):
+            raise ContractValidationError("observations session_date values must be unique and ordered")
+
+
+@dataclass(frozen=True, slots=True)
+class ReliabilityEstimate:
+    name: str
+    value: float | None
+    unit: str
+
+    def __post_init__(self) -> None:
+        _identifier(self.name, "name")
+        _identifier(self.unit, "unit")
+        _finite(self.value, "value", optional=True)
+
+
+@dataclass(frozen=True, slots=True)
+class Prediction:
+    prediction_id: str
+    instrument: str
+    method_id: str
+    variant_id: str
+    decision_time: date | datetime
+    information_cutoff: date | datetime
+    training_cutoff: date | datetime | None
+    target_start: date | datetime
+    target_end: date | datetime | None
+    prediction_type: str
+    prediction_value: Any
+    reliability: ReliabilityEstimate | None = None
+    diagnostics: Mapping[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("prediction_id", "instrument", "method_id", "variant_id", "prediction_type"):
+            _identifier(getattr(self, name), name)
+        for name in ("decision_time", "information_cutoff", "target_start"):
+            _time(getattr(self, name), name)
+        for name in ("training_cutoff", "target_end"):
+            _time(getattr(self, name), name, optional=True)
+        if not _not_after(self.information_cutoff, self.decision_time, "information_cutoff/decision_time"):
+            raise ContractValidationError("information_cutoff cannot follow decision_time")
+        if self.training_cutoff is not None and not _not_after(
+            self.training_cutoff, self.information_cutoff, "training_cutoff/information_cutoff"
+        ):
+            raise ContractValidationError("training_cutoff cannot follow information_cutoff")
+        if self.target_end is not None and _not_after(
+            self.target_end, self.target_start, "target_end/target_start"
+        ):
+            raise ContractValidationError("target_end must follow target_start")
+        if self.reliability is not None and not isinstance(self.reliability, ReliabilityEstimate):
+            raise ContractValidationError("reliability must be a ReliabilityEstimate or null")
+        if self.diagnostics is None:
+            object.__setattr__(self, "diagnostics", {})
+        if not isinstance(self.diagnostics, Mapping):
+            raise ContractValidationError("diagnostics must be an object")
+        forbidden = {"actual_return", "actual_direction", "actual_label", "realized", "outcome", "label_matured_at"}
+        if forbidden.intersection(self.diagnostics):
+            raise ContractValidationError("diagnostics cannot contain realized outcome fields")
+        _json_value(self.prediction_value, "prediction_value")
+        _json_value(self.diagnostics, "diagnostics")
+
+
+class SelectionStatus(str, Enum):
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    ABSTAINED = "abstained"
+    NOT_APPLICABLE = "not_applicable"
+    NOT_A_CANDIDATE = "not_a_candidate"
+
+
+@dataclass(frozen=True, slots=True)
+class Selection:
+    prediction_id: str
+    status: SelectionStatus | str
+    reason: str
+    diagnostics: Mapping[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        _identifier(self.prediction_id, "prediction_id")
+        _identifier(self.reason, "reason")
+        try:
+            object.__setattr__(self, "status", SelectionStatus(self.status))
+        except ValueError as exc:
+            raise ContractValidationError("status is not a supported SelectionStatus") from exc
+        if self.diagnostics is None:
+            object.__setattr__(self, "diagnostics", {})
+        if not isinstance(self.diagnostics, Mapping):
+            raise ContractValidationError("diagnostics must be an object")
+        _json_value(self.diagnostics, "diagnostics")
+
+
+@dataclass(frozen=True, slots=True)
+class PredictionBatch:
+    predictions: tuple[Prediction, ...]
+    selections: tuple[Selection, ...]
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        if self.schema_version != 1:
+            raise ContractValidationError("schema_version must be 1")
+        prediction_ids = [item.prediction_id for item in self.predictions]
+        selection_ids = [item.prediction_id for item in self.selections]
+        if len(set(prediction_ids)) != len(prediction_ids):
+            raise ContractValidationError("prediction_id values must be unique in predictions")
+        if len(set(selection_ids)) != len(selection_ids):
+            raise ContractValidationError("prediction_id values must be unique in selections")
+        if set(prediction_ids) != set(selection_ids):
+            raise ContractValidationError("predictions and selections must have matching prediction_id values")
+        status_by_id = {item.prediction_id: item.status for item in self.selections}
+        for item in self.predictions:
+            if item.prediction_value is None and status_by_id[item.prediction_id] is not SelectionStatus.ABSTAINED:
+                raise ContractValidationError("prediction_value may be null only for an abstained prediction")
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    prediction_id: str
+    target_observed_start: date | datetime
+    target_observed_end: date | datetime | None
+    realized_return: float | None
+    realized_direction: int | None
+    realized_label: Any
+    label_matured_at: date | datetime | None
+    outcome_available_at: date | datetime | None
+
+    def __post_init__(self) -> None:
+        _identifier(self.prediction_id, "prediction_id")
+        _time(self.target_observed_start, "target_observed_start")
+        for name in ("target_observed_end", "label_matured_at", "outcome_available_at"):
+            _time(getattr(self, name), name, optional=True)
+        _finite(self.realized_return, "realized_return", optional=True)
+        if self.realized_direction is not None and (
+            isinstance(self.realized_direction, bool) or self.realized_direction not in (-1, 0, 1)
+        ):
+            raise ContractValidationError("realized_direction must be -1, 0, 1, or null")
+        _json_value(self.realized_label, "realized_label")
+        has_realized = any(
+            value is not None
+            for value in (self.realized_return, self.realized_direction, self.realized_label)
+        )
+        if has_realized and self.target_observed_end is None:
+            raise ContractValidationError("target_observed_end is required for realized values")
+        if has_realized and self.label_matured_at is None:
+            raise ContractValidationError("label_matured_at is required for realized values")
+        if self.target_observed_end is not None and _not_after(
+            self.target_observed_end, self.target_observed_start,
+            "target_observed_start/target_observed_end"
+        ):
+            raise ContractValidationError("target_observed_end must follow target_observed_start")
+        if self.label_matured_at is not None and self.target_observed_end is not None and not _not_after(
+            self.target_observed_end, self.label_matured_at,
+            "target_observed_end/label_matured_at"
+        ):
+            raise ContractValidationError("label_matured_at cannot precede target_observed_end")
+        if self.outcome_available_at is not None and self.label_matured_at is not None and not _not_after(
+            self.label_matured_at, self.outcome_available_at,
+            "label_matured_at/outcome_available_at"
+        ):
+            raise ContractValidationError("outcome_available_at cannot precede label_matured_at")
+
+
+@dataclass(frozen=True, slots=True)
+class OutcomeBatch:
+    outcomes: tuple[Outcome, ...]
+
+    def __post_init__(self) -> None:
+        ids = [item.prediction_id for item in self.outcomes]
+        if len(set(ids)) != len(ids):
+            raise ContractValidationError("prediction_id values must be unique in outcomes")
+
+
+def validate_outcome_links(predictions: PredictionBatch, outcomes: OutcomeBatch) -> None:
+    known = {item.prediction_id for item in predictions.predictions}
+    for item in outcomes.outcomes:
+        if item.prediction_id not in known:
+            raise ContractValidationError(
+                f"outcome prediction_id {item.prediction_id!r} has no matching prediction"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class Metric:
+    name: str
+    value: float | None
+    numerator: float | int | None = None
+    denominator: float | int | None = None
+    denominator_definition: str | None = None
+    method_id: str | None = None
+    variant_id: str | None = None
+    cohort_id: str | None = None
+    window_id: str | None = None
+
+    def __post_init__(self) -> None:
+        _identifier(self.name, "name")
+        _finite(self.value, "value", optional=True)
+        _finite(self.numerator, "numerator", optional=True)
+        _finite(self.denominator, "denominator", optional=True)
+        if self.denominator is not None:
+            _identifier(self.denominator_definition, "denominator_definition")
+            if self.denominator == 0 and self.value is not None:
+                raise ContractValidationError("value must be null when denominator is zero")
+        for name in ("method_id", "variant_id", "cohort_id", "window_id"):
+            value = getattr(self, name)
+            if value is not None:
+                _identifier(value, name)
+
+
+@dataclass(frozen=True, slots=True)
+class Metrics:
+    items: tuple[Metric, ...]
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        if self.schema_version != 1:
+            raise ContractValidationError("schema_version must be 1")
+        keys = [(item.name, item.method_id, item.variant_id, item.cohort_id, item.window_id) for item in self.items]
+        if len(set(keys)) != len(keys):
+            raise ContractValidationError("metric keys must be unique")
+
+
+def to_primitive(value: Any) -> Any:
+    """Convert contract values to JSON-compatible primitives, preserving nulls."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if is_dataclass(value):
+        return {field.name: to_primitive(getattr(value, field.name)) for field in fields(value)}
+    if isinstance(value, Mapping):
+        return {str(key): to_primitive(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [to_primitive(item) for item in value]
+    raise ContractValidationError(f"cannot serialize {type(value).__name__} as a contract value")
