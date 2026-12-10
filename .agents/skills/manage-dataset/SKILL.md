@@ -18,7 +18,7 @@ Read root AGENTS.md and the applicable Specs first; docs/asset-contract.md is th
 
 ## Update / rename
 - Change the definition version for meaningful definition changes, including changes to price adjustment, availability or schema. Preserve historical definitions through pinned commits. Never overwrite a snapshot's bytes or identity; new content means a new snapshot. Relocation requires verified same hash and recorded migration.
-- For ID changes, update active Framework links and references. Preserve historical snapshots and pinned research references.
+- Apply ARCH-031/ASSET-025 to affected Dataset Specs, README, metadata, schema, ingestion and consumer assumptions (including price adjustment and availability); coordinate necessary caller/Framework changes within authorized scope. For ID changes, update active Framework links and references. Preserve historical snapshots and pinned research references.
 
 ## Delete
 - Check Framework links, derived data lineage, scripts and formal output indexes. Block deletion of snapshots referenced by formal research; retain their manifests and official content. Prefer deprecating a dataset that still has historical dependencies.

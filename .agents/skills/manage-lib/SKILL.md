@@ -16,7 +16,7 @@ Read root AGENTS.md and the applicable Specs first; docs/asset-contract.md is th
 - Do not depend on Framework or Script code; other Lib imports must be acyclic. Only register known public external references in libs/references.yaml using paths relative to libs/.
 
 ## Update / rename
-- Inspect imports, tests, scripts and Framework callers. Preserve compatibility when feasible; update callers and the reference key when renamed. Record breaking changes. Historical commit/path references remain immutable.
+- Apply ARCH-031/ASSET-025: inspect changed API and behavior against affected Specs, docstrings/usage documentation, imports, tests, scripts, Framework callers and source references. Reconcile necessary current changes within authorized scope. Preserve compatibility when feasible; update callers and the reference key when renamed. Record breaking changes. Historical commit/path references remain immutable.
 
 ## Delete
 - Search active imports and callers, references and formal result indexes. Resolve dependencies before removal; do not delete callers or historical results automatically. Remove the matching current references.yaml key. Report external notes needing edits; do not edit them without authorization.

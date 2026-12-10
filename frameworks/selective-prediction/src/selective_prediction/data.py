@@ -1,4 +1,4 @@
-"""Pinned input and temporal utilities shared by both workflows."""
+"""Pinned input and temporal utilities shared by selective prediction workflows."""
 
 import hashlib
 import io

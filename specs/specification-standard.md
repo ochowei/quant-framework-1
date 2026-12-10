@@ -22,7 +22,7 @@ Every Spec MUST identify its category (Repository, Asset or Experiment) and the 
 
 ### SPEC-002 — Standard structure
 
-Each Spec MUST include Objective, Scope, Requirements and Acceptance Criteria sections; include Dependencies and Non-goals when relevant.
+Each Spec MUST include Objective, Scope, Requirements and Acceptance Criteria sections; include Dependencies and Non-goals when relevant. When a Spec changes, all affected sections MUST remain semantically consistent under ARCH-031.
 
 ### SPEC-003 — Normative requirements
 
@@ -217,7 +217,7 @@ Report counts and denominator, multiply by 100 for percentages. A zero denominat
 ## Acceptance Criteria
 
 - SPEC-001: Method: manual-review — Check category and scope against architecture authority.
-- SPEC-002: Method: manual-review — Check applicable headings and scope; both foundation files use all six.
+- SPEC-002: Method: manual-review — Check applicable headings and scope; both foundation files use all six. For a changed Spec, review all affected sections against the changed requirements, behavior and acceptance basis under ARCH-031.
 - SPEC-003: Method: manual-review — Inspect heading, normative content and examples; examples must not introduce obligations.
 - SPEC-004: Method: manual-review — Review requirement boundaries and acceptance conditions without splitting necessary context.
 - SPEC-005: Method: manual-review — Review the force of each requirement and any justified deviations.
