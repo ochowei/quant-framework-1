@@ -1,6 +1,7 @@
 """Characterization tests for decision-only method adapters."""
 
 import importlib.util
+from datetime import date
 
 import pandas as pd
 import pytest
@@ -215,3 +216,51 @@ def test_two_stage_adapter_keeps_variants_and_infeasible_threshold_reason():
     assert batch.predictions[0].diagnostics["p_up"] == 0.7
     assert batch.selections[0].status.value == "abstained"
     assert "realized_return" not in str(batch)
+
+
+@pytest.mark.requirement("SP-028", "SP-035")
+def test_confidence_and_vard_keep_decision_and_training_cutoffs_separate():
+    from selective_prediction.adapters import confidence_batch, vard_batches
+
+    confidence = confidence_batch(
+        pd.DataFrame(
+            [
+                {
+                    "instrument": "XYZ",
+                    "decision_date": "2026-01-05",
+                    "target_start": "2026-01-05",
+                    "target_end": "2026-01-06",
+                    "checkpoint": "2026-01-02",
+                    "prediction": 1,
+                    "confidence": 0.9,
+                    "model": "random_forest",
+                    "threshold": 0.8,
+                    "accepted": True,
+                }
+            ]
+        )
+    )
+    vard = vard_batches(
+        pd.DataFrame(
+            [
+                {
+                    "instrument": "XYZ",
+                    "decision_date": "2026-01-05",
+                    "target_start": "2026-01-05",
+                    "target_end": "2026-02-05",
+                    "checkpoint": "2026-01-02",
+                    "prediction": -0.01,
+                    "aleatoric": 0.4,
+                    "epistemic": 0.3,
+                    "aleatoric_rank": 0.5,
+                    "epistemic_rank": 0.4,
+                    **{f"accepted_{variant}": True for variant in "ABCD"},
+                }
+            ]
+        ),
+        "A",
+    )
+    for prediction in (confidence.predictions[0], vard.predictions[0]):
+        assert prediction.decision_time == date.fromisoformat("2026-01-05")
+        assert prediction.information_cutoff == prediction.decision_time
+        assert prediction.training_cutoff == date.fromisoformat("2026-01-02")
