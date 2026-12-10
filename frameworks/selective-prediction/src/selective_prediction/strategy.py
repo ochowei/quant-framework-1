@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from datetime import date
-from typing import Any
 
 import numpy as np
 
 from .contracts import (
     ContractValidationError,
     MarketData,
+    Metric,
+    Metrics,
     PredictionBatch,
     SelectionStatus,
     StrategyOutcome,
@@ -36,7 +36,6 @@ STRATEGY_IDS = (
 __all__ = [
     "StrategyOutcome",
     "StrategyOutcomeBatch",
-    "StrategyPerformance",
     "VardAllocationStrategy",
     "VardStrategyEvaluator",
 ]
@@ -144,34 +143,19 @@ class VardAllocationStrategy(Strategy):
         return StrategyResultBatch(tuple(results))
 
 
-@dataclass(frozen=True, slots=True)
-class StrategyPerformance:
-    strategy_id: str
-    periods: int
-    defense_count: int
-    defense_hit_rate: float | None
-    coverage: float | None
-    cagr: float | None
-    sharpe: float | None
-    mdd: float | None
-    transaction_cost: float
-    terminal_value: float
-    diagnostics: dict[str, Any]
-
-
 class VardStrategyEvaluator(StrategyEvaluator):
     """Evaluate results only after their separate market outcomes mature."""
 
     def evaluate(
         self, results: StrategyResultBatch, outcomes: StrategyOutcomeBatch
-    ) -> tuple[StrategyPerformance, ...]:
+    ) -> Metrics:
         validate_strategy_outcome_links(results, outcomes)
         outcome_by_id = {item.result_id: item for item in outcomes.outcomes}
         groups: dict[str, list[StrategyResult]] = {}
         for result in results.results:
             groups.setdefault(result.strategy_id, []).append(result)
 
-        performance = []
+        metrics: list[Metric] = []
         for strategy_id, group in groups.items():
             eligible = [
                 (result, outcome_by_id[result.result_id])
@@ -217,34 +201,45 @@ class VardStrategyEvaluator(StrategyEvaluator):
                 if len(returns)
                 else None
             )
-            performance.append(
-                StrategyPerformance(
-                    strategy_id=strategy_id,
-                    periods=len(returns),
-                    defense_count=len(defense),
-                    defense_hit_rate=(
-                        sum(outcome.realized_return < 0 for _, outcome in defense)
-                        / len(defense)
-                        if defense
-                        else None
-                    ),
-                    coverage=len(defense) / len(returns) if len(returns) else None,
-                    cagr=cagr,
-                    sharpe=sharpe,
-                    mdd=mdd,
-                    transaction_cost=float(
-                        sum(result.transaction_cost for result, _ in eligible)
-                    ),
-                    terminal_value=terminal,
-                    diagnostics={
-                        "cash_return": 0.0,
-                        "annualization_periods": 12,
-                        "initial_value_included_in_drawdown": True,
-                        "risk_free_rate": 0.0,
-                    },
+            defense_losses = sum(outcome.realized_return < 0 for _, outcome in defense)
+            values = {
+                "periods": (len(returns), None, None, None),
+                "defense_count": (len(defense), None, None, None),
+                "defense_hit_rate": (
+                    defense_losses / len(defense) if defense else None,
+                    defense_losses,
+                    len(defense),
+                    "matured defensive strategy periods",
+                ),
+                "coverage": (
+                    len(defense) / len(returns) if len(returns) else None,
+                    len(defense),
+                    len(returns),
+                    "all matured strategy periods",
+                ),
+                "cagr": (cagr, None, None, None),
+                "sharpe": (sharpe, None, None, None),
+                "mdd": (mdd, None, None, None),
+                "transaction_cost": (
+                    float(sum(result.transaction_cost for result, _ in eligible)),
+                    None,
+                    None,
+                    None,
+                ),
+                "terminal_value": (terminal, None, None, None),
+            }
+            for name, (value, numerator, denominator, definition) in values.items():
+                metrics.append(
+                    Metric(
+                        name=name,
+                        value=value,
+                        numerator=numerator,
+                        denominator=denominator,
+                        denominator_definition=definition,
+                        method_id=strategy_id,
+                    )
                 )
-            )
-        return tuple(performance)
+        return Metrics(tuple(metrics))
 
 
 def vard_metrics_from_contract(market_data: MarketData, prediction_rows):
@@ -313,19 +308,22 @@ def vard_metrics_from_contract(market_data: MarketData, prediction_rows):
         "ma120": "MA120",
         **{f"vard_{letter.lower()}": letter for letter in "ABCD"},
     }
+    by_strategy = {}
+    for metric in performance.items:
+        by_strategy.setdefault(metric.method_id, {})[metric.name] = metric.value
     return pd.DataFrame(
         [
             {
-                "strategy": labels[item.strategy_id],
-                "months": item.periods,
-                "defense_count": item.defense_count,
-                "defense_hit_rate": item.defense_hit_rate,
-                "coverage": item.coverage,
-                "cagr": item.cagr,
-                "sharpe": item.sharpe,
-                "mdd": item.mdd,
-                "transaction_cost": item.transaction_cost,
+                "strategy": labels[strategy_id],
+                "months": values["periods"],
+                "defense_count": values["defense_count"],
+                "defense_hit_rate": values["defense_hit_rate"],
+                "coverage": values["coverage"],
+                "cagr": values["cagr"],
+                "sharpe": values["sharpe"],
+                "mdd": values["mdd"],
+                "transaction_cost": values["transaction_cost"],
             }
-            for item in performance
+            for strategy_id, values in by_strategy.items()
         ]
     )

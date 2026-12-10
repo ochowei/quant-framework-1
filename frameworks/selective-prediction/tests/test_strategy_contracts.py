@@ -129,7 +129,9 @@ def verify_strategy_metrics(strategy_metrics):
     import pandas as pd
     from selective_prediction.vard_strategy import strategy_metrics as legacy_metrics
 
-    by_strategy = {item.strategy_id: item for item in strategy_metrics}
+    by_strategy = {}
+    for metric in strategy_metrics.items:
+        by_strategy.setdefault(metric.method_id, {})[metric.name] = metric
     assert set(by_strategy) == {
         "buy_and_hold",
         "static_60",
@@ -139,9 +141,9 @@ def verify_strategy_metrics(strategy_metrics):
         "vard_c",
         "vard_d",
     }
-    assert by_strategy["buy_and_hold"].transaction_cost == 0
-    assert by_strategy["static_60"].transaction_cost == pytest.approx(0.0004)
-    assert by_strategy["static_60"].cagr is not None
+    assert by_strategy["buy_and_hold"]["transaction_cost"].value == 0
+    assert by_strategy["static_60"]["transaction_cost"].value == pytest.approx(0.0004)
+    assert by_strategy["static_60"]["cagr"].value is not None
     legacy_rows = pd.DataFrame(
         [
             {
@@ -159,10 +161,10 @@ def verify_strategy_metrics(strategy_metrics):
         ]
     )
     legacy = legacy_metrics(legacy_rows).set_index("strategy")
-    assert by_strategy["static_60"].cagr == pytest.approx(
+    assert by_strategy["static_60"]["cagr"].value == pytest.approx(
         legacy.loc["Static 60%", "cagr"]
     )
-    assert by_strategy["static_60"].mdd == pytest.approx(
+    assert by_strategy["static_60"]["mdd"].value == pytest.approx(
         legacy.loc["Static 60%", "mdd"]
     )
 
