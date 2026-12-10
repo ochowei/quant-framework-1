@@ -432,6 +432,25 @@ def test_prediction_type_value_encodings_are_validated():
         _prediction(api, prediction_type="direction", prediction_value=0)
 
 
+@pytest.mark.requirement("SP-029")
+def test_selection_accepts_all_declared_statuses_with_reasons():
+    api = _contracts()
+    selections = tuple(
+        api.Selection(f"p{index}", status, f"reason_{index}")
+        for index, status in enumerate(
+            ("accepted", "rejected", "abstained", "not_applicable", "not_a_candidate")
+        )
+    )
+    assert [item.status.value for item in selections] == [
+        "accepted",
+        "rejected",
+        "abstained",
+        "not_applicable",
+        "not_a_candidate",
+    ]
+    assert all(item.reason for item in selections)
+
+
 @pytest.mark.requirement("SP-027", "SP-033")
 def test_snapshot_data_input_reuses_verified_loader(tmp_path):
     import yaml

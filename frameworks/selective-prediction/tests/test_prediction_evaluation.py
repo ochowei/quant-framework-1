@@ -138,3 +138,21 @@ def verify_null_selective_risk(evaluation_metrics):
     values = {item.name: item for item in evaluation_metrics.items}
     assert values["coverage"].value == 0
     assert values["selective_risk"].value is None
+
+
+@pytest.mark.requirement("SP-031")
+def test_empty_prediction_cohort_returns_null_rates():
+    from selective_prediction.contracts import OutcomeBatch, PredictionBatch
+    from selective_prediction.evaluation import SharedPredictionEvaluator
+
+    metrics = SharedPredictionEvaluator().evaluate(
+        PredictionBatch((), ()),
+        OutcomeBatch(()),
+    )
+    values = {item.name: item for item in metrics.items}
+    assert {"accuracy", "coverage", "selective_risk"}.issubset(values)
+    assert values["accuracy"].value is None
+    assert values["coverage"].value is None
+    assert values["coverage"].denominator == 0
+    assert values["selective_risk"].value is None
+    assert values["selective_risk"].denominator == 0

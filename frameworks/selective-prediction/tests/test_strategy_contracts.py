@@ -165,3 +165,16 @@ def verify_strategy_metrics(strategy_metrics):
     assert by_strategy["static_60"].mdd == pytest.approx(
         legacy.loc["Static 60%", "mdd"]
     )
+
+
+@pytest.mark.requirement("SP-032")
+def test_strategy_decisions_do_not_accept_or_depend_on_outcomes():
+    from selective_prediction.strategy import VardAllocationStrategy
+
+    market_data = _market_data()
+    strategy = VardAllocationStrategy()
+    first = strategy.run(market_data)
+    second = strategy.run(market_data, predictions=None)
+    assert first == second
+    assert all(result.realized_return is None for result in first.results)
+    assert all(result.actual_exposure is None for result in first.results)
