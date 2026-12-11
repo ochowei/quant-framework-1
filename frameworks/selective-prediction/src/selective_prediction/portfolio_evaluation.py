@@ -51,7 +51,9 @@ class PortfolioStrategyEvaluator(PortfolioEvaluator):
         validate_portfolio_outcome_links(results, outcomes)
         rows = results.results
         if len(rows) < 2:
-            raise ContractValidationError("at least two portfolio sessions are required")
+            raise ContractValidationError(
+                "at least two portfolio sessions are required"
+            )
         outcome_by_id = {item.result_id: item for item in outcomes.outcomes}
 
         value = self.initial_capital - rows[0].transaction_cost
@@ -81,7 +83,9 @@ class PortfolioStrategyEvaluator(PortfolioEvaluator):
                 or outcome.label_matured_at is None
                 or outcome.target_observed_end is None
             ):
-                raise ContractValidationError("incomplete or immature portfolio outcome")
+                raise ContractValidationError(
+                    "incomplete or immature portfolio outcome"
+                )
             prev_value = value
             if idx > 1 and cur_row.turnover > 0 and cur_row.actual_weights is not None:
                 # Re-anchor holdings to actual_weights before applying next period returns if rebalanced
@@ -91,7 +95,11 @@ class PortfolioStrategyEvaluator(PortfolioEvaluator):
                 ret = outcome.instrument_returns.get(sym, 0.0)
                 updated_holdings[sym] = val * (1.0 + ret)
             unallocated_cash = value - sum(holdings.values())
-            value = unallocated_cash + sum(updated_holdings.values()) - cur_row.transaction_cost
+            value = (
+                unallocated_cash
+                + sum(updated_holdings.values())
+                - cur_row.transaction_cost
+            )
             if not math.isfinite(value) or value <= 0:
                 raise ContractValidationError("invalid portfolio valuation")
             daily_ret = value / prev_value - 1.0
@@ -122,7 +130,9 @@ class PortfolioStrategyEvaluator(PortfolioEvaluator):
     def evaluate_results(self, results: PortfolioResultBatch) -> Metrics:
         rows = results.results
         if len(rows) < 2:
-            raise ContractValidationError("at least two portfolio sessions are required")
+            raise ContractValidationError(
+                "at least two portfolio sessions are required"
+            )
         peak = self.initial_capital
         equity_curve: list[dict] = []
         for idx, row in enumerate(rows):
@@ -167,7 +177,9 @@ class PortfolioStrategyEvaluator(PortfolioEvaluator):
         years = (equity[-1]["session"] - equity[0]["session"]).days / 365.25
         returns = [float(row["daily_return"]) for row in equity[1:]]
         volatility = statistics.stdev(returns) if len(returns) > 1 else None
-        daily_rf = (1.0 + self.risk_free_rate) ** (1.0 / self.trading_days_per_year) - 1.0
+        daily_rf = (1.0 + self.risk_free_rate) ** (
+            1.0 / self.trading_days_per_year
+        ) - 1.0
         cagr = (final / capital) ** (1.0 / years) - 1.0 if years > 0 else None
         mdd = min(float(row["drawdown"]) for row in equity)
         ann_factor = math.sqrt(self.trading_days_per_year)

@@ -73,7 +73,10 @@ class CommonEvaluationWindow:
         end_day = _as_date(self.common_end)
         if start_day > end_day:
             raise ContractValidationError("common_start cannot follow common_end")
-        if not isinstance(self.instrument_cutoffs, Mapping) or not self.instrument_cutoffs:
+        if (
+            not isinstance(self.instrument_cutoffs, Mapping)
+            or not self.instrument_cutoffs
+        ):
             raise ContractValidationError(
                 "instrument_cutoffs must be a nonempty mapping"
             )

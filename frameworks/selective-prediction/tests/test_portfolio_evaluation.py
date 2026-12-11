@@ -8,7 +8,6 @@ from datetime import date
 
 import pytest
 from pytest_bdd import given, scenario, then, when
-
 from selective_prediction.contracts import (
     MarketData,
     MarketObservation,

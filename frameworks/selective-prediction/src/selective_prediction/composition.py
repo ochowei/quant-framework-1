@@ -44,9 +44,7 @@ def validate_signal_compatibility(
     """Validate signal compatibility, time ordering, and known availability."""
     rules = compatibility or SignalCompatibility()
     selections = {item.prediction_id: item for item in predictions.selections}
-    observations_by_date = {
-        obs.session_date: obs for obs in market_data.observations
-    }
+    observations_by_date = {obs.session_date: obs for obs in market_data.observations}
     by_decision: dict[date, tuple[Prediction, Selection]] = {}
 
     for prediction in predictions.predictions:
@@ -63,7 +61,9 @@ def validate_signal_compatibility(
         decision_day = _as_date(prediction.decision_time)
         cutoff_day = _as_date(prediction.information_cutoff)
         if cutoff_day > decision_day:
-            raise ContractValidationError("information_cutoff cannot follow decision_time")
+            raise ContractValidationError(
+                "information_cutoff cannot follow decision_time"
+            )
         obs = observations_by_date.get(decision_day)
         if obs is not None and obs.available_at is not None:
             available_day = _as_date(obs.available_at)
@@ -179,7 +179,9 @@ class SignalFollowingStrategy(Strategy):
                     currency=self.currency or market_data.price_unit,
                     diagnostics={
                         "has_signal": pair is not None,
-                        "selection_status": pair[1].status.value if pair is not None else "missing",
+                        "selection_status": pair[1].status.value
+                        if pair is not None
+                        else "missing",
                     },
                 )
             )

@@ -717,9 +717,7 @@ class PortfolioResult:
             self.max_gross_exposure is not None
             and self.gross_exposure > self.max_gross_exposure + 1e-12
         ):
-            raise ContractValidationError(
-                "gross_exposure exceeds max_gross_exposure"
-            )
+            raise ContractValidationError("gross_exposure exceeds max_gross_exposure")
         if self.currency is not None:
             _identifier(self.currency, "currency")
         if self.diagnostics is None:
