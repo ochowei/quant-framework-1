@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace as dataclass_replace
-from datetime import date
+from datetime import date, datetime
 
 import numpy as np
 
@@ -19,6 +19,7 @@ from .contracts import (
     StrategyOutcomeBatch,
     StrategyResult,
     StrategyResultBatch,
+    _validate_signal_availability,
     validate_strategy_outcome_links,
 )
 from .interfaces import Strategy, StrategyEvaluator
@@ -61,25 +62,52 @@ class VardAllocationStrategy(Strategy):
                 (item.session_date.year, item.session_date.month), []
             ).append(item)
         months = sorted(by_month)
+        version_two_targets = {
+            by_month[month][-1].session_date: by_month[months[position + 1]][
+                -1
+            ].session_date
+            for position, month in enumerate(months[:-1])
+        }
         signals: dict[tuple[str, date, date], bool] = {}
         if predictions is not None:
+            is_version_two = predictions.schema_version == 2
+            if is_version_two:
+                _validate_signal_availability(predictions)
             selection = {item.prediction_id: item for item in predictions.selections}
             for prediction in predictions.predictions:
-                if prediction.instrument != market_data.instrument:
-                    continue
-                if (
-                    prediction.method_id != "vard"
-                    or prediction.variant_id not in "ABCD"
-                ):
-                    continue
+                if is_version_two:
+                    decision_session = prediction.target_start
+                    if (
+                        prediction.instrument != market_data.instrument
+                        or prediction.method_id != "vard"
+                        or prediction.variant_id not in "ABCD"
+                        or prediction.prediction_type != "expected_return"
+                        or type(decision_session) is not date
+                        or not isinstance(prediction.decision_time, datetime)
+                        or version_two_targets.get(decision_session) is None
+                        or prediction.target_end
+                        != version_two_targets.get(decision_session)
+                    ):
+                        raise ContractValidationError("incompatible VARD signal")
+                else:
+                    if prediction.instrument != market_data.instrument:
+                        continue
+                    if (
+                        prediction.method_id != "vard"
+                        or prediction.variant_id not in "ABCD"
+                    ):
+                        continue
+                    decision_session = prediction.decision_time
                 if prediction.target_end is None or not isinstance(
                     prediction.target_end, date
                 ):
                     continue
+                if is_version_two and type(prediction.target_end) is not date:
+                    raise ContractValidationError("incompatible VARD signal")
                 signals[
                     (
                         prediction.variant_id,
-                        prediction.decision_time,
+                        decision_session,
                         prediction.target_end,
                     )
                 ] = (

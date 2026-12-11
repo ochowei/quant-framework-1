@@ -10,7 +10,7 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import Enum
 from typing import Any
 
@@ -169,6 +169,9 @@ class Prediction:
     prediction_value: Any
     reliability: ReliabilityEstimate | None = None
     diagnostics: Mapping[str, Any] | None = None
+    signal_available_at: datetime | None = None
+    model_revision: str | None = None
+    threshold_revision: str | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -179,6 +182,10 @@ class Prediction:
             "prediction_type",
         ):
             _identifier(getattr(self, name), name)
+        for name in ("model_revision", "threshold_revision"):
+            value = getattr(self, name)
+            if value is not None:
+                _identifier(value, name)
         for name in ("decision_time", "information_cutoff", "target_start"):
             _time(getattr(self, name), name)
         for name in ("training_cutoff", "target_end"):
@@ -311,8 +318,43 @@ class PredictionBatch:
     schema_version: int = 1
 
     def __post_init__(self) -> None:
-        if self.schema_version != 1:
-            raise ContractValidationError("schema_version must be 1")
+        if self.schema_version not in (1, 2):
+            raise ContractValidationError("schema_version must be 1 or 2")
+        for item in self.predictions:
+            if self.schema_version == 1:
+                if any(
+                    value is not None
+                    for value in (
+                        item.signal_available_at,
+                        item.model_revision,
+                        item.threshold_revision,
+                    )
+                ):
+                    raise ContractValidationError(
+                        "version 1 predictions cannot contain version 2 provenance"
+                    )
+                continue
+            for name in ("decision_time", "information_cutoff"):
+                value = getattr(item, name)
+                if not isinstance(value, datetime):
+                    raise ContractValidationError(
+                        f"schema_version 2 {name} must be a timezone-aware timestamp"
+                    )
+            if item.training_cutoff is not None and not isinstance(
+                item.training_cutoff, datetime
+            ):
+                raise ContractValidationError(
+                    "schema_version 2 training_cutoff must be a timezone-aware timestamp"
+                )
+            available_at = item.signal_available_at
+            if available_at is not None and (
+                not isinstance(available_at, datetime)
+                or available_at.tzinfo is None
+                or available_at.utcoffset() != timedelta(0)
+            ):
+                raise ContractValidationError(
+                    "signal_available_at must be a timezone-aware UTC timestamp or null"
+                )
         prediction_ids = [item.prediction_id for item in self.predictions]
         selection_ids = [item.prediction_id for item in self.selections]
         if len(set(prediction_ids)) != len(prediction_ids):
@@ -436,6 +478,25 @@ def validate_outcome_links(
             )
 
 
+def _validate_signal_availability(predictions: PredictionBatch) -> None:
+    """Reject v2 predictions whose actual availability cannot precede decisions."""
+    if predictions.schema_version == 1:
+        return
+    for item in predictions.predictions:
+        if item.signal_available_at is None:
+            raise ContractValidationError(
+                "signal_available_at is unknown; version 2 signals cannot be used"
+            )
+        if not isinstance(item.decision_time, datetime):
+            raise ContractValidationError(
+                "decision_time must be a timezone-aware timestamp to compare "
+                "signal_available_at"
+            )
+        decision_time = item.decision_time.astimezone(UTC)
+        if item.signal_available_at > decision_time:
+            raise ContractValidationError("signal_available_at follows decision_time")
+
+
 @dataclass(frozen=True, slots=True)
 class Metric:
     name: str
@@ -447,6 +508,8 @@ class Metric:
     variant_id: str | None = None
     cohort_id: str | None = None
     window_id: str | None = None
+    strategy_id: str | None = None
+    portfolio_id: str | None = None
 
     def __post_init__(self) -> None:
         _identifier(self.name, "name")
@@ -459,7 +522,14 @@ class Metric:
                 raise ContractValidationError(
                     "value must be null when denominator is zero"
                 )
-        for name in ("method_id", "variant_id", "cohort_id", "window_id"):
+        for name in (
+            "method_id",
+            "variant_id",
+            "cohort_id",
+            "window_id",
+            "strategy_id",
+            "portfolio_id",
+        ):
             value = getattr(self, name)
             if value is not None:
                 _identifier(value, name)
@@ -471,12 +541,45 @@ class Metrics:
     schema_version: int = 1
 
     def __post_init__(self) -> None:
-        if self.schema_version != 1:
-            raise ContractValidationError("schema_version must be 1")
-        keys = [
-            (item.name, item.method_id, item.variant_id, item.cohort_id, item.window_id)
-            for item in self.items
-        ]
+        if self.schema_version not in (1, 2):
+            raise ContractValidationError("schema_version must be 1 or 2")
+        for item in self.items:
+            if self.schema_version == 1:
+                if item.strategy_id is not None or item.portfolio_id is not None:
+                    raise ContractValidationError(
+                        "version 1 metrics cannot contain version 2 identities"
+                    )
+                continue
+            if item.portfolio_id is not None and item.strategy_id is None:
+                raise ContractValidationError("portfolio metrics require strategy_id")
+            if item.method_id is None and item.strategy_id is None:
+                raise ContractValidationError(
+                    "version 2 metrics require method or strategy identity"
+                )
+        if self.schema_version == 1:
+            keys = [
+                (
+                    item.name,
+                    item.method_id,
+                    item.variant_id,
+                    item.cohort_id,
+                    item.window_id,
+                )
+                for item in self.items
+            ]
+        else:
+            keys = [
+                (
+                    item.name,
+                    item.method_id,
+                    item.strategy_id,
+                    item.portfolio_id,
+                    item.variant_id,
+                    item.cohort_id,
+                    item.window_id,
+                )
+                for item in self.items
+            ]
         if len(set(keys)) != len(keys):
             raise ContractValidationError("metric keys must be unique")
 
@@ -653,6 +756,31 @@ def to_primitive(value: Any) -> Any:
         return value.isoformat()
     if isinstance(value, date):
         return value.isoformat()
+    if isinstance(value, PredictionBatch):
+        omitted = (
+            frozenset()
+            if value.schema_version == 2
+            else frozenset(
+                {"signal_available_at", "model_revision", "threshold_revision"}
+            )
+        )
+        return {
+            "predictions": [
+                _dataclass_primitive(item, omitted) for item in value.predictions
+            ],
+            "selections": [to_primitive(item) for item in value.selections],
+            "schema_version": value.schema_version,
+        }
+    if isinstance(value, Metrics):
+        omitted = (
+            frozenset()
+            if value.schema_version == 2
+            else frozenset({"strategy_id", "portfolio_id"})
+        )
+        return {
+            "items": [_dataclass_primitive(item, omitted) for item in value.items],
+            "schema_version": value.schema_version,
+        }
     if is_dataclass(value):
         return {
             field.name: to_primitive(getattr(value, field.name))
@@ -665,3 +793,11 @@ def to_primitive(value: Any) -> Any:
     raise ContractValidationError(
         f"cannot serialize {type(value).__name__} as a contract value"
     )
+
+
+def _dataclass_primitive(value: Any, omitted: frozenset[str]) -> dict[str, Any]:
+    return {
+        field.name: to_primitive(getattr(value, field.name))
+        for field in fields(value)
+        if field.name not in omitted
+    }
