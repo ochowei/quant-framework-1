@@ -6,7 +6,6 @@ from datetime import date
 
 import pytest
 from pytest_bdd import given, scenario, then, when
-
 from selective_prediction import contracts
 from selective_prediction.contracts import (
     ContractValidationError,
@@ -95,7 +94,9 @@ def multi_asset_inputs():
                 ),
             ),
             selections=(
-                Selection("p:SPY:2026-01-02", SelectionStatus.ACCEPTED, "always_accept"),
+                Selection(
+                    "p:SPY:2026-01-02", SelectionStatus.ACCEPTED, "always_accept"
+                ),
             ),
         )
     }
@@ -277,9 +278,7 @@ def test_common_evaluation_window_cutoffs_and_future_perturbation_invariance():
             },
         )
 
-    spy_base = _asset(
-        "SPY", ((date(2026, 1, 2), 100.0), (date(2026, 1, 5), 101.0))
-    )
+    spy_base = _asset("SPY", ((date(2026, 1, 2), 100.0), (date(2026, 1, 5), 101.0)))
     spy_perturbed = _asset(
         "SPY", ((date(2026, 1, 2), 100.0), (date(2026, 1, 5), 999.0))
     )
@@ -291,7 +290,10 @@ def test_common_evaluation_window_cutoffs_and_future_perturbation_invariance():
         api.MultiAssetMarketData(assets={"SPY": spy_perturbed}, currency="USD"),
         schedule=(date(2026, 1, 2),),
     )
-    assert aligned_base.sessions[date(2026, 1, 2)] == aligned_perturbed.sessions[date(2026, 1, 2)]
+    assert (
+        aligned_base.sessions[date(2026, 1, 2)]
+        == aligned_perturbed.sessions[date(2026, 1, 2)]
+    )
 
 
 @pytest.mark.requirement("SP-050")
