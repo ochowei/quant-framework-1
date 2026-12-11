@@ -84,4 +84,12 @@ markers = [
   "SP-048: portfolio market data and common out-of-sample period behavior",
   "SP-049: as-of portfolio price alignment behavior",
   "SP-050: versioned portfolio strategy result behavior",
+  "SP-051: separate close valuation and Open execution inputs",
+  "SP-052: multi-asset Buy and Hold and threshold allocation",
+  "SP-053: deterministic position and exposure limits",
+  "SP-054: daily execution, holding and explicit costs",
+  "SP-055: portfolio trade and accounting records",
+  "SP-056: independent portfolio equity and return metrics",
+  "SP-057: portfolio risk metrics and annualization",
+  "SP-058: comparable portfolio benchmark evaluation",
 ]
