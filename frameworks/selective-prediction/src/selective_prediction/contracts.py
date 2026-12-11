@@ -558,10 +558,15 @@ class Metric:
 class Metrics:
     items: tuple[Metric, ...]
     schema_version: int = 1
+    currency: str | None = None
 
     def __post_init__(self) -> None:
         if self.schema_version not in (1, 2):
             raise ContractValidationError("schema_version must be 1 or 2")
+        if self.schema_version == 1 and self.currency is not None:
+            raise ContractValidationError("version 1 metrics cannot declare currency")
+        if self.currency is not None:
+            _identifier(self.currency, "currency")
         for item in self.items:
             if self.schema_version == 1:
                 if item.strategy_id is not None or item.portfolio_id is not None:
@@ -575,6 +580,14 @@ class Metrics:
                 raise ContractValidationError(
                     "version 2 metrics require method or strategy identity"
                 )
+        if (
+            self.schema_version == 2
+            and any(item.portfolio_id is not None for item in self.items)
+            and self.currency is None
+        ):
+            raise ContractValidationError(
+                "version 2 portfolio metrics require currency"
+            )
         if self.schema_version == 1:
             keys = [
                 (
@@ -1327,10 +1340,13 @@ def to_primitive(value: Any) -> Any:
             if value.schema_version == 2
             else frozenset({"strategy_id", "portfolio_id"})
         )
-        return {
+        serialized = {
             "items": [_dataclass_primitive(item, omitted) for item in value.items],
             "schema_version": value.schema_version,
         }
+        if value.schema_version == 2:
+            serialized["currency"] = value.currency
+        return serialized
     if is_dataclass(value):
         return {
             field.name: to_primitive(getattr(value, field.name))

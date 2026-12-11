@@ -37,6 +37,7 @@ from .interfaces import (
     Strategy,
     StrategyEvaluator,
 )
+from .portfolio_evaluation import PortfolioStrategyEvaluator
 from .portfolio_strategy import PortfolioSignalRule, PortfolioStrategy
 
 __all__ = [
@@ -54,6 +55,7 @@ __all__ = [
     "PortfolioPositionResult",
     "PortfolioSignalRule",
     "PortfolioStrategy",
+    "PortfolioStrategyEvaluator",
     "PortfolioStrategyResult",
     "PortfolioStrategyResultBatch",
     "PortfolioTradeResult",
