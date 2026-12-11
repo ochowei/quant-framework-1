@@ -78,4 +78,7 @@ markers = [
   "SP-042: daily strategy metrics",
   "SP-043: baseline prediction metrics",
   "SP-044: baseline execution and evidence",
+  "SP-045: versioned prediction provenance behavior",
+  "SP-046: safe signal compatibility behavior",
+  "SP-047: versioned metric attribution behavior",
 ]

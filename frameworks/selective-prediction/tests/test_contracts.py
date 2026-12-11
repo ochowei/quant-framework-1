@@ -3,8 +3,9 @@
 import hashlib
 import importlib
 import importlib.util
+import inspect
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 from pytest_bdd import given, scenario, then, when
@@ -482,3 +483,174 @@ def test_snapshot_data_input_reuses_verified_loader(tmp_path):
     assert data.observations[0].available_at is None
     assert data.snapshot_id == "snapshot-1"
     assert data.input_sha256 == hashlib.sha256(payload).hexdigest()
+
+
+@pytest.mark.requirement("SP-034", "SP-045", "SP-047")
+def test_version_one_contract_serialization_preserves_legacy_fields():
+    api = _contracts()
+    prediction = _prediction(api)
+    prediction_batch = api.PredictionBatch(
+        predictions=(prediction,), selections=(_selection(api),)
+    )
+    serialized_prediction = api.to_primitive(prediction_batch)
+    assert serialized_prediction["schema_version"] == 1
+    assert set(serialized_prediction["predictions"][0]) == {
+        "prediction_id",
+        "instrument",
+        "method_id",
+        "variant_id",
+        "decision_time",
+        "information_cutoff",
+        "training_cutoff",
+        "target_start",
+        "target_end",
+        "prediction_type",
+        "prediction_value",
+        "reliability",
+        "diagnostics",
+    }
+
+    metric_batch = api.Metrics(
+        items=(api.Metric(name="cagr", value=0.1, method_id="legacy_strategy"),)
+    )
+    serialized_metric = api.to_primitive(metric_batch)
+    assert serialized_metric["schema_version"] == 1
+    assert set(serialized_metric["items"][0]) == {
+        "name",
+        "value",
+        "numerator",
+        "denominator",
+        "denominator_definition",
+        "method_id",
+        "variant_id",
+        "cohort_id",
+        "window_id",
+    }
+
+
+@pytest.mark.requirement("SP-045", "SP-033")
+def test_version_two_prediction_provenance_is_explicit_and_serialized():
+    api = _contracts()
+    parameters = inspect.signature(api.Prediction).parameters
+    assert {
+        "signal_available_at",
+        "model_revision",
+        "threshold_revision",
+    } <= set(parameters)
+
+    decision = datetime(2026, 1, 2, 21, 0, tzinfo=UTC)
+    prediction = _prediction(
+        api,
+        decision_time=decision,
+        information_cutoff=decision - timedelta(minutes=5),
+        training_cutoff=decision - timedelta(days=1),
+        signal_available_at=decision - timedelta(seconds=1),
+        model_revision="rf-checkpoint-2026-01",
+        threshold_revision="calibration-2026-01",
+    )
+    batch = api.PredictionBatch(
+        predictions=(prediction,),
+        selections=(_selection(api),),
+        schema_version=2,
+    )
+    serialized = api.to_primitive(batch)
+    assert serialized["schema_version"] == 2
+    assert (
+        serialized["predictions"][0]["signal_available_at"]
+        == (decision - timedelta(seconds=1)).isoformat()
+    )
+    assert serialized["predictions"][0]["model_revision"] == "rf-checkpoint-2026-01"
+    assert serialized["predictions"][0]["threshold_revision"] == "calibration-2026-01"
+
+    unknown = _prediction(
+        api,
+        decision_time=decision,
+        information_cutoff=decision,
+        training_cutoff=None,
+        signal_available_at=None,
+        model_revision=None,
+        threshold_revision=None,
+    )
+    unknown_batch = api.PredictionBatch(
+        predictions=(unknown,),
+        selections=(_selection(api),),
+        schema_version=2,
+    )
+    unknown_json = api.to_primitive(unknown_batch)["predictions"][0]
+    assert unknown_json["signal_available_at"] is None
+    assert unknown_json["model_revision"] is None
+    assert unknown_json["threshold_revision"] is None
+
+
+@pytest.mark.requirement("SP-045", "SP-033")
+def test_version_two_prediction_rejects_non_utc_availability_and_date_decisions():
+    api = _contracts()
+    parameters = inspect.signature(api.Prediction).parameters
+    assert "signal_available_at" in parameters
+
+    decision = datetime(2026, 1, 2, 21, 0, tzinfo=UTC)
+    prediction = _prediction(
+        api,
+        decision_time=decision,
+        information_cutoff=decision,
+        training_cutoff=None,
+        signal_available_at=datetime(
+            2026, 1, 2, 16, 0, tzinfo=timezone(timedelta(hours=-5))
+        ),
+    )
+    with pytest.raises(api.ContractValidationError, match="UTC"):
+        api.PredictionBatch(
+            predictions=(prediction,),
+            selections=(_selection(api),),
+            schema_version=2,
+        )
+
+    date_only = _prediction(
+        api,
+        signal_available_at=datetime(2026, 1, 2, 20, 0, tzinfo=UTC),
+    )
+    with pytest.raises(api.ContractValidationError, match="timestamp"):
+        api.PredictionBatch(
+            predictions=(date_only,),
+            selections=(_selection(api),),
+            schema_version=2,
+        )
+
+
+@pytest.mark.requirement("SP-047", "SP-033")
+def test_version_two_metrics_keep_strategy_and_portfolio_identity_distinct():
+    api = _contracts()
+    parameters = inspect.signature(api.Metric).parameters
+    assert {"strategy_id", "portfolio_id"} <= set(parameters)
+
+    metrics = api.Metrics(
+        items=(
+            api.Metric(
+                name="cagr",
+                value=0.1,
+                strategy_id="buy_and_hold_daily",
+                portfolio_id="portfolio-1",
+            ),
+            api.Metric(
+                name="cagr",
+                value=0.2,
+                strategy_id="momentum_daily",
+                portfolio_id="portfolio-1",
+            ),
+        ),
+        schema_version=2,
+    )
+    serialized = api.to_primitive(metrics)
+    first = serialized["items"][0]
+    assert serialized["schema_version"] == 2
+    assert first["method_id"] is None
+    assert first["strategy_id"] == "buy_and_hold_daily"
+    assert first["portfolio_id"] == "portfolio-1"
+
+    with pytest.raises(api.ContractValidationError, match="strategy_id"):
+        api.Metrics(
+            items=(api.Metric(name="cagr", value=0.1, portfolio_id="portfolio-1"),),
+            schema_version=2,
+        )
+    with pytest.raises(api.ContractValidationError, match="identity"):
+        api.Metrics(items=(api.Metric(name="cagr", value=0.1),), schema_version=2)
