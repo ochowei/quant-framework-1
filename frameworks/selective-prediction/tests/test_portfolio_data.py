@@ -476,3 +476,30 @@ def test_portfolio_result_rejects_leverage_or_inconsistent_nav():
             max_gross_exposure=0.70,
             results=(bad_result,),
         )
+
+
+@pytest.mark.requirement("SP-050")
+def test_portfolio_result_rejects_gross_exposure_above_limit():
+    api = _contracts()
+    positions = (
+        api.PortfolioPositionResult("long-AAA", "AAA", 0.45, 0.5500002),
+        api.PortfolioPositionResult("short-BBB", "BBB", -0.15, -0.15),
+    )
+    result = api.PortfolioStrategyResult(
+        result_id="portfolio-1:over-limit",
+        decision_time=_close(2),
+        nav=1000.0,
+        free_cash=449.9998,
+        restricted_short_collateral=150.0,
+        gross_exposure=0.7000002,
+        net_exposure=0.4000002,
+        positions=positions,
+    )
+    with pytest.raises(api.ContractValidationError, match="max_gross_exposure"):
+        api.PortfolioStrategyResultBatch(
+            portfolio_id="portfolio-1",
+            strategy_id="test-strategy",
+            currency="USD",
+            max_gross_exposure=0.70,
+            results=(result,),
+        )
