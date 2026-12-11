@@ -243,6 +243,88 @@ def test_24_7_annualization_is_explicit_and_scales_sample_volatility():
     )
 
 
+@pytest.mark.requirement("SP-056")
+def test_metrics_report_trade_cost_turnover_and_gross_net_exposure():
+    api = _api()
+    first = datetime(2025, 1, 1, tzinfo=UTC)
+    second = datetime(2025, 1, 2, tzinfo=UTC)
+    trade = api.PortfolioTradeResult(
+        trade_id="trade-1",
+        instrument="XYZ",
+        action="open_long",
+        executed_at=first,
+        quantity=2.5,
+        reference_price=10.0,
+        execution_price=10.0,
+        commission_amount=0.1,
+        slippage_amount=0.1,
+    )
+    first_position = api.PortfolioPositionResult(
+        position_id="position-1",
+        instrument="XYZ",
+        target_weight=0.25,
+        actual_weight=0.25,
+        quantity=2.5,
+        mark_price=10.0,
+        executed_trade=trade,
+    )
+    second_position = api.PortfolioPositionResult(
+        position_id="position-1",
+        instrument="XYZ",
+        target_weight=0.25,
+        actual_weight=0.25,
+        quantity=2.5,
+        mark_price=11.0,
+    )
+    results = api.PortfolioStrategyResultBatch(
+        portfolio_id="portfolio-evaluation",
+        strategy_id="dynamic",
+        currency="USD",
+        results=(
+            api.PortfolioStrategyResult(
+                result_id="result-1",
+                decision_time=first,
+                nav=100.0,
+                free_cash=75.0,
+                restricted_short_collateral=0.0,
+                gross_exposure=0.25,
+                net_exposure=0.25,
+                positions=(first_position,),
+                turnover=0.25,
+                transaction_cost=0.2,
+                financing_cost=0.05,
+                cash_return=0.02,
+            ),
+            api.PortfolioStrategyResult(
+                result_id="result-2",
+                decision_time=second,
+                nav=110.0,
+                free_cash=82.5,
+                restricted_short_collateral=0.0,
+                gross_exposure=0.25,
+                net_exposure=0.25,
+                positions=(second_position,),
+                turnover=0.1,
+                transaction_cost=0.3,
+                financing_cost=0.15,
+                cash_return=0.04,
+            ),
+        ),
+        assumptions={"initial_capital": 100.0},
+    )
+
+    metrics = api.PortfolioStrategyEvaluator(periods_per_year=252).evaluate(results)
+
+    assert _metric(metrics, "trade_count") == 1
+    assert _metric(metrics, "turnover") == pytest.approx(0.35)
+    assert _metric(metrics, "total_transaction_cost") == pytest.approx(0.5)
+    assert _metric(metrics, "total_financing_cost") == pytest.approx(0.2)
+    assert _metric(metrics, "total_cash_return") == pytest.approx(0.06)
+    assert _metric(metrics, "average_gross_exposure") == pytest.approx(0.25)
+    assert _metric(metrics, "maximum_gross_exposure") == pytest.approx(0.25)
+    assert _metric(metrics, "average_net_exposure") == pytest.approx(0.25)
+
+
 def test_benchmark_cost_assumptions_must_match():
     api = _api()
     dates = [datetime(2025, 1, 1, tzinfo=UTC), datetime(2026, 1, 1, tzinfo=UTC)]
