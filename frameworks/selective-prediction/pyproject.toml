@@ -84,4 +84,7 @@ markers = [
   "SP-048: multi-asset market data and session alignment",
   "SP-049: common out-of-sample period and cutoff enforcement",
   "SP-050: portfolio result and outcome contracts",
+  "SP-051: multi-asset Buy and Hold and allocation policy",
+  "SP-052: portfolio position lifecycle and exits",
+  "SP-053: daily close-confirmed execution and portfolio accounting",
 ]

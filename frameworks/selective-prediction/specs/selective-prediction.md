@@ -8,7 +8,7 @@ Provide four research-method selective prediction workflows and an Always-Up pre
 
 ## Scope
 
-Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters, equivalence and resumable fold execution criteria. SP-038–SP-044 define the integrated Always-Up / Buy and Hold baseline, session alignment, daily strategy valuation, metrics and execution outputs. SP-045–SP-047 define reusable method-strategy composition, signal compatibility, metric attribution, and adapter boundary isolation. SP-048–SP-050 define multi-asset market data alignment, common out-of-sample evaluation windows, and signed-exposure portfolio contracts. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
+Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters, equivalence and resumable fold execution criteria. SP-038–SP-044 define the integrated Always-Up / Buy and Hold baseline, session alignment, daily strategy valuation, metrics and execution outputs. SP-045–SP-047 define reusable method-strategy composition, signal compatibility, metric attribution, and adapter boundary isolation. SP-048–SP-050 define multi-asset market data alignment, common out-of-sample evaluation windows, and signed-exposure portfolio contracts. SP-051–SP-053 define multi-asset Buy and Hold, dynamic allocation policies, position lifecycle exits, and daily close-confirmed portfolio accounting. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
 
 The shared capability contracts are:
 
@@ -234,6 +234,18 @@ Common method adapters MUST enforce `information_cutoff <= decision_time`, exclu
 
 `PortfolioResult` and `PortfolioResultBatch` (`schema_version=1`) MUST identify `result_id`, `portfolio_id`, `strategy_id`, `decision_time`, `target_end`, signed `target_weights`, optional signed `actual_weights`, `gross_exposure`, `net_exposure`, optional `max_gross_exposure`, `turnover`, `transaction_cost`, optional `cash_value`, `total_value`, `realized_return`, and `currency`. Validation MUST reject gross exposure exceeding `max_gross_exposure` or non-finite values while preserving single-asset V1 `StrategyResult` (`0 <= exposure <= 1`) unchanged. `PortfolioOutcome` and `PortfolioOutcomeBatch` MUST store matured per-instrument returns separately from `PortfolioResultBatch`, and `PortfolioStrategy` and `PortfolioEvaluator` Protocols MUST define the multi-asset I08/I09 boundaries.
 
+### SP-051 — Multi-asset Buy and Hold and allocation policy
+
+`MultiAssetBuyAndHoldStrategy` MUST implement `PortfolioStrategy` with configurable initial weights (default equal-weight), no periodic rebalancing by default, and mark-to-market valuation without look-ahead. `SignalPortfolioStrategy` MUST implement `PortfolioStrategy` using configurable per-instrument reliability thresholds, Long-only or Long-Short sizing, a default `max_gross_exposure` of `1.0`, configurable single-asset weight limits, and deterministic capital-competition tie-breaking without comparing uncalibrated reliability scores across methods.
+
+### SP-052 — Portfolio position lifecycle and exits
+
+`SignalPortfolioStrategy` MUST enforce configurable `max_holding_sessions`, per-instrument `take_profit_pct`, and `exit_on_reversal` (valid opposite signal closes the position at the next tradable session without immediately reversing unless explicitly configured). Overlapping signals MUST NOT exceed single-asset or portfolio exposure caps.
+
+### SP-053 — Daily close-confirmed execution and portfolio accounting
+
+Portfolio execution simulation MUST confirm signals and close-based exits at session close `t` and execute trades at the next tradable session `t+1` (preserving explicit execution assumptions, `fee_bps`, `slippage_bps`, short collateral reservation, shared cash, per-instrument positions, turnover, and equity reconciliation). Missing prices or unavailable capital MUST be handled deterministically without look-ahead or silent price fabrication.
+
 ## Acceptance Criteria
 
 - SP-001: Method: pytest — Verify bytes and reject invalid price rows.
@@ -307,6 +319,11 @@ Common method adapters MUST enforce `information_cutoff <= decision_time`, exclu
 - SP-049: Method: pytest — Enforce CommonEvaluationWindow cutoffs before common_start and prove future perturbations do not alter earlier aligned outputs.
 - SP-050: Method: gherkin — Emit signed-weight PortfolioResultBatch decisions with gross/net exposure bounds while preserving V1 StrategyResult.
 - SP-050: Method: pytest — Validate PortfolioResultBatch, PortfolioOutcomeBatch linkage, exposure limits, and PortfolioStrategy/PortfolioEvaluator protocols.
+- SP-051: Method: gherkin — Run MultiAssetBuyAndHoldStrategy with hand-checked weights and SignalPortfolioStrategy with deterministic capital competition.
+- SP-051: Method: pytest — Verify equal/custom Buy and Hold weights, per-instrument thresholds, Long-Short limits, and zero-trade cohorts.
+- SP-052: Method: gherkin — Trigger take-profit, max-holding horizon, and reversal exit at the next tradable session without immediate reversal.
+- SP-052: Method: pytest — Verify overlapping signals, holding duration caps, take-profit triggers, and reversal-exit position transitions.
+- SP-053: Method: pytest — Reconcile shared cash, per-instrument positions, short collateral, fees/slippage, and next-session execution against hand-calculated equity.
 
 ## Dependencies
 
