@@ -277,11 +277,11 @@ Acceptance Criteria：3–7 項。Deliverables：1–5 項。
 
 詳細規格是預定工作與驗收條件的依據；執行紀錄是實際成果與證據的依據；總覽是兩者的簡短導覽。主設計文件（例如 Repository 的架構及資產契約）則是穩定設計決策的依據。計畫文件不應複製整份主設計文件。
 
-新增或調整計畫時，先確認目標與全域範圍，再更新受影響階段的 Objective、Scope、Constraints、Out of Scope、Acceptance Criteria、Deliverables。
+新增或調整計畫時，先確認目標與全域範圍，再更新受影響階段的 Objective、Scope、Constraints、Out of Scope、Acceptance Criteria、Deliverables。計畫用語優先採用 [docs/glossary.md](../../docs/glossary.md) 與現行 Spec 的正式名詞，新增或待核准名詞應標明為 Planned 並區分未生效設計與現行契約。
 
 檢查階段相依與完成條件，再同步總覽摘要。
 
-實作後將 PR、Commit、CI、測試及未解決事項寫入執行紀錄。
+實作後將 PR、Commit、CI、測試及未解決事項寫入執行紀錄；結案審查時同步更新受影響的 Glossary 條目，不重寫歷史執行紀錄。
 
 若實作發現規格不清楚或彼此矛盾，Coding Agent 應先列出問題及建議，不應自行選擇會擴大範圍、改變既有決策或降低驗收標準的方案。經使用者確認後，先更新詳細規格，再繼續實作。
 

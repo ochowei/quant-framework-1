@@ -1,0 +1,48 @@
+# Repository Glossary
+
+This glossary is a **non-normative** terminology index for `quant-framework-1`. Authoritative definitions and mandatory requirements live in the linked Specifications ([Repository Architecture](../specs/architecture.md), domain Specs under `specs/repository/`, and asset/experiment Specs).
+
+Status legend:
+- **Effective**: Defined in an approved, effective Specification on `main` (does not by itself imply all downstream implementations or experiments are verified).
+- **Planned**: Proposed design term (e.g., from an implementation plan or candidate design) not yet established in an effective normative Specification.
+
+## Core Asset Types
+
+| Term | Description | Scope | Aliases / Code Identifiers | Authority / Reference | Status |
+| --- | --- | --- | --- | --- | --- |
+| Dataset | Defines data semantics, source, and provenance separately from immutable Snapshot bytes. | Repository | `datasets/<id>/dataset.yaml` | [ARCH-003](../specs/architecture.md), [Dataset Spec](../specs/repository/dataset.md) | Effective |
+| Snapshot | Immutable, byte-verified content instance of a Dataset with manifest and SHA-256 digests. | Repository | `datasets/<id>/snapshots/<snapshot>.yaml` | [ARCH-003](../specs/architecture.md), [Snapshot Spec](../specs/repository/snapshot.md) | Effective |
+| Lib | Reusable Python module or package exposing program capabilities through a clear interface. | Repository | `libs/` | [ARCH-004](../specs/architecture.md), [Asset Spec](../specs/repository/asset.md) | Effective |
+| Framework | Independently usable research package with its own dependencies, tests, configuration, and entrypoint. | Repository | `frameworks/<id>/framework.yaml` | [ARCH-005](../specs/architecture.md), [Asset Spec](../specs/repository/asset.md) | Effective |
+| Script | Single executable Python source file for a specific research task or asset coordination. | Repository | `scripts/<name>.py` | [ARCH-006](../specs/architecture.md), [Asset Spec](../specs/repository/asset.md) | Effective |
+
+## Experiment Lifecycle
+
+| Term | Description | Scope | Aliases / Code Identifiers | Authority / Reference | Status |
+| --- | --- | --- | --- | --- | --- |
+| Experiment | Umbrella term for quantitative research study work; never substitutes for the formal concepts below. | Repository | — | [ARCH-012–015](../specs/architecture.md), [Experiment Spec](../specs/repository/experiment.md) | Effective |
+| Experiment Definition | Identifies the actual assets, pinned inputs, and execution conditions independently of any single execution. | Repository | — | [ARCH-012](../specs/architecture.md), [Experiment Spec](../specs/repository/experiment.md) | Effective |
+| Experiment Run | One actual execution instance with its own unique identity, even when repeating the same definition. | Repository | — | [ARCH-013](../specs/architecture.md), [Experiment Spec](../specs/repository/experiment.md) | Effective |
+| Result | Preserved output belonging to a specific Experiment Run, protected against overwriting earlier formal results. | Repository | `outputs/index/` | [ARCH-014](../specs/architecture.md), [Result Spec](../specs/repository/result.md) | Effective |
+
+## Selective Prediction & Strategy
+
+| Term | Description | Scope | Aliases / Code Identifiers | Authority / Reference | Status |
+| --- | --- | --- | --- | --- | --- |
+| Prediction Method | Combines method-native feature preparation, prediction, reliability estimation, and selection to emit a decision-only `PredictionBatch` (I02–I06). | `selective-prediction` | `SelectivePredictionMethod` | [SP-026](../frameworks/selective-prediction/specs/selective-prediction.md), [`interfaces.py`](../frameworks/selective-prediction/src/selective_prediction/interfaces.py) | Effective |
+| PredictionBatch | Validated collection of decision-only `Prediction` and `Selection` records containing no realized future outcomes (I06). | `selective-prediction` | `PredictionBatch`, `Prediction` | [SP-028](../frameworks/selective-prediction/specs/selective-prediction.md), [`contracts.py`](../frameworks/selective-prediction/src/selective_prediction/contracts.py) | Effective |
+| ReliabilityEstimate | Method-native uncertainty, confidence, or score value retaining its own name and unit without cross-method normalization (I04). | `selective-prediction` | `ReliabilityEstimate` | [SP-028](../frameworks/selective-prediction/specs/selective-prediction.md), [`contracts.py`](../frameworks/selective-prediction/src/selective_prediction/contracts.py) | Effective |
+| Selection / SelectionStatus | Method decision record (`accepted`, `rejected`, `abstained`, `not_applicable`, `not_a_candidate`) with a nonempty reason code (I05). | `selective-prediction` | `Selection`, `SelectionStatus` | [SP-029](../frameworks/selective-prediction/specs/selective-prediction.md), [`contracts.py`](../frameworks/selective-prediction/src/selective_prediction/contracts.py) | Effective |
+| Outcome / OutcomeBatch | Realized target observations and maturity metadata stored independently from `PredictionBatch` and joined by `prediction_id` only after maturity. | `selective-prediction` | `Outcome`, `OutcomeBatch`, `StrategyOutcome`, `StrategyOutcomeBatch` | [SP-030](../frameworks/selective-prediction/specs/selective-prediction.md), [`contracts.py`](../frameworks/selective-prediction/src/selective_prediction/contracts.py) | Effective |
+| Strategy | Consumes `MarketData` and optional decision-only `PredictionBatch` signals to determine trades, exposure, and exits without receiving `Outcome` as a decision input (I08). | `selective-prediction` | Investment Strategy (descriptive synonym); `Strategy` | [SP-032](../frameworks/selective-prediction/specs/selective-prediction.md), [`interfaces.py`](../frameworks/selective-prediction/src/selective_prediction/interfaces.py) | Effective |
+| StrategyResult / StrategyResultBatch | Decision and execution/valuation record emitted by a single-asset `Strategy` (I08). | `selective-prediction` | `StrategyResult`, `StrategyResultBatch` | [SP-032](../frameworks/selective-prediction/specs/selective-prediction.md), [`contracts.py`](../frameworks/selective-prediction/src/selective_prediction/contracts.py) | Effective |
+| Always-Up | Deterministic non-trained prediction baseline (`method_id="always_up"`, `variant_id="baseline"`) emitting fixed Up signals with `fixed_confidence_score=1.0`. | `selective-prediction` | `AlwaysUpMethod`, `always-up` (CLI) | [SP-038](../frameworks/selective-prediction/specs/selective-prediction.md), [`baseline.py`](../frameworks/selective-prediction/src/selective_prediction/baseline.py) | Effective |
+| Buy and Hold | Unconditional long-only investment strategy; distinct legacy monthly `buy_and_hold` (VARD) and daily `buy_and_hold_daily` (`BuyAndHoldStrategy`) identifiers are preserved. | `selective-prediction` | `buy_and_hold`, `buy_and_hold_daily`, `BuyAndHoldStrategy` | [SP-032, SP-040](../frameworks/selective-prediction/specs/selective-prediction.md), [`strategy.py`](../frameworks/selective-prediction/src/selective_prediction/strategy.py), [`daily_strategy.py`](../frameworks/selective-prediction/src/selective_prediction/daily_strategy.py) | Effective |
+| Confidence-Based Selection | Walk-forward binary-direction classification method with historical confidence calibration (`method_id="confidence"`). | `selective-prediction` | `ConfidenceMethod`, `confidence` | [SP-003, SP-035](../frameworks/selective-prediction/specs/selective-prediction.md) | Effective |
+| VARD Method | Monthly CatBoost uncertainty prediction method producing expected returns and aleatoric/epistemic variance ranks (`method_id="vard"`, variants `A`–`D`). | `selective-prediction` | `VardMethod`, `vard` | [SP-004, SP-005](../frameworks/selective-prediction/specs/selective-prediction.md) | Effective |
+| VARD Allocation Strategy | Seven monthly allocation comparisons (`buy_and_hold`, `static_60`, `ma120`, `vard_a`–`vard_d`) consuming VARD signals outside the prediction workflow. | `selective-prediction` | `VardAllocationStrategy`, `vard_a`–`vard_d` | [SP-008, SP-032](../frameworks/selective-prediction/specs/selective-prediction.md), [`strategy.py`](../frameworks/selective-prediction/src/selective_prediction/strategy.py) | Effective |
+| Selective HMM (sHMM) | Five coupled discrete HMM selective prediction methods (`naive`, `rli`, `rr-original`, `rr-approximation`, `ambiguity`) using causal forward filtering. | `selective-prediction` | `ShmmMethod`, `shmm.<variant>` | [SP-010–018](../frameworks/selective-prediction/specs/selective-prediction.md) | Effective |
+| Two-Stage | Chronos M1 directional forecasting plus direction-specific CNN–Transformer M2 reliability gating (`method_id="chronos_two_stage"`). | `selective-prediction` | `TwoStageMethod`, `chronos_two_stage`, `two-stage` | [SP-019–025](../frameworks/selective-prediction/specs/selective-prediction.md) | Effective |
+| Portfolio Strategy | Multi-asset form of `Strategy` managing shared capital, per-instrument positions, and portfolio risk (not a fifth core asset type). | `selective-prediction` | — (design target in SP-IP04B/C) | SP-IP04 V0.8 Plan (non-normative design source) | Planned |
+| Signal Compatibility | Strategy-side preconditions on prediction type, horizon, units, selection status, and signal availability time. | `selective-prediction` | — (design target in SP-IP04A3) | SP-IP04 V0.8 Plan (non-normative design source) | Planned |
+| Allocation Policy | Internal Strategy rule mapping market data and compatible signals to target portfolio weights/positions (not a separate asset type). | `selective-prediction` | — (design target in SP-IP04C) | SP-IP04 V0.8 Plan (non-normative design source) | Planned |

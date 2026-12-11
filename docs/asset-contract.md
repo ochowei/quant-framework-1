@@ -1,6 +1,6 @@
 # Repository contract index
 
-The normative repository contracts are the Specs below. This page is a navigation index, not a second normative definition. [AGENTS.md](../AGENTS.md) and the repository Skills guide operation.
+The normative repository contracts are the Specs below. This page is a navigation index, not a second normative definition. [AGENTS.md](../AGENTS.md) and the repository Skills guide operation, and the [repository glossary](glossary.md) indexes non-normative terms, code identifiers, and Effective/Planned status.
 
 | Subject | Authoritative specification |
 | --- | --- |
