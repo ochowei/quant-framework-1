@@ -422,6 +422,10 @@ class SignalPortfolioStrategy(PortfolioStrategy):
                     candidates.append((score, sym, signal_dir))
 
         used_gross = sum(abs(w) for w in display_targets.values())
+        if used_gross > self.policy.max_gross_exposure:
+            scale = self.policy.max_gross_exposure / used_gross
+            display_targets = {sym: w * scale for sym, w in display_targets.items()}
+            used_gross = self.policy.max_gross_exposure
         remaining = max(0.0, self.policy.max_gross_exposure - used_gross)
         candidates.sort(key=lambda item: (-item[0], item[1]))
         for _, sym, direction in candidates:
