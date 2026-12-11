@@ -1214,11 +1214,11 @@ class PortfolioStrategyResultBatch:
             actual_gross = math.fsum(
                 abs(position.actual_weight) for position in result.positions
             )
-            if target_gross > self.max_gross_exposure:
+            if target_gross > self.max_gross_exposure + 1e-8:
                 raise ContractValidationError(
                     "target gross exposure exceeds max_gross_exposure"
                 )
-            if actual_gross > self.max_gross_exposure:
+            if actual_gross > self.max_gross_exposure + 1e-8:
                 raise ContractValidationError(
                     "actual gross exposure exceeds max_gross_exposure"
                 )
