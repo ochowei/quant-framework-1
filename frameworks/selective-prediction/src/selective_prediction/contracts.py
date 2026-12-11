@@ -445,6 +445,8 @@ class Metric:
     denominator_definition: str | None = None
     method_id: str | None = None
     variant_id: str | None = None
+    strategy_id: str | None = None
+    portfolio_id: str | None = None
     cohort_id: str | None = None
     window_id: str | None = None
 
@@ -459,7 +461,14 @@ class Metric:
                 raise ContractValidationError(
                     "value must be null when denominator is zero"
                 )
-        for name in ("method_id", "variant_id", "cohort_id", "window_id"):
+        for name in (
+            "method_id",
+            "variant_id",
+            "strategy_id",
+            "portfolio_id",
+            "cohort_id",
+            "window_id",
+        ):
             value = getattr(self, name)
             if value is not None:
                 _identifier(value, name)
@@ -474,7 +483,15 @@ class Metrics:
         if self.schema_version != 1:
             raise ContractValidationError("schema_version must be 1")
         keys = [
-            (item.name, item.method_id, item.variant_id, item.cohort_id, item.window_id)
+            (
+                item.name,
+                item.method_id,
+                item.variant_id,
+                item.strategy_id,
+                item.portfolio_id,
+                item.cohort_id,
+                item.window_id,
+            )
             for item in self.items
         ]
         if len(set(keys)) != len(keys):
@@ -638,6 +655,168 @@ def validate_strategy_outcome_links(
         if item.result_id not in known:
             raise ContractValidationError(
                 f"outcome result_id {item.result_id!r} has no matching StrategyResult"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioResult:
+    result_id: str
+    portfolio_id: str
+    strategy_id: str
+    decision_time: date | datetime
+    target_end: date | datetime
+    target_weights: Mapping[str, float]
+    gross_exposure: float
+    net_exposure: float
+    turnover: float
+    transaction_cost: float
+    actual_weights: Mapping[str, float] | None = None
+    max_gross_exposure: float | None = None
+    cash_value: float | None = None
+    total_value: float | None = None
+    realized_return: float | None = None
+    currency: str | None = None
+    diagnostics: Mapping[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("result_id", "portfolio_id", "strategy_id"):
+            _identifier(getattr(self, name), name)
+        for name in ("decision_time", "target_end"):
+            _time(getattr(self, name), name)
+        if not _not_after(
+            self.decision_time, self.target_end, "decision_time/target_end"
+        ):
+            raise ContractValidationError("target_end must not precede decision_time")
+        if not isinstance(self.target_weights, Mapping) or not self.target_weights:
+            raise ContractValidationError("target_weights must be a nonempty mapping")
+        for sym, weight in self.target_weights.items():
+            _identifier(sym, "target_weights key")
+            _finite(weight, f"target_weights[{sym}]")
+        if self.actual_weights is not None:
+            if not isinstance(self.actual_weights, Mapping):
+                raise ContractValidationError("actual_weights must be a mapping")
+            for sym, weight in self.actual_weights.items():
+                _identifier(sym, "actual_weights key")
+                _finite(weight, f"actual_weights[{sym}]")
+        for name in (
+            "gross_exposure",
+            "net_exposure",
+            "turnover",
+            "transaction_cost",
+            "max_gross_exposure",
+            "cash_value",
+            "total_value",
+            "realized_return",
+        ):
+            _finite(getattr(self, name), name, optional=True)
+        if self.gross_exposure < 0 or self.turnover < 0 or self.transaction_cost < 0:
+            raise ContractValidationError(
+                "gross_exposure, turnover, and transaction_cost must be nonnegative"
+            )
+        if (
+            self.max_gross_exposure is not None
+            and self.gross_exposure > self.max_gross_exposure + 1e-12
+        ):
+            raise ContractValidationError("gross_exposure exceeds max_gross_exposure")
+        if self.currency is not None:
+            _identifier(self.currency, "currency")
+        if self.diagnostics is None:
+            object.__setattr__(self, "diagnostics", {})
+        if not isinstance(self.diagnostics, Mapping):
+            raise ContractValidationError("diagnostics must be an object")
+        _json_value(self.diagnostics, "diagnostics")
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioResultBatch:
+    results: tuple[PortfolioResult, ...]
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        if self.schema_version != 1:
+            raise ContractValidationError("schema_version must be 1")
+        ids = [item.result_id for item in self.results]
+        if len(set(ids)) != len(ids):
+            raise ContractValidationError("result_id values must be unique")
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioOutcome:
+    result_id: str
+    target_observed_start: date | datetime
+    target_observed_end: date | datetime | None
+    instrument_returns: Mapping[str, float]
+    label_matured_at: date | datetime | None
+    outcome_available_at: date | datetime | None = None
+
+    def __post_init__(self) -> None:
+        _identifier(self.result_id, "result_id")
+        _time(self.target_observed_start, "target_observed_start")
+        for name in ("target_observed_end", "label_matured_at", "outcome_available_at"):
+            _time(getattr(self, name), name, optional=True)
+        if not isinstance(self.instrument_returns, Mapping):
+            raise ContractValidationError("instrument_returns must be a mapping")
+        for sym, ret in self.instrument_returns.items():
+            _identifier(sym, "instrument_returns key")
+            _finite(ret, f"instrument_returns[{sym}]")
+        if self.instrument_returns and (
+            self.target_observed_end is None or self.label_matured_at is None
+        ):
+            raise ContractValidationError(
+                "instrument_returns requires target_observed_end and label_matured_at"
+            )
+        if self.target_observed_end is not None and _not_after(
+            self.target_observed_end,
+            self.target_observed_start,
+            "target_observed_start/target_observed_end",
+        ):
+            raise ContractValidationError(
+                "target_observed_end must follow target_observed_start"
+            )
+        if (
+            self.label_matured_at is not None
+            and self.target_observed_end is not None
+            and not _not_after(
+                self.target_observed_end,
+                self.label_matured_at,
+                "target_observed_end/label_matured_at",
+            )
+        ):
+            raise ContractValidationError(
+                "label_matured_at cannot precede target_observed_end"
+            )
+        if (
+            self.outcome_available_at is not None
+            and self.label_matured_at is not None
+            and not _not_after(
+                self.label_matured_at,
+                self.outcome_available_at,
+                "label_matured_at/outcome_available_at",
+            )
+        ):
+            raise ContractValidationError(
+                "outcome_available_at cannot precede label_matured_at"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioOutcomeBatch:
+    outcomes: tuple[PortfolioOutcome, ...]
+
+    def __post_init__(self) -> None:
+        ids = [item.result_id for item in self.outcomes]
+        if len(set(ids)) != len(ids):
+            raise ContractValidationError("result_id values must be unique in outcomes")
+
+
+def validate_portfolio_outcome_links(
+    results: PortfolioResultBatch, outcomes: PortfolioOutcomeBatch
+) -> None:
+    known = {item.result_id for item in results.results}
+    for item in outcomes.outcomes:
+        if item.result_id not in known:
+            raise ContractValidationError(
+                f"outcome result_id {item.result_id!r} has no matching PortfolioResult"
             )
 
 

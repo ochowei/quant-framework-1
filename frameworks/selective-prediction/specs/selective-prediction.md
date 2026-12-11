@@ -8,7 +8,7 @@ Provide four research-method selective prediction workflows and an Always-Up pre
 
 ## Scope
 
-Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters, equivalence and resumable fold execution criteria. SP-038–SP-044 define the integrated Always-Up / Buy and Hold baseline, session alignment, daily strategy valuation, metrics and execution outputs. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
+Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters, equivalence and resumable fold execution criteria. SP-038–SP-044 define the integrated Always-Up / Buy and Hold baseline, session alignment, daily strategy valuation, metrics and execution outputs. SP-045–SP-047 define reusable method-strategy composition, signal compatibility, metric attribution, and adapter boundary isolation. SP-048–SP-050 define multi-asset market data alignment, common out-of-sample evaluation windows, and signed-exposure portfolio contracts. SP-051–SP-053 define multi-asset Buy and Hold, dynamic allocation policies, position lifecycle exits, and daily close-confirmed portfolio accounting. SP-054 defines calendar-aware multi-asset portfolio performance evaluation and baseline excess-return comparison. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
 
 The shared capability contracts are:
 
@@ -210,6 +210,46 @@ SharedPredictionEvaluator MUST evaluate Always-Up using its binary non-up/up def
 
 The existing selective-prediction entrypoint MUST expose an integrated Always-Up / Buy and Hold execution, not a separate executable or special bypass; accept configurable instrument, verified input paths, dates, initial capital, currency, fee and declared price/calendar conventions. Preserve all legacy CLI choices, defaults, flags and schemas. Output decision-only predictions.csv, separately linked outcomes.csv, equity.csv (session, proxy price, asset/cash/total value, daily return, drawdown, exposure, turnover, fee amount), evaluation.json with separately identified prediction and strategy metrics, and run.json with actual configuration, data/calendar/price provenance, assumptions, environment and research status. Use a fresh output directory and retain unknowns as null. No Two-Stage optional dependency or model download is required. The SPY case MUST be fixed separately from reusable code and verified through an independent direct price-ratio and label calculation plus independent rerun; exact discrete fields and null placement, finite numeric tolerance abs(diff) <= 1e-8 + 1e-6*abs(reference). Exploration is not formal research or proof of executable trades; applicable DATA/EXP/RESULT requirements remain in force.
 
+### SP-045 — Common composition and signal compatibility
+
+The Framework MUST provide a reusable composition entry point and signal-compatibility check so a compatible `Strategy` consumes decision-only `PredictionBatch` outputs from any compatible `SelectivePredictionMethod` without depending on concrete predictors or method-specific runners. Signal compatibility MUST validate instrument identity, supported `prediction_type`, target horizon/period alignment, `SelectionStatus` handling (`accepted`, `rejected`, `abstained`, `not_applicable`, `not_a_candidate`), `information_cutoff <= decision_time`, and known `available_at <= decision_time`; rejected, abstained, `not_applicable`, `not_a_candidate`, or missing signals MUST NOT silently trigger a sell or trade unless explicitly configured, and unknown availability MUST remain null. Incompatible or contradictory signals MUST raise `ContractValidationError`. A compatible strategy MUST remain callable without predictions (`predictions=None`), and a reusable signal-following strategy MUST accept compatible `PredictionBatch` inputs across methods without strategy modification.
+
+### SP-046 — Metric attribution and V1 schema compatibility
+
+`Metric` MUST support optional `strategy_id` and `portfolio_id` fields while preserving `schema_version=1` across `PredictionBatch`, `Metrics`, and `StrategyResultBatch`. `Metrics` uniqueness MUST key on `(name, method_id, variant_id, strategy_id, portfolio_id, cohort_id, window_id)`. Legacy `VardStrategyEvaluator` and `DailyStrategyEvaluator` MUST preserve `method_id=strategy_id` for V1 backward compatibility, while new strategy and portfolio metrics MUST populate `strategy_id` (and `portfolio_id` where applicable) with `method_id=None`.
+
+### SP-047 — Adapter information boundary and output isolation
+
+Common method adapters MUST enforce `information_cutoff <= decision_time`, exclude or reject observations whose known `available_at` follows `decision_time` without fabricating point-in-time availability, and isolate `TwoStageMethod` working directories per instrument when `output_dir` is shared across runs so instruments cannot overwrite each other's artifacts.
+
+### SP-048 — Multi-asset market data and session alignment
+
+`MultiAssetMarketData` MUST hold a nonempty mapping of verified `MarketData` records keyed by instrument, preserving each asset's Snapshot, digest, price field, units, and adjustment semantics without requiring identical history lengths. Multi-asset alignment MUST align observations and `PredictionBatch` signals over an explicit session schedule without forward-filling future prices or signals, MUST keep unknown `available_at` null, and MUST explicitly distinguish missing prices, missing signals, selection rejections/abstentions, stale signals, duplicate signals, and non-tradable sessions.
+
+### SP-049 — Common out-of-sample period and cutoff enforcement
+
+`CommonEvaluationWindow` MUST pre-specify `common_start <= common_end` and per-instrument `training_cutoff <= validation_cutoff < common_start` so model training and threshold calibration cannot read test-period information, and MUST reject proportional per-instrument test splits that lack a common evaluation interval. Perturbing observations after a decision cutoff MUST leave earlier aligned inputs and decisions unchanged.
+
+### SP-050 — Portfolio result and outcome contracts
+
+`PortfolioResult` and `PortfolioResultBatch` (`schema_version=1`) MUST identify `result_id`, `portfolio_id`, `strategy_id`, `decision_time`, `target_end`, signed `target_weights`, optional signed `actual_weights`, `gross_exposure`, `net_exposure`, optional `max_gross_exposure`, `turnover`, `transaction_cost`, optional `cash_value`, `total_value`, `realized_return`, and `currency`. Validation MUST reject gross exposure exceeding `max_gross_exposure` or non-finite values while preserving single-asset V1 `StrategyResult` (`0 <= exposure <= 1`) unchanged. `PortfolioOutcome` and `PortfolioOutcomeBatch` MUST store matured per-instrument returns separately from `PortfolioResultBatch`, and `PortfolioStrategy` and `PortfolioEvaluator` Protocols MUST define the multi-asset I08/I09 boundaries.
+
+### SP-051 — Multi-asset Buy and Hold and allocation policy
+
+`MultiAssetBuyAndHoldStrategy` MUST implement `PortfolioStrategy` with configurable initial weights (default equal-weight), no periodic rebalancing by default, and mark-to-market valuation without look-ahead. `SignalPortfolioStrategy` MUST implement `PortfolioStrategy` using configurable per-instrument reliability thresholds, Long-only or Long-Short sizing, a default `max_gross_exposure` of `1.0`, configurable single-asset weight limits, and deterministic capital-competition tie-breaking without comparing uncalibrated reliability scores across methods.
+
+### SP-052 — Portfolio position lifecycle and exits
+
+`SignalPortfolioStrategy` MUST enforce configurable `max_holding_sessions`, per-instrument `take_profit_pct`, and `exit_on_reversal` (valid opposite signal closes the position at the next tradable session without immediately reversing unless explicitly configured). Overlapping signals MUST NOT exceed single-asset or portfolio exposure caps.
+
+### SP-053 — Daily close-confirmed execution and portfolio accounting
+
+Portfolio execution simulation MUST confirm signals and close-based exits at session close `t` and execute trades at the next tradable session `t+1` (preserving explicit execution assumptions, `fee_bps`, `slippage_bps`, short collateral reservation, shared cash, per-instrument positions, turnover, and equity reconciliation). Missing prices or unavailable capital MUST be handled deterministically without look-ahead or silent price fabrication.
+
+### SP-054 — Portfolio performance evaluation and calendar annualization
+
+`PortfolioStrategyEvaluator` MUST implement `PortfolioEvaluator` over `PortfolioResultBatch` and matured `PortfolioOutcomeBatch` (and reusable equity series) without altering prior decisions or relaxing single-asset V1 contracts. It MUST support configurable `trading_days_per_year` (e.g., `252` for equities and `365` for 24/7 crypto), emit `initial_capital`, `final_equity`, `total_return`, `cagr`, `mdd`, `annualized_volatility`, `sharpe`, `calmar`, `session_count`, `trade_count`, `total_turnover`, `total_transaction_cost`, `mean_gross_exposure`, and `mean_net_exposure` attributed via `strategy_id` and `portfolio_id` (`method_id=None`), represent undefined metrics as null, and support compatible baseline excess-return comparison.
+
 ## Acceptance Criteria
 
 - SP-001: Method: pytest — Verify bytes and reject invalid price rows.
@@ -274,6 +314,22 @@ The existing selective-prediction entrypoint MUST expose an integrated Always-Up
 - SP-044: Method: gherkin — Execute the integrated baseline via the common entrypoint and compare prediction and strategy outputs with known prices.
 - SP-044: Method: manual-review — Check CLI compatibility, distinct metric identities, declared assumptions, provenance, output and independent dependency isolation.
 - SP-044: Method: reproduction — Compare the pinned SPY exploration with independent price/label formulas and an independent rerun under the predeclared tolerance.
+- SP-045: Method: gherkin — Compose a single compatible Strategy with distinct prediction methods and verify explicit rejection of incompatible or unavailable signals.
+- SP-045: Method: pytest — Validate SignalCompatibility checks across prediction types, horizons, SelectionStatus values, information cutoffs, and no-signal execution.
+- SP-046: Method: pytest — Verify optional strategy_id/portfolio_id Metric attribution, uniqueness keys, schema_version=1 compatibility, and legacy evaluator preservation.
+- SP-047: Method: pytest — Verify adapter information/availability time filtering without fabricating PIT and per-instrument TwoStageMethod output_dir isolation.
+- SP-048: Method: gherkin — Align multi-asset MarketData and signals across distinct calendars without forward-filling future prices or signals.
+- SP-048: Method: pytest — Validate MultiAssetMarketData, missing/stale/duplicate/non-tradable signal handling, and preserved unknown availability.
+- SP-049: Method: pytest — Enforce CommonEvaluationWindow cutoffs before common_start and prove future perturbations do not alter earlier aligned outputs.
+- SP-050: Method: gherkin — Emit signed-weight PortfolioResultBatch decisions with gross/net exposure bounds while preserving V1 StrategyResult.
+- SP-050: Method: pytest — Validate PortfolioResultBatch, PortfolioOutcomeBatch linkage, exposure limits, and PortfolioStrategy/PortfolioEvaluator protocols.
+- SP-051: Method: gherkin — Run MultiAssetBuyAndHoldStrategy with hand-checked weights and SignalPortfolioStrategy with deterministic capital competition.
+- SP-051: Method: pytest — Verify equal/custom Buy and Hold weights, per-instrument thresholds, Long-Short limits, and zero-trade cohorts.
+- SP-052: Method: gherkin — Trigger take-profit, max-holding horizon, and reversal exit at the next tradable session without immediate reversal.
+- SP-052: Method: pytest — Verify overlapping signals, holding duration caps, take-profit triggers, and reversal-exit position transitions.
+- SP-053: Method: pytest — Reconcile shared cash, per-instrument positions, short collateral, fees/slippage, and next-session execution against hand-calculated equity.
+- SP-054: Method: gherkin — Evaluate multi-asset portfolio equity and baseline excess return with explicit strategy_id and portfolio_id attribution.
+- SP-054: Method: pytest — Verify equity/24-7 annualization, zero-trade null metrics, turnover/fee/exposure summaries, and hand-calculated metrics.
 
 ## Dependencies
 
@@ -281,4 +337,4 @@ Daily prices, pinned environment, applicable versioned trading calendar for the 
 
 ## Non-goals
 
-A general portfolio simulator, separate Buy and Hold pipeline, cross-method score calibration, forced internal algorithm interchangeability, changes to the four research algorithms or legacy VARD monthly semantics, and a formal PIT determination by the executable.
+A general live-execution or arbitrary-frequency portfolio simulator, separate Buy and Hold pipeline, cross-method score calibration, forced internal algorithm interchangeability, changes to the four research algorithms or legacy VARD monthly semantics, and a formal PIT determination by the executable.

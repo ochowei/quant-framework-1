@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -263,6 +264,27 @@ def shmm_batch(rows: pd.DataFrame) -> PredictionBatch:
     return _batch(predictions, selections)
 
 
+def filter_available_market_data(
+    market_data: MarketData, *, cutoff: date | datetime
+) -> MarketData:
+    """Exclude observations whose known available_at follows cutoff without fabricating PIT."""
+    cutoff_day = cutoff.date() if isinstance(cutoff, datetime) else cutoff
+    kept = []
+    for obs in market_data.observations:
+        if obs.available_at is not None:
+            available_day = (
+                obs.available_at.date()
+                if isinstance(obs.available_at, datetime)
+                else obs.available_at
+            )
+            if available_day > cutoff_day:
+                continue
+        kept.append(obs)
+    if not kept:
+        raise ContractValidationError("no observations available by cutoff")
+    return replace(market_data, observations=tuple(kept))
+
+
 def _series(data: MarketData) -> pd.Series:
     return pd.Series(
         [item.price for item in data.observations],
@@ -276,8 +298,13 @@ class ConfidenceMethod(SelectivePredictionMethod):
         from .confidence import confidence
 
         start, end = request.settings["start"], request.settings["end"]
+        data = request.market_data
+        if "information_cutoff" in request.settings:
+            data = filter_available_market_data(
+                data, cutoff=request.settings["information_cutoff"]
+            )
         rows = confidence(
-            _series(request.market_data),
+            _series(data),
             request.instrument,
             str(start),
             str(end),
@@ -292,9 +319,14 @@ class VardMethod(SelectivePredictionMethod):
         from .vard import VardSettings, vard
 
         start, end = request.settings["start"], request.settings["end"]
+        data = request.market_data
+        if "information_cutoff" in request.settings:
+            data = filter_available_market_data(
+                data, cutoff=request.settings["information_cutoff"]
+            )
         settings = request.settings.get("vard_settings", VardSettings())
         rows = vard(
-            _series(request.market_data),
+            _series(data),
             request.instrument,
             str(start),
             str(end),
@@ -312,9 +344,14 @@ class ShmmMethod(SelectivePredictionMethod):
         from .shmm import ShmmSettings, shmm
 
         start, end = request.settings["start"], request.settings["end"]
+        data = request.market_data
+        if "information_cutoff" in request.settings:
+            data = filter_available_market_data(
+                data, cutoff=request.settings["information_cutoff"]
+            )
         settings = request.settings.get("shmm_settings", ShmmSettings())
         rows = shmm(
-            _series(request.market_data),
+            _series(data),
             request.instrument,
             str(start),
             str(end),
@@ -330,9 +367,16 @@ class TwoStageMethod(SelectivePredictionMethod):
         from .two_stage_runner import run_two_stage
 
         settings = request.settings
+        data = request.market_data
+        if "information_cutoff" in settings:
+            data = filter_available_market_data(
+                data, cutoff=settings["information_cutoff"]
+            )
         output = Path(settings["output_dir"])
+        if settings.get("isolate_instrument_output"):
+            output = output / request.instrument
         run_two_stage(
-            _series(request.market_data),
+            _series(data),
             dict(settings.get("provenance", {})),
             request.instrument,
             dict(settings["config"]),

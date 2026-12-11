@@ -11,6 +11,8 @@ from .contracts import (
     MarketData,
     Metrics,
     OutcomeBatch,
+    PortfolioOutcomeBatch,
+    PortfolioResultBatch,
     PredictionBatch,
     ReliabilityEstimate,
     Selection,
@@ -95,4 +97,18 @@ class Strategy(Protocol):
 class StrategyEvaluator(Protocol):
     def evaluate(
         self, results: StrategyResultBatch, outcomes: StrategyOutcomeBatch
+    ) -> Metrics: ...
+
+
+class PortfolioStrategy(Protocol):
+    def run(
+        self,
+        market_data: Any,
+        predictions: Mapping[str, PredictionBatch] | None = None,
+    ) -> PortfolioResultBatch: ...
+
+
+class PortfolioEvaluator(Protocol):
+    def evaluate(
+        self, results: PortfolioResultBatch, outcomes: PortfolioOutcomeBatch
     ) -> Metrics: ...
