@@ -11,11 +11,12 @@ from datetime import date
 from pathlib import Path
 
 from .confidence import confidence
-from .data import load_prices
+from .data import load_prices, market_data_from_verified_prices
 from .evaluation import metrics, risk_coverage
 from .shmm import METHOD_IDS, ShmmSettings, evaluate_shmm, shmm
+from .shmm_batching import run_shmm_batched
+from .strategy import vard_metrics_from_contract
 from .vard import VardSettings, vard
-from .vard_strategy import strategy_metrics
 
 
 def parser():
@@ -53,6 +54,21 @@ def parser():
     cli.add_argument("--rr-visit-bound", type=float, default=0.1)
     cli.add_argument("--rr-max-refinements", type=int, default=50)
     cli.add_argument("--rr-approximation-depth", type=int, default=2)
+    cli.add_argument(
+        "--batch-folds",
+        type=int,
+        help="Run sHMM in this many original walk-forward folds per checkpoint",
+    )
+    cli.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume an incomplete batched sHMM run in the existing output directory",
+    )
+    cli.add_argument(
+        "--max-batches",
+        type=int,
+        help="Stop after this many batches while keeping the checkpoint resumable",
+    )
     return cli
 
 
@@ -121,8 +137,26 @@ def main():
         cli.error(
             "VARD requires at least two iterations per ensemble and at least one thread"
         )
-    if args.output.exists():
+    if args.batch_folds is not None and (args.method != "shmm" or args.batch_folds < 1):
+        cli.error("--batch-folds requires sHMM and a positive fold count")
+    if args.resume and (args.method != "shmm" or args.batch_folds is None):
+        cli.error("--resume requires --batch-folds on the sHMM method")
+    batch_mode = args.method == "shmm" and args.batch_folds is not None
+    if args.max_batches is not None and (not batch_mode or args.max_batches < 1):
+        cli.error("--max-batches requires --batch-folds and a positive count")
+    if args.output.exists() and not (batch_mode and args.resume):
         cli.error("Output directory already exists")
+    if batch_mode and args.resume:
+        if (
+            not args.output.is_dir()
+            or not (args.output / "checkpoints" / "batch-state.json").is_file()
+        ):
+            cli.error("--resume requires an existing incomplete batched output")
+        if any(
+            (args.output / name).exists()
+            for name in ("predictions.csv", "evaluation.json", "run.json")
+        ):
+            cli.error("Batched sHMM output is already finalized")
     close, provenance = load_prices(
         args.prices, args.manifest, args.price_column, args.member
     )
@@ -169,7 +203,44 @@ def main():
             methods=tuple(args.methods),
         )
         settings = asdict(shmm_settings)
-        rows = shmm(close, args.instrument, start, end, shmm_settings)
+        if batch_mode:
+            if not args.resume:
+                args.output.mkdir(parents=True, exist_ok=False)
+            rows = run_shmm_batched(
+                close,
+                args.instrument,
+                start,
+                end,
+                shmm_settings,
+                args.output / "checkpoints",
+                batch_folds=args.batch_folds,
+                input_sha256=provenance["input_digest"],
+                resume=args.resume,
+                max_batches=args.max_batches,
+                on_batch_complete=lambda index, next_fold: print(
+                    f"Committed sHMM batch {index + 1}; next fold {next_fold}",
+                    file=sys.stderr,
+                ),
+            )
+            batch_state = json.loads(
+                (args.output / "checkpoints" / "batch-state.json").read_text()
+            )
+            if batch_state["status"] != "complete":
+                print(
+                    json.dumps(
+                        {
+                            "status": "in_progress",
+                            "completed_folds": batch_state["next_fold"],
+                            "total_folds": batch_state["total_folds"],
+                            "checkpoint_directory": str(args.output / "checkpoints"),
+                            "resume_command": "rerun with --resume and the same input, settings, and --batch-folds",
+                        },
+                        indent=2,
+                    )
+                )
+                return
+        else:
+            rows = shmm(close, args.instrument, start, end, shmm_settings)
     realized = rows.dropna(subset=["actual"])
     if args.method == "confidence":
         positive = realized["prediction"].eq(1)
@@ -232,7 +303,15 @@ def main():
                 ),
                 "abstention_reasons": reasons,
             }
-    args.output.mkdir(parents=True, exist_ok=False)
+        if batch_mode:
+            metadata["batching"] = {
+                "folds_per_batch": args.batch_folds,
+                "total_folds": batch_state["total_folds"],
+                "completed_batches": len(batch_state["completed_batches"]),
+                "fingerprint": batch_state["fingerprint"],
+            }
+    if not batch_mode:
+        args.output.mkdir(parents=True, exist_ok=False)
     rows.to_csv(args.output / "predictions.csv", index=False)
     (args.output / "evaluation.json").write_text(
         json.dumps(evaluation, indent=2, allow_nan=False) + "\n"
@@ -241,7 +320,12 @@ def main():
         json.dumps(metadata, indent=2, allow_nan=False) + "\n"
     )
     if args.method == "vard":
-        strategy_metrics(rows).to_csv(args.output / "strategy.csv", index=False)
+        market_data = market_data_from_verified_prices(
+            close, provenance, args.instrument, args.price_column
+        )
+        vard_metrics_from_contract(market_data, rows).to_csv(
+            args.output / "strategy.csv", index=False
+        )
 
 
 if __name__ == "__main__":

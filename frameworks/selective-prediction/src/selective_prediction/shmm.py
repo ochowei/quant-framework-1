@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from math import floor
+from math import ceil, floor
 
 import numpy as np
 import pandas as pd
@@ -801,14 +801,7 @@ def _abstain_rows(
     )
 
 
-def shmm(
-    close: pd.Series,
-    instrument: str,
-    start: str,
-    end: str,
-    settings: ShmmSettings = ShmmSettings(),
-):
-    """Run selected methods over chronological, fixed-width walk-forward windows."""
+def _prepare_shmm_returns(close, start, end, settings):
     close = pd.Series(close, copy=True)
     if not isinstance(close.index, pd.DatetimeIndex):
         close.index = pd.to_datetime(close.index)
@@ -835,12 +828,56 @@ def shmm(
         raise ValueError(
             "sHMM sample has too few returns for training and a test target"
         )
+    return return_dates, returns, directions
+
+
+def shmm_fold_count(
+    close: pd.Series,
+    start: str,
+    end: str,
+    settings: ShmmSettings = ShmmSettings(),
+) -> int:
+    """Return the number of complete walk-forward folds in a fixed sample."""
+    _, _, directions = _prepare_shmm_returns(close, start, end, settings)
+    return ceil((len(directions) - settings.training_window) / settings.test_window)
+
+
+def shmm(
+    close: pd.Series,
+    instrument: str,
+    start: str,
+    end: str,
+    settings: ShmmSettings = ShmmSettings(),
+    *,
+    start_fold: int = 0,
+    fold_limit: int | None = None,
+):
+    """Run selected methods over chronological, fixed-width walk-forward windows.
+
+    ``start_fold`` and ``fold_limit`` select work from the same complete sample;
+    the training windows, fold seeds, and target dates therefore match a full run.
+    """
+    if start_fold < 0 or (fold_limit is not None and fold_limit < 1):
+        raise ValueError(
+            "start_fold must be nonnegative and fold_limit must be positive"
+        )
+    return_dates, returns, directions = _prepare_shmm_returns(
+        close, start, end, settings
+    )
+    total_folds = ceil(
+        (len(directions) - settings.training_window) / settings.test_window
+    )
+    if start_fold >= total_folds:
+        raise ValueError("start_fold is outside the sample's walk-forward folds")
+    stop_fold = (
+        total_folds if fold_limit is None else min(total_folds, start_fold + fold_limit)
+    )
 
     records = []
-    target_start = settings.training_window
-    fold = 0
+    target_start = settings.training_window + start_fold * settings.test_window
+    fold = start_fold
     state_methods = {"naive", "rli", "rr-original", "rr-approximation"}
-    while target_start < len(directions):
+    while target_start < len(directions) and fold < stop_fold:
         train_start = target_start - settings.training_window
         train_end = target_start
         test_end = min(target_start + settings.test_window, len(directions))

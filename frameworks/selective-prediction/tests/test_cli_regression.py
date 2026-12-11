@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from selective_prediction.vard_strategy import strategy_metrics
 
 ROOT = Path(__file__).resolve().parents[3]
 FRAMEWORK = ROOT / "frameworks" / "selective-prediction"
@@ -181,6 +182,13 @@ def test_vard_cli_writes_predictions_evaluation_and_strategy(tmp_path):
     evaluation = json.loads((output / "evaluation.json").read_text())
     run = json.loads((output / "run.json").read_text())
     strategy = pd.read_csv(output / "strategy.csv").set_index("strategy")
+    pd.testing.assert_frame_equal(
+        strategy,
+        strategy_metrics(predictions).set_index("strategy"),
+        check_exact=False,
+        rtol=1e-6,
+        atol=1e-8,
+    )
     assert {
         "instrument",
         "decision_date",
@@ -239,3 +247,92 @@ def test_vard_cli_writes_predictions_evaluation_and_strategy(tmp_path):
     assert refused.returncode == 2
     assert "Output directory already exists" in refused.stderr
     assert (output / "strategy.csv").read_bytes() == before
+
+
+@pytest.mark.requirement("SP-036")
+def test_shmm_cli_batches_the_same_complete_sample_and_writes_checkpoints(tmp_path):
+    import yaml
+
+    dates = pd.bdate_range("2022-01-03", periods=44)
+    returns = [0.003, -0.002, 0.001, -0.004, 0.002, -0.001] * 7 + [0.003]
+    levels = [100.0]
+    for value in returns:
+        levels.append(levels[-1] * (1 + value))
+    frame = pd.DataFrame({"Date": dates.strftime("%Y-%m-%d"), "Close": levels})
+    price_file = tmp_path / "synthetic.csv"
+    payload = frame.to_csv(index=False).encode()
+    price_file.write_bytes(payload)
+    manifest = tmp_path / "snapshot.yaml"
+    manifest.write_text(
+        yaml.safe_dump(
+            {
+                "id": "synthetic-snapshot",
+                "source_id": "synthetic-source",
+                "dataset_version": "synthetic-v1",
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            }
+        )
+    )
+    common = [
+        "shmm",
+        "--prices",
+        price_file,
+        "--manifest",
+        manifest,
+        "--instrument",
+        "SYNTH",
+        "--start",
+        dates[1].date().isoformat(),
+        "--end",
+        dates[-1].date().isoformat(),
+        "--training-window",
+        "20",
+        "--test-window",
+        "5",
+        "--hidden-states",
+        "2",
+        "--observation-length",
+        "2",
+        "--restarts",
+        "1",
+        "--max-iter",
+        "3",
+        "--methods",
+        "naive",
+    ]
+    batched_output = tmp_path / "batched"
+    batched = _run_cli(
+        [
+            *common,
+            "--batch-folds",
+            "2",
+            "--max-batches",
+            "1",
+            "--output",
+            batched_output,
+        ]
+    )
+    assert batched.returncode == 0, batched.stderr
+    assert (batched_output / "checkpoints" / "batch-state.json").is_file()
+    partial = json.loads(batched.stdout)
+    assert partial["status"] == "in_progress"
+    assert partial["completed_folds"] == 2
+    assert not (batched_output / "predictions.csv").exists()
+
+    resumed = _run_cli(
+        [*common, "--batch-folds", "2", "--resume", "--output", batched_output]
+    )
+    assert resumed.returncode == 0, resumed.stderr
+    run = json.loads((batched_output / "run.json").read_text())
+    assert run["batching"]["folds_per_batch"] == 2
+    assert run["batching"]["total_folds"] == 5
+    assert run["batching"]["completed_batches"] == 3
+
+    complete_output = tmp_path / "complete"
+    complete = _run_cli([*common, "--output", complete_output])
+    assert complete.returncode == 0, complete.stderr
+    pd.testing.assert_frame_equal(
+        pd.read_csv(batched_output / "predictions.csv"),
+        pd.read_csv(complete_output / "predictions.csv"),
+        check_dtype=False,
+    )

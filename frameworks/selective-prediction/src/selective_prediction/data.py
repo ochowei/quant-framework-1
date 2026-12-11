@@ -9,6 +9,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from .contracts import MarketData, MarketObservation
+
 
 def load_prices(path, manifest_path, price_column, member=None):
     manifest = yaml.safe_load(manifest_path.read_text())
@@ -80,6 +82,40 @@ def load_prices(path, manifest_path, price_column, member=None):
         "rows": len(dates),
     }
     return pd.Series(values, index=dates), provenance
+
+
+def market_data_from_verified_prices(close, provenance, instrument, price_field):
+    """Build MarketData only from prices already checked by load_prices."""
+    observations = tuple(
+        MarketObservation(session_date=timestamp.date(), price=float(price))
+        for timestamp, price in close.items()
+    )
+    return MarketData(
+        instrument=instrument,
+        observations=observations,
+        source_id=provenance["source"] or provenance["snapshot"],
+        dataset_id=provenance["dataset_version"] or provenance["snapshot"],
+        snapshot_id=provenance["snapshot"],
+        member=provenance.get("member"),
+        input_sha256=provenance["input_digest"],
+        price_field=price_field,
+        frequency="daily",
+    )
+
+
+class SnapshotDataInput:
+    """Adapt the existing byte-verifying Snapshot loader to MarketData."""
+
+    def __init__(self, manifest_path):
+        self.manifest_path = manifest_path
+
+    def load(self, reference, *, instrument, price_field, member=None):
+        close, provenance = load_prices(
+            reference, self.manifest_path, price_field, member
+        )
+        return market_data_from_verified_prices(
+            close, provenance, instrument, price_field
+        )
 
 
 def mature(frame, cutoff):
