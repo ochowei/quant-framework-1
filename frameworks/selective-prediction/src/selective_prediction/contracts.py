@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from datetime import UTC, date, datetime, timedelta
 from enum import Enum
+from itertools import pairwise
 from typing import Any
 
 
@@ -44,6 +45,24 @@ def _finite(value: float | None, field: str, *, optional: bool = False) -> None:
         raise ContractValidationError(f"{field} must be a finite number")
     if not math.isfinite(value):
         raise ContractValidationError(f"{field} must be finite")
+
+
+def _utc_instant(
+    value: datetime | None, field: str, *, optional: bool = False
+) -> datetime | None:
+    if value is None and optional:
+        return None
+    if (
+        not isinstance(value, datetime)
+        or value.tzinfo is None
+        or value.utcoffset() is None
+    ):
+        raise ContractValidationError(f"{field} must be a timezone-aware timestamp")
+    return value.astimezone(UTC)
+
+
+def _numeric_close(candidate: float, reference: float) -> bool:
+    return abs(candidate - reference) <= 1e-8 + 1e-6 * abs(reference)
 
 
 def _not_after(left: date | datetime, right: date | datetime, field: str) -> bool:
@@ -666,6 +685,382 @@ class StrategyResultBatch:
         ids = [item.result_id for item in self.results]
         if len(set(ids)) != len(ids):
             raise ContractValidationError("result_id values must be unique")
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioMarketMember:
+    market_data: MarketData
+    oos_start: datetime
+    oos_end: datetime
+    calendar_id: str
+    calendar_version: str
+    expected_session_closes: tuple[datetime, ...]
+    training_cutoff: datetime | None = None
+    validation_cutoff: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.market_data, MarketData):
+            raise ContractValidationError("market_data must be MarketData")
+        if self.market_data.frequency.casefold() != "daily":
+            raise ContractValidationError("portfolio members must use daily MarketData")
+        for name in ("calendar_id", "calendar_version"):
+            _identifier(getattr(self, name), name)
+
+        start = _utc_instant(self.oos_start, "oos_start")
+        end = _utc_instant(self.oos_end, "oos_end")
+        if start > end:
+            raise ContractValidationError("oos_start must not follow oos_end")
+        object.__setattr__(self, "oos_start", start)
+        object.__setattr__(self, "oos_end", end)
+
+        for name in ("training_cutoff", "validation_cutoff"):
+            cutoff = _utc_instant(getattr(self, name), name, optional=True)
+            if cutoff is not None:
+                if cutoff >= start:
+                    raise ContractValidationError(f"{name} must precede oos_start")
+                object.__setattr__(self, name, cutoff)
+        if (
+            self.training_cutoff is not None
+            and self.validation_cutoff is not None
+            and self.training_cutoff > self.validation_cutoff
+        ):
+            raise ContractValidationError(
+                "training_cutoff must not follow validation_cutoff"
+            )
+
+        try:
+            expected = tuple(
+                _utc_instant(value, "expected_session_closes")
+                for value in self.expected_session_closes
+            )
+        except TypeError as exc:
+            raise ContractValidationError(
+                "expected_session_closes must be an ordered collection"
+            ) from exc
+        if any(left >= right for left, right in pairwise(expected)):
+            raise ContractValidationError(
+                "expected_session_closes must be unique and ordered"
+            )
+        if any(value < start or value > end for value in expected):
+            raise ContractValidationError(
+                "expected_session_closes must lie within the member OOS interval"
+            )
+        object.__setattr__(self, "expected_session_closes", expected)
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioMarketData:
+    portfolio_id: str
+    members: tuple[PortfolioMarketMember, ...]
+    common_oos_start: datetime
+    common_oos_end: datetime
+
+    def __post_init__(self) -> None:
+        _identifier(self.portfolio_id, "portfolio_id")
+        try:
+            members = tuple(self.members)
+        except TypeError as exc:
+            raise ContractValidationError(
+                "members must be an ordered collection"
+            ) from exc
+        if len(members) < 2 or any(
+            not isinstance(member, PortfolioMarketMember) for member in members
+        ):
+            raise ContractValidationError(
+                "members must contain at least two PortfolioMarketMember values"
+            )
+        instruments = [member.market_data.instrument for member in members]
+        if len(set(instruments)) != len(instruments):
+            raise ContractValidationError("portfolio instrument IDs must be unique")
+
+        units = [member.market_data.price_unit for member in members]
+        if (
+            any(unit is None or not unit.strip() for unit in units)
+            or len(set(units)) != 1
+        ):
+            raise ContractValidationError(
+                "portfolio members must declare the same known price_unit"
+            )
+
+        start = _utc_instant(self.common_oos_start, "common_oos_start")
+        end = _utc_instant(self.common_oos_end, "common_oos_end")
+        expected_start = max(member.oos_start for member in members)
+        expected_end = min(member.oos_end for member in members)
+        if expected_start > expected_end:
+            raise ContractValidationError(
+                "member OOS intervals have an empty intersection"
+            )
+        if start != expected_start or end != expected_end:
+            raise ContractValidationError(
+                "common OOS period must equal the exact inclusive member intersection"
+            )
+        object.__setattr__(self, "members", members)
+        object.__setattr__(self, "common_oos_start", start)
+        object.__setattr__(self, "common_oos_end", end)
+
+        for member in members:
+            if any(
+                close < start or close > end for close in member.expected_session_closes
+            ):
+                raise ContractValidationError(
+                    "expected session closes must lie within the common OOS period"
+                )
+            for close in member.expected_session_closes:
+                matches = [
+                    observation
+                    for observation in member.market_data.observations
+                    if isinstance(observation.observed_at, datetime)
+                    and _utc_instant(observation.observed_at, "observed_at") == close
+                ]
+                if len(matches) != 1:
+                    raise ContractValidationError(
+                        "each expected session close must match exactly one observation"
+                    )
+            for observation in member.market_data.observations:
+                observed_at = observation.observed_at
+                if not isinstance(observed_at, datetime):
+                    continue
+                observed_instant = _utc_instant(observed_at, "observed_at")
+                if start <= observed_instant <= end and (
+                    observed_instant not in member.expected_session_closes
+                ):
+                    raise ContractValidationError(
+                        "every observed close in the common period must be expected"
+                    )
+
+    @property
+    def price_unit(self) -> str:
+        return self.members[0].market_data.price_unit
+
+    def member_for(self, instrument: str) -> PortfolioMarketMember:
+        for member in self.members:
+            if member.market_data.instrument == instrument:
+                return member
+        raise ContractValidationError(
+            f"instrument {instrument!r} is not a portfolio member"
+        )
+
+    def align_price(
+        self, instrument: str, decision_time: datetime
+    ) -> MarketObservation:
+        decision = _utc_instant(decision_time, "decision_time")
+        if not self.common_oos_start <= decision <= self.common_oos_end:
+            raise ContractValidationError(
+                "decision_time must lie within the common OOS period"
+            )
+        member = self.member_for(instrument)
+        candidates = []
+        for observation in member.market_data.observations:
+            observed_at = observation.observed_at
+            available_at = observation.available_at
+            if not isinstance(observed_at, datetime) or not isinstance(
+                available_at, datetime
+            ):
+                continue
+            observed = _utc_instant(observed_at, "observed_at")
+            available = _utc_instant(available_at, "available_at")
+            if observed <= decision and available <= decision:
+                candidates.append((observed, available, observation))
+        if not candidates:
+            raise ContractValidationError(
+                f"no {instrument} price is provably available at decision_time"
+            )
+        latest_time = max(item[0] for item in candidates)
+        latest = [item for item in candidates if item[0] == latest_time]
+        if len(latest) != 1:
+            raise ContractValidationError(
+                f"multiple {instrument} prices share the latest observation time"
+            )
+        return latest[0][2]
+
+    def validate_predictions(self, predictions: PredictionBatch) -> None:
+        if not isinstance(predictions, PredictionBatch):
+            raise ContractValidationError("predictions must be PredictionBatch")
+        member_ids = {member.market_data.instrument for member in self.members}
+        pairs = set()
+        for prediction in predictions.predictions:
+            decision = _utc_instant(prediction.decision_time, "decision_time")
+            if prediction.instrument not in member_ids:
+                raise ContractValidationError(
+                    "prediction instrument is not a portfolio member"
+                )
+            if not self.common_oos_start <= decision <= self.common_oos_end:
+                raise ContractValidationError(
+                    "prediction decision_time must lie within the common OOS period"
+                )
+            key = (prediction.instrument, prediction.prediction_id)
+            if key in pairs:
+                raise ContractValidationError(
+                    "instrument/prediction_id associations must be unique"
+                )
+            pairs.add(key)
+
+    def validate_result_batch(self, results: PortfolioStrategyResultBatch) -> None:
+        if not isinstance(results, PortfolioStrategyResultBatch):
+            raise ContractValidationError(
+                "results must be PortfolioStrategyResultBatch"
+            )
+        if results.portfolio_id != self.portfolio_id:
+            raise ContractValidationError("portfolio_id does not match market data")
+        if results.currency != self.price_unit:
+            raise ContractValidationError(
+                "result currency must match the members' common price_unit"
+            )
+        member_ids = {member.market_data.instrument for member in self.members}
+        for result in results.results:
+            if not self.common_oos_start <= result.decision_time <= self.common_oos_end:
+                raise ContractValidationError(
+                    "portfolio result decision_time must lie within the common OOS period"
+                )
+            if any(
+                position.instrument not in member_ids for position in result.positions
+            ):
+                raise ContractValidationError(
+                    "portfolio result position instrument is not a member"
+                )
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioPositionResult:
+    position_id: str
+    instrument: str
+    target_weight: float
+    actual_weight: float
+
+    def __post_init__(self) -> None:
+        _identifier(self.position_id, "position_id")
+        _identifier(self.instrument, "instrument")
+        _finite(self.target_weight, "target_weight")
+        _finite(self.actual_weight, "actual_weight")
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioStrategyResult:
+    result_id: str
+    decision_time: datetime
+    nav: float
+    free_cash: float
+    restricted_short_collateral: float
+    gross_exposure: float
+    net_exposure: float
+    positions: tuple[PortfolioPositionResult, ...]
+
+    def __post_init__(self) -> None:
+        _identifier(self.result_id, "result_id")
+        decision = _utc_instant(self.decision_time, "decision_time")
+        object.__setattr__(self, "decision_time", decision)
+        for name in (
+            "nav",
+            "free_cash",
+            "restricted_short_collateral",
+            "gross_exposure",
+            "net_exposure",
+        ):
+            _finite(getattr(self, name), name)
+        if self.nav <= 0:
+            raise ContractValidationError("nav must be positive")
+        if self.free_cash < 0 or self.restricted_short_collateral < 0:
+            raise ContractValidationError("cash values must be nonnegative")
+        if self.gross_exposure < 0:
+            raise ContractValidationError("gross_exposure must be nonnegative")
+
+        try:
+            positions = tuple(self.positions)
+        except TypeError as exc:
+            raise ContractValidationError(
+                "positions must be an ordered collection"
+            ) from exc
+        if any(
+            not isinstance(position, PortfolioPositionResult) for position in positions
+        ):
+            raise ContractValidationError(
+                "positions must contain PortfolioPositionResult values"
+            )
+        instrument_ids = [position.instrument for position in positions]
+        position_ids = [position.position_id for position in positions]
+        if len(set(instrument_ids)) != len(instrument_ids):
+            raise ContractValidationError("position instruments must be unique")
+        if len(set(position_ids)) != len(position_ids):
+            raise ContractValidationError("position IDs must be unique")
+        object.__setattr__(self, "positions", positions)
+
+        actual_gross = math.fsum(abs(position.actual_weight) for position in positions)
+        actual_net = math.fsum(position.actual_weight for position in positions)
+        if not _numeric_close(self.gross_exposure, actual_gross):
+            raise ContractValidationError(
+                "gross_exposure must equal the sum of absolute actual weights"
+            )
+        if not _numeric_close(self.net_exposure, actual_net):
+            raise ContractValidationError(
+                "net_exposure must equal signed actual weights"
+            )
+
+        short_collateral = self.nav * math.fsum(
+            max(0.0, -position.actual_weight) for position in positions
+        )
+        if not _numeric_close(self.restricted_short_collateral, short_collateral):
+            raise ContractValidationError(
+                "restricted_short_collateral must equal 100% of short notional"
+            )
+        signed_positions = self.nav * actual_net
+        if not _numeric_close(
+            self.nav,
+            self.free_cash + self.restricted_short_collateral + signed_positions,
+        ):
+            raise ContractValidationError(
+                "NAV must equal free cash plus collateral plus signed position values"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioStrategyResultBatch:
+    portfolio_id: str
+    strategy_id: str
+    currency: str
+    results: tuple[PortfolioStrategyResult, ...]
+    max_gross_exposure: float = 1.0
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        for name in ("portfolio_id", "strategy_id", "currency"):
+            _identifier(getattr(self, name), name)
+        if self.schema_version != 1:
+            raise ContractValidationError("schema_version must be 1")
+        _finite(self.max_gross_exposure, "max_gross_exposure")
+        if not 0 < self.max_gross_exposure <= 1:
+            raise ContractValidationError("max_gross_exposure must be in (0, 1]")
+        try:
+            results = tuple(self.results)
+        except TypeError as exc:
+            raise ContractValidationError(
+                "results must be an ordered collection"
+            ) from exc
+        if not results or any(
+            not isinstance(result, PortfolioStrategyResult) for result in results
+        ):
+            raise ContractValidationError(
+                "results must contain one or more PortfolioStrategyResult values"
+            )
+        result_ids = [result.result_id for result in results]
+        if len(set(result_ids)) != len(result_ids):
+            raise ContractValidationError("portfolio result IDs must be unique")
+        for result in results:
+            target_gross = math.fsum(
+                abs(position.target_weight) for position in result.positions
+            )
+            if target_gross > self.max_gross_exposure and not _numeric_close(
+                target_gross, self.max_gross_exposure
+            ):
+                raise ContractValidationError(
+                    "target gross exposure exceeds max_gross_exposure"
+                )
+            if result.gross_exposure > self.max_gross_exposure and not _numeric_close(
+                result.gross_exposure, self.max_gross_exposure
+            ):
+                raise ContractValidationError(
+                    "actual gross exposure exceeds max_gross_exposure"
+                )
+        object.__setattr__(self, "results", results)
 
 
 @dataclass(frozen=True, slots=True)
