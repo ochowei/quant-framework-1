@@ -503,3 +503,67 @@ def test_portfolio_result_rejects_gross_exposure_above_limit():
             max_gross_exposure=0.70,
             results=(result,),
         )
+
+
+@scenario(
+    "../features/portfolio-data.feature",
+    "Exposure validation tolerates only floating-point roundoff",
+)
+@pytest.mark.requirement("SP-053")
+def test_exposure_validation_tolerates_only_float_roundoff():
+    pass
+
+
+def _result_above_gross_cap(api, excess):
+    cap = 0.55
+    actual_gross = cap + excess
+    positions = (
+        api.PortfolioPositionResult("long-AAA", "AAA", 0.30, 0.30 + excess),
+        api.PortfolioPositionResult("long-BBB", "BBB", 0.25, 0.25),
+    )
+    return api.PortfolioStrategyResult(
+        result_id=f"portfolio-1:roundoff-{excess}",
+        decision_time=_close(2),
+        nav=1000.0,
+        free_cash=1000.0 * (1 - actual_gross),
+        restricted_short_collateral=0.0,
+        gross_exposure=actual_gross,
+        net_exposure=actual_gross,
+        positions=positions,
+    )
+
+
+@given(
+    "portfolio results just above the exposure cap",
+    target_fixture="roundoff_results",
+)
+def results_around_the_exposure_tolerance():
+    api = _contracts()
+    return api, _result_above_gross_cap(api, 5e-9), _result_above_gross_cap(api, 2e-7)
+
+
+@when("the result contract validates them", target_fixture="roundoff_validation")
+def validate_roundoff_and_material_excess(roundoff_results):
+    api, within_tolerance, material_excess = roundoff_results
+    tolerated = api.PortfolioStrategyResultBatch(
+        portfolio_id="portfolio-1",
+        strategy_id="test-strategy",
+        currency="USD",
+        max_gross_exposure=0.55,
+        results=(within_tolerance,),
+    )
+    with pytest.raises(api.ContractValidationError, match="max_gross_exposure"):
+        api.PortfolioStrategyResultBatch(
+            portfolio_id="portfolio-1",
+            strategy_id="test-strategy",
+            currency="USD",
+            max_gross_exposure=0.55,
+            results=(material_excess,),
+        )
+    return tolerated, within_tolerance.gross_exposure - tolerated.max_gross_exposure
+
+
+@then("roundoff within 1e-8 passes and a larger excess is rejected")
+def verify_roundoff_tolerance(roundoff_validation):
+    _, excess = roundoff_validation
+    assert 0 < excess <= 1e-8
