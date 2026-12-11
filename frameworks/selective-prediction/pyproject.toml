@@ -92,4 +92,5 @@ markers = [
   "SP-056: independent portfolio equity and return metrics",
   "SP-057: portfolio risk metrics and annualization",
   "SP-058: comparable portfolio benchmark evaluation",
+  "SP-059: fixed integrated multi-asset acceptance",
 ]
