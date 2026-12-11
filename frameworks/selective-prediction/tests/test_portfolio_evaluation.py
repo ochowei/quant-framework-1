@@ -117,6 +117,10 @@ def verify_fixed_metrics(evaluation_inputs, portfolio_metrics):
         mean(returns) / sample_deviation * sqrt(252)
     )
     assert portfolio_metrics.schema_version == 2
+    assert portfolio_metrics.currency == "USD"
+    assert import_module("selective_prediction").to_primitive(portfolio_metrics)[
+        "currency"
+    ] == "USD"
     assert all(item.strategy_id == "dynamic" for item in portfolio_metrics.items)
     assert all(
         item.portfolio_id == "portfolio-evaluation" for item in portfolio_metrics.items

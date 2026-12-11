@@ -639,6 +639,7 @@ def test_version_two_metrics_keep_strategy_and_portfolio_identity_distinct():
             ),
         ),
         schema_version=2,
+        currency="USD",
     )
     serialized = api.to_primitive(metrics)
     first = serialized["items"][0]
@@ -646,11 +647,28 @@ def test_version_two_metrics_keep_strategy_and_portfolio_identity_distinct():
     assert first["method_id"] is None
     assert first["strategy_id"] == "buy_and_hold_daily"
     assert first["portfolio_id"] == "portfolio-1"
+    assert serialized["currency"] == "USD"
 
     with pytest.raises(api.ContractValidationError, match="strategy_id"):
         api.Metrics(
             items=(api.Metric(name="cagr", value=0.1, portfolio_id="portfolio-1"),),
             schema_version=2,
+            currency="USD",
         )
     with pytest.raises(api.ContractValidationError, match="identity"):
         api.Metrics(items=(api.Metric(name="cagr", value=0.1),), schema_version=2)
+
+
+@pytest.mark.requirement("SP-047", "SP-056")
+def test_version_two_portfolio_metrics_require_and_serialize_currency():
+    api = _contracts()
+    item = api.Metric(
+        name="total_return",
+        value=0.2,
+        strategy_id="dynamic",
+        portfolio_id="portfolio-1",
+    )
+    metrics = api.Metrics(items=(item,), schema_version=2, currency="USD")
+    assert api.to_primitive(metrics)["currency"] == "USD"
+    with pytest.raises(api.ContractValidationError, match="currency"):
+        api.Metrics(items=(item,), schema_version=2)
