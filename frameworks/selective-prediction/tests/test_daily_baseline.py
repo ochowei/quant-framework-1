@@ -240,3 +240,127 @@ def test_shared_evaluator_handles_always_up_and_flat_labels():
     assert metrics["accuracy"] == 0
     assert metrics["coverage"] == 1
     assert metrics["selective_risk"] == 1
+
+
+def _market_data(values=PRICES):
+    from selective_prediction.contracts import MarketData, MarketObservation
+
+    return MarketData(
+        instrument="XYZ",
+        observations=tuple(
+            MarketObservation(session_date=date.fromisoformat(session), price=price)
+            for session, price in zip(SESSIONS[: len(values)], values, strict=True)
+        ),
+        source_id="synthetic",
+        dataset_id="synthetic-dataset",
+        snapshot_id="synthetic-snapshot",
+        member=None,
+        input_sha256="a" * 64,
+        price_field="Adj Close",
+        frequency="daily",
+        price_unit="USD",
+        adjustment_semantics="total_return_proxy",
+    )
+
+
+def _always_up(data):
+    from selective_prediction.baseline import AlwaysUpMethod
+    from selective_prediction.interfaces import PredictionRequest
+
+    return AlwaysUpMethod().run(
+        PredictionRequest(
+            data,
+            data.instrument,
+            {
+                "start": data.observations[0].session_date,
+                "end": data.observations[-1].session_date,
+                "calendar": {
+                    "id": "synthetic-exchange",
+                    "version": "1",
+                    "coverage_start": SESSIONS[0],
+                    "coverage_end": "2025-01-09",
+                    "sessions": [*SESSIONS, "2025-01-09"],
+                },
+            },
+        )
+    )
+
+
+@pytest.mark.requirement("SP-038", "SP-039")
+def test_common_method_contract_uses_fixed_score_and_independent_calendar():
+    data = _market_data()
+    batch = _always_up(data)
+    assert batch == _always_up(_market_data((*PRICES[:-1], 80)))
+    assert len(batch.predictions) == len(data.observations)
+    assert batch.predictions[-1].target_end == date(2025, 1, 9)
+    assert all(item.training_cutoff is None for item in batch.predictions)
+    assert all(
+        item.reliability
+        == ReliabilityEstimate("fixed_confidence_score", 1, "fixed_acceptance_score")
+        for item in batch.predictions
+    )
+    assert all(item.status is SelectionStatus.ACCEPTED for item in batch.selections)
+
+
+@pytest.mark.requirement("SP-040")
+def test_strategy_consumes_signals_and_preserves_no_signal_contract():
+    from dataclasses import replace
+
+    from selective_prediction.contracts import ContractValidationError
+    from selective_prediction.daily_strategy import BuyAndHoldStrategy
+
+    data = _market_data()
+    batch = _always_up(data)
+    strategy = BuyAndHoldStrategy(fee_bps=100)
+    results = strategy.run(data, batch)
+    assert results == strategy.run(data)
+    assert all(row.realized_return is None for row in results.results)
+    assert all(row.actual_execution_price is None for row in results.results)
+    assert [row.turnover for row in results.results] == [1, 0, 0, 0, 0]
+    rejected = replace(batch.selections[0], status=SelectionStatus.REJECTED)
+    with pytest.raises(ContractValidationError, match="signal"):
+        strategy.run(
+            data,
+            PredictionBatch(batch.predictions, (rejected, *batch.selections[1:])),
+        )
+    with pytest.raises(ContractValidationError, match="signal"):
+        strategy.run(
+            data, PredictionBatch(batch.predictions[:-1], batch.selections[:-1])
+        )
+
+
+@pytest.mark.requirement("SP-041", "SP-042")
+def test_daily_metrics_insufficient_constant_and_missing_outcomes():
+    from selective_prediction.contracts import (
+        ContractValidationError,
+        StrategyOutcomeBatch,
+    )
+    from selective_prediction.daily_strategy import (
+        BuyAndHoldStrategy,
+        DailyStrategyEvaluator,
+        daily_strategy_outcomes,
+    )
+
+    evaluator = DailyStrategyEvaluator(initial_capital=100)
+    for values, expected_vol in (((100, 100), None), ((100, 100, 100), 0)):
+        data = _market_data(values)
+        results = BuyAndHoldStrategy().run(data, _always_up(data))
+        outcomes = daily_strategy_outcomes(results, data)
+        metrics = {m.name: m.value for m in evaluator.evaluate(results, outcomes).items}
+        assert metrics["annualized_volatility"] == expected_vol
+        assert metrics["mdd"] == 0
+        assert metrics["cagr"] == 0
+        assert metrics["sharpe"] is None
+        assert metrics["calmar"] is None
+        with pytest.raises(ContractValidationError, match="outcomes"):
+            evaluator.evaluate(results, StrategyOutcomeBatch(()))
+
+    data = _market_data((100, 100, 100))
+    results = BuyAndHoldStrategy(fee_bps=100).run(data, _always_up(data))
+    outcomes = daily_strategy_outcomes(results, data)
+    metrics = {m.name: m.value for m in evaluator.evaluate(results, outcomes).items}
+    assert metrics["mdd"] == pytest.approx(-0.01)
+    assert metrics["total_return"] == pytest.approx(-0.01)
+    assert metrics["total_transaction_cost"] == 1
+    assert metrics["annualized_volatility"] == 0
+    assert metrics["sharpe"] is None
