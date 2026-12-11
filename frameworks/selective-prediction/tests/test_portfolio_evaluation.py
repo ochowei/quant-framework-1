@@ -117,6 +117,10 @@ def verify_fixed_metrics(evaluation_inputs, portfolio_metrics):
         mean(returns) / sample_deviation * sqrt(252)
     )
     assert portfolio_metrics.schema_version == 2
+
+
+@then("the declared currency is serialized with the portfolio metrics")
+def verify_metrics_currency(portfolio_metrics):
     assert portfolio_metrics.currency == "USD"
     assert (
         import_module("selective_prediction.contracts").to_primitive(portfolio_metrics)[
