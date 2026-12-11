@@ -345,8 +345,35 @@ def test_short_collateral_and_gross_limit():
     "concurrent long and short requests whose gross exposure exceeds one",
     target_fixture="short_portfolio",
 )
-def concurrent_long_short_requests(threshold_inputs):
-    portfolio, predictions, rules = threshold_inputs
+def concurrent_long_short_requests():
+    api = _api()
+    portfolio = _portfolio(
+        api,
+        opens={"AAA": [100, 100, 100, 100], "BBB": [100, 100, 100, 100]},
+    )
+    predictions = _batch(
+        api,
+        [
+            {"instrument": "AAA", "offset": 0, "direction": 1, "reliability": 0.9},
+            {
+                "instrument": "BBB",
+                "offset": 0,
+                "direction": 0,
+                "reliability": 0.65,
+                "method_id": "method-b",
+            },
+        ],
+    )
+    rules = {
+        "AAA": _rule(api, "AAA", method_id="method-a", up_weight=0.75),
+        "BBB": _rule(
+            api,
+            "BBB",
+            method_id="method-b",
+            up_weight=0.2,
+            down_weight=-0.5,
+        ),
+    }
     return portfolio, predictions, rules
 
 
