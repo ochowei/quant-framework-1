@@ -205,7 +205,7 @@ def closure_alignment_preserves_source_times(aligned_price_during_closure):
 @given("a missing expected session or a price with unknown or future availability")
 def missing_session_or_unavailable_price():
     api = _contracts()
-    closes = (_close(2), _close(4))
+    closes = (_close(2), _close(3), _close(4))
     market = _market(
         "BBB",
         ((_close(2), 200.0, None), (_close(4), 204.0, True)),
@@ -362,10 +362,14 @@ def test_alignment_rejects_unknown_or_date_only_price_availability(unavailable_a
 @pytest.mark.requirement("SP-049")
 def test_alignment_uses_prior_price_when_next_price_is_not_yet_available():
     api = _contracts()
-    future_availability = datetime(2026, 1, 3, 13, tzinfo=UTC)
+    future_availability = datetime(2026, 1, 3, 21, tzinfo=UTC)
     market = _market(
         "BBB",
-        ((_close(2), 200.0, True), (_close(4), 204.0, future_availability)),
+        (
+            (_close(2), 200.0, True),
+            (_close(3), 203.0, future_availability),
+            (_close(4), 204.0, True),
+        ),
     )
     member = _member(
         api,
@@ -373,7 +377,7 @@ def test_alignment_uses_prior_price_when_next_price_is_not_yet_available():
         market,
         oos_start=_close(2),
         oos_end=_close(4),
-        expected_closes=(_close(2), _close(4)),
+        expected_closes=(_close(2), _close(3), _close(4)),
         calendar_id="EXCHANGE-B",
     )
     portfolio = api.PortfolioMarketData(
@@ -382,7 +386,7 @@ def test_alignment_uses_prior_price_when_next_price_is_not_yet_available():
         common_oos_start=_close(2),
         common_oos_end=_close(4),
     )
-    aligned = portfolio.align_price("BBB", datetime(2026, 1, 3, 12, tzinfo=UTC))
+    aligned = portfolio.align_price("BBB", datetime(2026, 1, 3, 20, tzinfo=UTC))
     assert aligned.price == 200.0
     assert aligned.observed_at == _close(2)
 
