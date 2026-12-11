@@ -87,4 +87,5 @@ markers = [
   "SP-051: multi-asset Buy and Hold and allocation policy",
   "SP-052: portfolio position lifecycle and exits",
   "SP-053: daily close-confirmed execution and portfolio accounting",
+  "SP-054: portfolio performance evaluation and calendar annualization",
 ]

@@ -8,7 +8,7 @@ Provide four research-method selective prediction workflows and an Always-Up pre
 
 ## Scope
 
-Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters, equivalence and resumable fold execution criteria. SP-038–SP-044 define the integrated Always-Up / Buy and Hold baseline, session alignment, daily strategy valuation, metrics and execution outputs. SP-045–SP-047 define reusable method-strategy composition, signal compatibility, metric attribution, and adapter boundary isolation. SP-048–SP-050 define multi-asset market data alignment, common out-of-sample evaluation windows, and signed-exposure portfolio contracts. SP-051–SP-053 define multi-asset Buy and Hold, dynamic allocation policies, position lifecycle exits, and daily close-confirmed portfolio accounting. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
+Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters, equivalence and resumable fold execution criteria. SP-038–SP-044 define the integrated Always-Up / Buy and Hold baseline, session alignment, daily strategy valuation, metrics and execution outputs. SP-045–SP-047 define reusable method-strategy composition, signal compatibility, metric attribution, and adapter boundary isolation. SP-048–SP-050 define multi-asset market data alignment, common out-of-sample evaluation windows, and signed-exposure portfolio contracts. SP-051–SP-053 define multi-asset Buy and Hold, dynamic allocation policies, position lifecycle exits, and daily close-confirmed portfolio accounting. SP-054 defines calendar-aware multi-asset portfolio performance evaluation and baseline excess-return comparison. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
 
 The shared capability contracts are:
 
@@ -246,6 +246,10 @@ Common method adapters MUST enforce `information_cutoff <= decision_time`, exclu
 
 Portfolio execution simulation MUST confirm signals and close-based exits at session close `t` and execute trades at the next tradable session `t+1` (preserving explicit execution assumptions, `fee_bps`, `slippage_bps`, short collateral reservation, shared cash, per-instrument positions, turnover, and equity reconciliation). Missing prices or unavailable capital MUST be handled deterministically without look-ahead or silent price fabrication.
 
+### SP-054 — Portfolio performance evaluation and calendar annualization
+
+`PortfolioStrategyEvaluator` MUST implement `PortfolioEvaluator` over `PortfolioResultBatch` and matured `PortfolioOutcomeBatch` (and reusable equity series) without altering prior decisions or relaxing single-asset V1 contracts. It MUST support configurable `trading_days_per_year` (e.g., `252` for equities and `365` for 24/7 crypto), emit `initial_capital`, `final_equity`, `total_return`, `cagr`, `mdd`, `annualized_volatility`, `sharpe`, `calmar`, `session_count`, `trade_count`, `total_turnover`, `total_transaction_cost`, `mean_gross_exposure`, and `mean_net_exposure` attributed via `strategy_id` and `portfolio_id` (`method_id=None`), represent undefined metrics as null, and support compatible baseline excess-return comparison.
+
 ## Acceptance Criteria
 
 - SP-001: Method: pytest — Verify bytes and reject invalid price rows.
@@ -324,6 +328,8 @@ Portfolio execution simulation MUST confirm signals and close-based exits at ses
 - SP-052: Method: gherkin — Trigger take-profit, max-holding horizon, and reversal exit at the next tradable session without immediate reversal.
 - SP-052: Method: pytest — Verify overlapping signals, holding duration caps, take-profit triggers, and reversal-exit position transitions.
 - SP-053: Method: pytest — Reconcile shared cash, per-instrument positions, short collateral, fees/slippage, and next-session execution against hand-calculated equity.
+- SP-054: Method: gherkin — Evaluate multi-asset portfolio equity and baseline excess return with explicit strategy_id and portfolio_id attribution.
+- SP-054: Method: pytest — Verify equity/24-7 annualization, zero-trade null metrics, turnover/fee/exposure summaries, and hand-calculated metrics.
 
 ## Dependencies
 
