@@ -10,7 +10,7 @@ Feature: Multi-asset daily portfolio strategy
   @SP-052 @SP-053
   Scenario: Threshold rules use each instrument's native reliability scale
     Given instruments with separate method-native reliability thresholds
-    When accepted Up signals meet their own thresholds
+    When accepted direction signals meet their own thresholds
     Then requested weights scale proportionally without ranking scores
 
   @SP-053 @SP-055
