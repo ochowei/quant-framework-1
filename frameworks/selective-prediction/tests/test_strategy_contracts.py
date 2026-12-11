@@ -483,6 +483,11 @@ def test_vard_strategy_rejects_incompatible_version_two_signals(
         target_end=target_end,
         prediction_type=prediction_type,
         prediction_value=1 if prediction_type == "binary_direction" else -0.01,
+        diagnostics=(
+            {"class_labels": {"0": "non_up", "1": "up"}}
+            if prediction_type == "binary_direction"
+            else {}
+        ),
         signal_available_at=decision_time - timedelta(seconds=1),
         model_revision="model-r1",
         threshold_revision="threshold-r1",
