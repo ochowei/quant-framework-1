@@ -4,11 +4,11 @@ Spec category: Asset
 
 ## Objective
 
-Provide four research-method selective prediction workflows and an Always-Up prediction baseline over pinned daily prices through shared data, prediction, selection and evaluation contracts, while preserving method-specific algorithms and outputs. Keep investment strategy and strategy evaluation as separate capabilities, including a reusable daily Buy and Hold baseline integrated through the shared prediction and strategy contracts.
+Provide four research-method selective prediction workflows and an Always-Up prediction baseline over pinned daily prices through shared data, prediction, selection and evaluation contracts, while preserving method-specific algorithms and outputs. Keep investment strategy and strategy evaluation separate, including the approved daily multi-asset portfolio data and result contracts within the existing Strategy capability.
 
 ## Scope
 
-Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters, equivalence and resumable fold execution criteria. SP-038–SP-044 define the integrated Always-Up / Buy and Hold baseline, session alignment, daily strategy valuation, metrics and execution outputs. SP-045–SP-047 define backward-compatible prediction/metric schema versions and safe signal composition. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
+The four research workflows and integrated Always-Up baseline continue to accept one instrument with daily observations, verified Snapshot identity and their existing settings and outputs. The approved portfolio capability composes multiple existing `MarketData` values and one existing `PredictionBatch` under a fixed common out-of-sample period; it does not add a fifth prediction method or Repository asset type. Observation dates remain session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define shared capabilities, decision-only contracts, adapters, compatibility, equivalence and resumable folds. SP-038–SP-044 define the integrated baseline. SP-045–SP-047 define versioned prediction/metric schemas and safe signal composition. SP-048–SP-050 define portfolio input, UTC calendar alignment and versioned result contracts. Exploration assumptions do not establish point-in-time availability or executable trading.
 
 The shared capability contracts are:
 
@@ -21,8 +21,8 @@ The shared capability contracts are:
 | I05 Selector | Prediction, optional reliability estimate and method policy | `Selection` | Record the method's acceptance, rejection, abstention or non-candidate decision. |
 | I06 Prediction Output | Predictions and selections | Decision-only `PredictionBatch` | Validate and expose the shared prediction contract without outcomes. |
 | I07 Prediction Evaluation | `PredictionBatch` and mature `OutcomeBatch` | Prediction `Metrics` | Evaluate only linked, mature outcomes with explicit denominators. |
-| I08 Strategy | `MarketData` and optional decision-only predictions/selections | `StrategyResult` | Make investment decisions and record execution/valuation under explicit assumptions. |
-| I09 Strategy Evaluation | `StrategyResult` and matured market outcomes | Strategy `Metrics` | Evaluate realized strategy performance separately from decisions. |
+| I08 Strategy | `MarketData` or `PortfolioMarketData` and optional decision-only predictions/selections | `StrategyResultBatch` or `PortfolioStrategyResultBatch` | Make investment decisions and record execution/valuation under explicit assumptions. |
+| I09 Strategy Evaluation | `StrategyResultBatch` or `PortfolioStrategyResultBatch` and matured outcomes | Strategy `Metrics` | Evaluate realized single-instrument or portfolio performance separately from decisions. |
 
 `SelectivePredictionMethod.run(request)` is the high-level entry point; the request identifies validated `MarketData` or its explicit input reference, instrument and method-specific settings. It coordinates applicable method-specific fitting/training, calibration, prediction and selection and returns a `PredictionBatch`. Always-Up needs no fitting, feature transformation or calibration. Method internals may combine I02–I05 when separation would change research behavior or create an unused abstraction. Strategy has no required prediction input under the common contract; the integrated Always-Up / Buy and Hold baseline MUST use its shared PredictionBatch in the configured research flow.
 
@@ -226,6 +226,26 @@ Each Strategy MUST define and validate its applicable signal compatibility, incl
 
 `Metrics` MUST support schema versions 1 and 2. Version 1 MUST retain its existing field set, values, uniqueness semantics and serialization; historical v1 metric data MUST NOT be migrated or reinterpreted. Version 2 adds `strategy_id` and `portfolio_id` to `Metric`. `method_id` MUST identify a prediction method only and MUST NOT be used in a v2 metric to stand in for a strategy. A v2 strategy metric MUST include `strategy_id`; a v2 portfolio metric MUST include both `strategy_id` and `portfolio_id`. When `method_id` is also present, it MUST retain predictor identity and the metric MUST explicitly be attributable to both identities. A v2 metric with neither predictor nor strategy identity MUST fail validation. V2 metric uniqueness MUST include `strategy_id` and `portfolio_id` alongside the existing metric, method, variant, cohort and window fields.
 
+### SP-048 — Portfolio market data and common out-of-sample period
+
+`PortfolioMarketData` MUST identify a nonempty `portfolio_id` and contain at least two `PortfolioMarketMember` values with distinct instrument IDs. Each member MUST retain its existing `MarketData`, inclusive out-of-sample start/end instants, optional training and validation cutoffs, calendar ID/version and expected UTC session-close instants. Unknown cutoffs MUST remain null and MUST NOT be inferred from session dates or prediction timestamps. Present cutoffs MUST precede the member's out-of-sample start and preserve training-before-validation ordering.
+
+The portfolio MUST declare the exact inclusive intersection of member out-of-sample intervals: common start equals the latest member start and common end equals the earliest member end. Both boundaries MUST be timezone-aware instants normalized to UTC; an empty intersection MUST fail. Each member's expected session-close instants within the common period MUST be unique, ordered and identified by its calendar ID/version. Within the common period, every expected close MUST match exactly one existing `MarketObservation.observed_at`, and every member observation in the common period MUST match a listed expected close. The contract MUST NOT infer exchange closures from missing price rows, alter an instrument's observations, or imply point-in-time validity from calendar identity alone.
+
+Portfolio members MUST declare the same known `MarketData.price_unit` for portfolio arithmetic. The portfolio result currency MUST match that unit. Currency conversion and FX observations are outside this contract; unknown or mixed units MUST fail portfolio strategy evaluation rather than be inferred or combined.
+
+### SP-049 — Portfolio prices aligned as of decision time
+
+Portfolio price alignment MUST accept an aware decision timestamp normalized to UTC and use only a member observation whose aware `observed_at` and aware `available_at` are both no later than that decision instant. Unknown or date-only availability MUST remain unusable for timestamp alignment; alignment MUST NOT infer availability from `session_date`, `observed_at`, a cutoff or a calendar. For a known closure or a session whose current price is not yet available, alignment MAY return the latest earlier price that was actually available by the decision time and MUST retain its original timestamps so its age is explicit. A missing expected session MUST fail portfolio construction; no future price may fill it. If no prior price is provably available, alignment MUST fail instead of fabricating a value.
+
+When a `PredictionBatch` is used with portfolio data, every prediction instrument MUST belong to the portfolio and its decision instant MUST lie within the declared common period. Prediction IDs remain batch-unique, and input/output association MUST use both instrument and prediction ID. Existing selection status, method-native reliability and v2 availability checks remain in force; no cross-method or cross-instrument reliability ranking is permitted.
+
+### SP-050 — Versioned portfolio strategy result
+
+`PortfolioStrategyResultBatch` MUST have schema version 1, a nonempty `portfolio_id`, a nonempty `strategy_id`, the portfolio members' common declared price unit as its currency and one or more uniquely identified portfolio results. Each result MUST identify an aware UTC decision time, positive NAV, free cash, restricted short collateral, gross exposure and net exposure. Its positions MUST identify the instrument and position, optional executed trade, signed finite target weight and signed finite actual weight, all measured as fractions of NAV. Position instruments and IDs MUST be unique within a result.
+
+Gross exposure MUST equal the sum of absolute actual weights; net exposure MUST equal their signed sum. Target and actual gross exposures MUST NOT exceed the batch's declared limit, which MUST be positive and at most 100%. Free cash and restricted collateral MUST be nonnegative. Restricted short collateral MUST equal 100% of short notional and MUST NOT be treated as available for long exposure. NAV MUST equal free cash plus restricted collateral plus signed position market values derived from actual weights and NAV, within `abs(candidate - reference) <= 1e-8 + 1e-6 * abs(reference)`. The existing single-instrument `StrategyResultBatch` v1 fields, 0–1 exposure constraint and serialization MUST remain unchanged.
+
 ## Acceptance Criteria
 
 - SP-001: Method: pytest — Verify bytes and reject invalid price rows.
@@ -294,6 +314,11 @@ Each Strategy MUST define and validate its applicable signal compatibility, incl
 - SP-046: Method: gherkin — Compose one Strategy with two distinct, compatible v2 method batches; reject unknown/future availability and incompatible signals while retaining the no-signal path.
 - SP-046: Method: pytest — Check compatibility by instrument, method/variant constraints, prediction encoding, horizon, selection status and native reliability use; verify unavailable signals never become sell actions.
 - SP-047: Method: pytest — Validate schema v2 identity requirements and uniqueness, separate strategy/portfolio attribution from method identity, and retain exact v1 Metrics serialization.
+- SP-048: Method: pytest — Validate distinct instruments, exact inclusive OOS intersection, UTC normalization, cutoff ordering, calendar identities, complete expected sessions and one known shared price unit while preserving existing MarketData values.
+- SP-048: Method: gherkin — Compose different market calendars over their fixed common OOS intersection without extending or selecting favorable subperiods.
+- SP-049: Method: pytest — Reject missing expected sessions, unknown/future price availability and invalid prediction instruments; use only the latest price available by decision time across known closures and preserve source times.
+- SP-049: Method: gherkin — Perturb later observations and verify an earlier portfolio price alignment is unchanged.
+- SP-050: Method: pytest — Validate v1 portfolio result identity, signed weights, exposure arithmetic, cash/NAV consistency, short collateral, uniqueness and no-leverage limits while retaining exact single-instrument v1 compatibility.
 
 ## Dependencies
 
@@ -301,4 +326,4 @@ Daily prices, pinned environment, applicable versioned trading calendar for the 
 
 ## Non-goals
 
-A general portfolio simulator, separate Buy and Hold pipeline, cross-method score calibration, forced internal algorithm interchangeability, changes to the four research algorithms or legacy VARD monthly semantics, and a formal PIT determination by the executable.
+A general-purpose portfolio simulator beyond the approved daily research scope, portfolio FX conversion, a separate Buy and Hold pipeline, cross-method score calibration, forced internal algorithm interchangeability, changes to the four research algorithms or legacy VARD monthly semantics, and a formal PIT determination by the executable.
