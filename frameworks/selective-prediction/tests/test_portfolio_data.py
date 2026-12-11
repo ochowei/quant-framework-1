@@ -164,15 +164,20 @@ def _portfolio(*, second_member_prices=None, second_expected=None, second_unit="
     )
 
 
-@given("portfolio members with distinct instruments, calendars and OOS intervals")
+@given(
+    "portfolio members with distinct instruments, calendars and OOS intervals",
+    target_fixture="portfolio_members",
+)
 def portfolio_members_with_distinct_calendars():
     _contracts()
     return _portfolio()
 
 
-@when("their portfolio market data is constructed")
-def constructed_portfolio(portfolio_members_with_distinct_calendars):
-    return portfolio_members_with_distinct_calendars
+@when(
+    "their portfolio market data is constructed", target_fixture="constructed_portfolio"
+)
+def constructed_portfolio(portfolio_members):
+    return portfolio_members
 
 
 @then("the common period is the exact UTC intersection and all member units agree")
@@ -183,26 +188,33 @@ def exact_common_period_and_currency(constructed_portfolio):
     assert constructed_portfolio.members[0].market_data.price_unit == "USD"
 
 
-@given("member observations with aware observation and availability timestamps")
+@given(
+    "member observations with aware observation and availability timestamps",
+    target_fixture="member_observations",
+)
 def member_observations_with_known_closure():
     return _portfolio()
 
 
-@when("portfolio prices are aligned at a decision instant during a known closure")
-def aligned_price_during_closure(member_observations_with_known_closure):
-    return member_observations_with_known_closure.align_price(
-        "BBB", datetime(2026, 1, 3, 12, tzinfo=UTC)
-    )
+@when(
+    "portfolio prices are aligned at a decision instant during a known closure",
+    target_fixture="aligned_price",
+)
+def aligned_price_during_closure(member_observations):
+    return member_observations.align_price("BBB", datetime(2026, 1, 3, 12, tzinfo=UTC))
 
 
 @then("the last available price and its original timestamps are retained")
-def closure_alignment_preserves_source_times(aligned_price_during_closure):
-    assert aligned_price_during_closure.price == 200.0
-    assert aligned_price_during_closure.observed_at == _close(2)
-    assert aligned_price_during_closure.available_at == _close(2) + timedelta(minutes=5)
+def closure_alignment_preserves_source_times(aligned_price):
+    assert aligned_price.price == 200.0
+    assert aligned_price.observed_at == _close(2)
+    assert aligned_price.available_at == _close(2) + timedelta(minutes=5)
 
 
-@given("a missing expected session or a price with unknown or future availability")
+@given(
+    "a missing expected session or a price with unknown or future availability",
+    target_fixture="missing_session_input",
+)
 def missing_session_or_unavailable_price():
     api = _contracts()
     closes = (_close(2), _close(3), _close(4))
@@ -222,9 +234,12 @@ def missing_session_or_unavailable_price():
     return api, member
 
 
-@when("portfolio market data is constructed or aligned")
-def invalid_missing_or_unavailable_price(missing_session_or_unavailable_price):
-    api, member = missing_session_or_unavailable_price
+@when(
+    "portfolio market data is constructed or aligned",
+    target_fixture="invalid_portfolio_construction",
+)
+def invalid_missing_or_unavailable_price(missing_session_input):
+    api, member = missing_session_input
     with pytest.raises(api.ContractValidationError):
         return api.PortfolioMarketData(
             portfolio_id="portfolio-1",
@@ -235,18 +250,24 @@ def invalid_missing_or_unavailable_price(missing_session_or_unavailable_price):
 
 
 @then("validation fails without filling the price from a later observation")
-def missing_or_unavailable_failure(invalid_missing_or_unavailable_price):
-    assert invalid_missing_or_unavailable_price is None
+def missing_or_unavailable_failure(invalid_portfolio_construction):
+    assert invalid_portfolio_construction is None
 
 
-@given("portfolio observations with explicit availability timestamps")
+@given(
+    "portfolio observations with explicit availability timestamps",
+    target_fixture="portfolio_observations",
+)
 def portfolio_with_explicit_availability():
     return _portfolio()
 
 
-@when("an observation after the decision instant is changed")
-def earlier_alignment_and_perturbed_alignment(portfolio_with_explicit_availability):
-    original = portfolio_with_explicit_availability
+@when(
+    "an observation after the decision instant is changed",
+    target_fixture="alignment_comparison",
+)
+def earlier_alignment_and_perturbed_alignment(portfolio_observations):
+    original = portfolio_observations
     decision_time = datetime(2026, 1, 3, 12, tzinfo=UTC)
     before = original.align_price("BBB", decision_time)
     changed = _portfolio(
@@ -256,12 +277,15 @@ def earlier_alignment_and_perturbed_alignment(portfolio_with_explicit_availabili
 
 
 @then("the earlier aligned price and source timestamps remain identical")
-def earlier_alignment_unchanged(earlier_alignment_and_perturbed_alignment):
-    before, after = earlier_alignment_and_perturbed_alignment
+def earlier_alignment_unchanged(alignment_comparison):
+    before, after = alignment_comparison
     assert before == after
 
 
-@given("signed positions with fully reserved short collateral")
+@given(
+    "signed positions with fully reserved short collateral",
+    target_fixture="signed_positions",
+)
 def signed_positions_and_full_short_collateral():
     api = _contracts()
     return api, _signed_portfolio_result(api)
@@ -295,9 +319,12 @@ def _signed_portfolio_result(api):
     return result
 
 
-@when("a version one portfolio strategy result is validated")
-def valid_portfolio_result(signed_positions_and_full_short_collateral):
-    api, result = signed_positions_and_full_short_collateral
+@when(
+    "a version one portfolio strategy result is validated",
+    target_fixture="valid_portfolio_result",
+)
+def valid_portfolio_result(signed_positions):
+    api, result = signed_positions
     return api.PortfolioStrategyResultBatch(
         portfolio_id="portfolio-1",
         strategy_id="test-strategy",
@@ -407,6 +434,7 @@ def test_portfolio_predictions_must_match_member_and_common_period():
         target_end=date(2026, 1, 4),
         prediction_type="binary_direction",
         prediction_value=1,
+        diagnostics={"class_labels": {"0": "non_up", "1": "up"}},
     )
     batch = api.PredictionBatch(
         predictions=(prediction,),
@@ -430,17 +458,17 @@ def test_portfolio_result_rejects_leverage_or_inconsistent_nav():
             results=(result,),
         )
 
-    bad_result = api.PortfolioStrategyResult(
-        result_id=result.result_id,
-        decision_time=result.decision_time,
-        nav=result.nav,
-        free_cash=result.free_cash + 1.0,
-        restricted_short_collateral=result.restricted_short_collateral,
-        gross_exposure=result.gross_exposure,
-        net_exposure=result.net_exposure,
-        positions=result.positions,
-    )
     with pytest.raises(api.ContractValidationError):
+        bad_result = api.PortfolioStrategyResult(
+            result_id=result.result_id,
+            decision_time=result.decision_time,
+            nav=result.nav,
+            free_cash=result.free_cash + 1.0,
+            restricted_short_collateral=result.restricted_short_collateral,
+            gross_exposure=result.gross_exposure,
+            net_exposure=result.net_exposure,
+            positions=result.positions,
+        )
         api.PortfolioStrategyResultBatch(
             portfolio_id="portfolio-1",
             strategy_id="test-strategy",
