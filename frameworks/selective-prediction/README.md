@@ -1,6 +1,6 @@
 # Selective Prediction Framework 0.1.0
 
-Run daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), selective HMM methods from El-Yaniv and Pidan (2011), and the Chronos Two-Stage reliability method in an independent CPython 3.13.5 environment. The input adapter checks registered price bytes. Legacy method functions retain their feature generation, fitting, and selection behavior; the shared method adapters expose decision-only `PredictionBatch` values to the common evaluator. Realized values use separate, maturity-checked Outcome records.
+Run the deterministic Always-Up / daily Buy and Hold baseline, daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), selective HMM methods from El-Yaniv and Pidan (2011), and the Chronos Two-Stage reliability method in an independent CPython 3.13.5 environment. The input adapter checks registered price bytes. Legacy method functions retain their feature generation, fitting, and selection behavior; the shared method adapters expose decision-only `PredictionBatch` values to the common evaluator. Realized values use separate, maturity-checked Outcome records.
 
 ## Shared contracts
 
@@ -12,16 +12,17 @@ The independent `Strategy` contract accepts `MarketData` and optional decision s
 
 ## Supported methods
 
-All four workflows consume daily price observations from a registered Snapshot. Prediction horizons and implementation fidelity differ:
+All four research workflows and the Always-Up baseline consume daily price observations from a registered Snapshot. Prediction horizons and implementation fidelity differ:
 
 | Method / CLI | Research reference | Input frequency | Prediction horizon | Implementation and fidelity |
 | --- | --- | --- | --- | --- |
+| Always-Up (`always-up`) | Deterministic prediction and investment baseline, not a paper reproduction | Daily | Next session | Fixed Up, score 1.0 and all accepted; integrated daily Buy and Hold. |
 | Confidence-Based Selection (`confidence`) | [Confidence-Based Selection](https://doi.org/10.1007/978-3-030-37838-7_9) | Daily | Next session | Walk-forward selection among logistic regression, RBF SVC, random forest and extra trees with historical confidence calibration; reconstruction with incomplete original settings and universe. |
 | Variance-Adaptive Risk Defense (`vard`) | [Selective Index Timing via Probabilistic Gradient Boosting](https://doi.org/10.2139/ssrn.6836098) | Daily | Approximately one calendar month; monthly decisions | CatBoost uncertainty estimates and historical variance ranks; approximation using reconstructed features, settings and a different KOSPI 200 source. |
 | Selective HMM (`shmm`) | [Selective Prediction of Financial Trends with Hidden Markov Models (2011)](https://proceedings.neurips.cc/paper/2011/file/dd458505749b2941217ddd59394240e8-Paper.pdf) | Daily | Next session | Naive, RLI, RR Original, RR Approximation and ambiguity baseline; causal forward filtering differs from the paper's test-time inference. |
 | Chronos Two-Stage (`two-stage`) | [A two-stage learning architecture for reliable financial time series forecasting (2026)](https://doi.org/10.1016/j.neucom.2026.134703) | Daily | Seven observations ahead | Public pretrained Chronos T5-Tiny and three CNN–Transformer reliability variants; differs from the original fine-tuned T5-Large and training data. |
 
-These are implemented research workflows, not four exact paper reproductions. The existing data availability and methodological limitations below apply; implementation alone does not establish formal point-in-time validity or investment performance.
+The four research methods are not four exact paper reproductions; Always-Up is a non-trained comparison baseline. The existing data availability and methodological limitations below apply; implementation alone does not establish formal point-in-time validity or investment performance.
 
 ## Run
 
@@ -43,6 +44,42 @@ uv run --locked selective-prediction vard \
 ```
 
 The CSV requires ascending unique ISO session dates and a finite, positive price column. Confidence, VARD and sHMM write `predictions.csv`, `evaluation.json`, `run.json`, and VARD also writes `strategy.csv`. Two-Stage outputs are described below. Use a fresh output directory per execution. A decision date represents the exchange-local session close under the exploration timing assumption. `target_start` is the price anchor. The realized target end and actual return are blank until available. For VARD, start/end select **calendar months**, with the preceding month-end close as the signal price.
+
+## Always-Up / Buy and Hold baseline
+
+The existing CLI composes the shared prediction, selection, outcome, Strategy and
+evaluation contracts. The fixed confidence score of 1.0 is an unconditional
+acceptance score, not a calibrated probability. Flat total-return proxy moves
+are Non-Up; the last immature prediction is excluded from mature denominators.
+The strategy buys once at the first close under a precommitted exploration
+assumption, holds full exposure, and marks to market without selling. Adj Close
+is a total-return proxy, not an actual fill price. No separate dividends, tax,
+slippage, leverage or cash yield are modeled.
+
+Provide a separately sourced versioned calendar JSON containing `id`, `version`,
+`coverage_start`, `coverage_end`, and ordered ISO date `sessions` (include the
+next scheduled session when known), and its SHA-256. Do not infer the calendar
+from future price observations. Supply declared currency, dataset and price
+semantics. Example from the framework directory:
+
+```sh
+data=../../datasets/market-data-daily
+uv run --locked selective-prediction always-up \\
+  --prices "$data/files/yahoo-finance-20261208/etfs/SPY.csv" \\
+  --manifest "$data/snapshots/yahoo-finance-20261208.yaml" --member etfs/SPY.csv \\
+  --dataset-id market-data-daily --instrument SPY --price-column 'Adj Close' \\
+  --price-unit USD --adjustment-semantics total_return_proxy --currency USD \\
+  --calendar /path/to/versioned-calendar.json --calendar-sha256 "$calendar_sha" \\
+  --start 2012-01-03 --end 2025-12-31 --initial-capital 100000 --fee-bps 0 \\
+  --output ../../outputs/local/selective-prediction/always-up-spy
+```
+
+Outputs: decision-only `predictions.csv`, separate `outcomes.csv`, daily
+`equity.csv`, `evaluation.json` (prediction and strategy metrics), and
+`run.json` (configuration and provenance). See SP-038–044 for the authoritative
+contracts. The fee is a fraction of initial capital; the first daily return is
+null. This is a daily total-return approximation, not a verified execution or
+formal PIT result. Legacy VARD monthly Buy and Hold is unchanged.
 
 ## Chronos Two-Stage
 

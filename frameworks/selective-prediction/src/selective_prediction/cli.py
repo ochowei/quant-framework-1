@@ -21,12 +21,21 @@ from .vard import VardSettings, vard
 
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("method", choices=["confidence", "vard", "shmm", "two-stage"])
+    cli.add_argument("method", choices=["confidence", "vard", "shmm", "two-stage", "always-up"])
     cli.add_argument("--prices", type=Path, required=True)
     cli.add_argument("--manifest", type=Path, required=True)
     cli.add_argument("--member")
     cli.add_argument("--instrument", required=True)
     cli.add_argument("--price-column", default="Close")
+    cli.add_argument("--dataset-id")
+    cli.add_argument("--calendar", type=Path)
+    cli.add_argument("--calendar-sha256")
+    cli.add_argument("--price-unit")
+    cli.add_argument("--adjustment-semantics")
+    cli.add_argument("--initial-capital", type=float, default=100000)
+    cli.add_argument("--currency", default="USD")
+    cli.add_argument("--fee-bps", type=float, default=0)
+    cli.add_argument("--risk-free-rate", type=float, default=0)
     cli.add_argument("--start", type=date.fromisoformat)
     cli.add_argument("--end", type=date.fromisoformat)
     cli.add_argument("--output", type=Path, required=True)
@@ -157,6 +166,14 @@ def main():
             for name in ("predictions.csv", "evaluation.json", "run.json")
         ):
             cli.error("Batched sHMM output is already finalized")
+    if args.method == "always-up":
+        from .baseline import run_baseline
+
+        try:
+            run_baseline(args, command=sys.argv)
+        except (KeyError, TypeError, ValueError, OSError, OverflowError) as error:
+            cli.error(str(error))
+        return
     close, provenance = load_prices(
         args.prices, args.manifest, args.price_column, args.member
     )

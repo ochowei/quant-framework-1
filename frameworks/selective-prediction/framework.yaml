@@ -1,6 +1,6 @@
 id: selective-prediction
 version: '0.1.0'
-description: Unified MarketData, prediction, outcome, evaluation, and VARD strategy contracts for confidence selection, VARD, sHMM, and Chronos Two-Stage.
+description: Unified prediction and strategy contracts for four research methods and the integrated Always-Up / daily Buy and Hold baseline.
 entrypoint: uv run --locked selective-prediction
 datasets:
   - id: market-data-daily

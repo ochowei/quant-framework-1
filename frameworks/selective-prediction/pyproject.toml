@@ -71,4 +71,11 @@ markers = [
   "SP-035: method identity and dependency behavior",
   "SP-036: compatibility equivalence behavior",
   "SP-037: resumable sHMM fold batch behavior",
+  "SP-038: integrated Always-Up baseline",
+  "SP-039: daily sessions and independent outcomes",
+  "SP-040: daily Buy and Hold decisions",
+  "SP-041: daily return and valuation",
+  "SP-042: daily strategy metrics",
+  "SP-043: baseline prediction metrics",
+  "SP-044: baseline execution and evidence",
 ]
