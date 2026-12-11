@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 from pytest_bdd import given, scenario, then, when
-
 from selective_prediction.contracts import (
     Outcome,
     OutcomeBatch,

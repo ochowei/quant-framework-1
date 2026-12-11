@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import statistics
 from datetime import date
+from itertools import pairwise
 
 from .contracts import (
     ContractValidationError,
@@ -76,7 +77,7 @@ class BuyAndHoldStrategy(Strategy):
                 signals[session] = item
             if set(signals) != set(dates):
                 raise ContractValidationError("missing or unexpected baseline signals")
-            for current, following in zip(dates[:-1], dates[1:], strict=True):
+            for current, following in pairwise(dates):
                 if signals[current].target_end != following:
                     raise ContractValidationError("baseline signal horizon mismatch")
 

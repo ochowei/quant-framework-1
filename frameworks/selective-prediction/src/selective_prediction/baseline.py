@@ -10,6 +10,7 @@ import math
 import platform
 from dataclasses import asdict
 from datetime import date
+from itertools import pairwise
 
 import yaml
 
@@ -71,7 +72,7 @@ class AlwaysUpMethod(SelectivePredictionMethod):
             raise ContractValidationError("missing or unexpected trading session")
         if request.decision_times and request.decision_times != expected:
             raise ContractValidationError("decision times differ from calendar")
-        following = dict(zip(sessions[:-1], sessions[1:], strict=True))
+        following = dict(pairwise(sessions))
         predictions = tuple(
             Prediction(
                 prediction_id=f"always_up:{data.instrument}:{session}",
