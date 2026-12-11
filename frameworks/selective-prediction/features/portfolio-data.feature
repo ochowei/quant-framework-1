@@ -30,3 +30,9 @@ Feature: Multi-asset portfolio data and result contracts
     Given signed positions with fully reserved short collateral
     When a version one portfolio strategy result is validated
     Then gross and net exposure and NAV reconcile within the declared tolerance
+
+  @SP-053
+  Scenario: Exposure validation tolerates only floating-point roundoff
+    Given portfolio results just above the exposure cap
+    When the result contract validates them
+    Then roundoff within 1e-8 passes and a larger excess is rejected

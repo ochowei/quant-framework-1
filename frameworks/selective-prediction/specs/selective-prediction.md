@@ -260,7 +260,7 @@ A configurable signal rule MUST bind one instrument to an exact `method_id`, `va
 
 ### SP-053 — Deterministic position and exposure limits
 
-Portfolio strategy settings MUST support a positive gross exposure limit no greater than 100% and a per-instrument exposure limit. Requested positions above a per-instrument cap MUST be clipped to that cap; when combined requested positions exceed the gross limit or available capital, the eligible requests MUST be scaled proportionally and deterministically without ranking reliability. Long exposure MUST be funded by free cash; restricted short collateral and short proceeds MUST NOT fund long positions. The strategy MUST maintain nonnegative free cash, fully reserve short collateral equal to short notional, and reject or scale orders that would exceed the limits. Reversal signals MUST close an existing position at the next scheduled Open; they MUST NOT open the opposite position at that same Open.
+Portfolio strategy settings MUST support a positive gross exposure limit no greater than 100% and a per-instrument exposure limit. Requested positions above a per-instrument cap MUST be clipped to that cap; when combined requested positions exceed the gross limit or available capital, the eligible requests MUST be scaled proportionally and deterministically without ranking reliability. Long exposure MUST be funded by free cash; restricted short collateral and short proceeds MUST NOT fund long positions. The strategy MUST maintain nonnegative free cash, fully reserve short collateral equal to short notional, and reject or scale orders that would exceed the limits. Exposure-limit comparisons MUST allow at most an absolute tolerance of `1e-8` for floating-point rounding; a larger excess MUST fail validation. Reversal signals MUST close an existing position at the next scheduled Open; they MUST NOT open the opposite position at that same Open.
 
 ### SP-054 — Daily execution, holding and explicit costs
 
@@ -365,7 +365,7 @@ The integrated acceptance MUST reuse a byte-verified historical dataset, an avai
 - SP-051: Method: gherkin — Reject an unavailable next Open without substituting Close or a later session's Open.
 - SP-052: Method: gherkin — Verify equal/configured initial Buy and Hold weights with no rebalancing and method-native per-instrument threshold signals.
 - SP-052: Method: pytest — Reject future/unknown signal availability and incompatible rules; ensure rejected, abstained and below-threshold signals never close a position.
-- SP-053: Method: pytest — Independently check per-instrument caps, deterministic proportional scaling, cash limits, short collateral and no immediate reversal.
+- SP-053: Method: pytest — Independently check per-instrument caps, deterministic proportional scaling, cash limits, short collateral, `1e-8` roundoff handling and no immediate reversal.
 - SP-054: Method: gherkin — Execute close-confirmed exits at the next available Open, including gaps, holding limits and zero-default costs.
 - SP-055: Method: pytest — Reconcile signed quantity, mark timestamps, trades, turnover, fees, collateral and NAV for fixed portfolio ledgers.
 - SP-056: Method: pytest — Independently calculate portfolio NAV returns, total return, CAGR, MDD, costs, turnover and exposure metrics.
