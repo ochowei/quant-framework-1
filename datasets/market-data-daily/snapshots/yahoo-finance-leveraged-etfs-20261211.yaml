@@ -1,0 +1,35 @@
+id: yahoo-finance-leveraged-etfs-20261211
+dataset_version: '1.2'
+source_id: yahoo-finance
+acquired_at: '2026-12-11T07:12:26+00:00'
+coverage:
+  start: '2006-06-21'
+  end: '2026-12-10'
+sha256: 8405aff644f5a7d4cf457fc1f2e69ee01560ee17f7ca4f956f03e2e958a248ea
+hash_scope: manifest
+validation:
+  integrity: passed
+  point_in_time: unverified
+validation_evidence: >-
+  Retrieved TQQQ, QLD, UPRO and SSO from Yahoo Finance with yfinance 1.8.0 using
+  history(period='max', interval='1d', auto_adjust=False, actions=True,
+  repair=False) at 2026-12-11T07:12:26Z. Coverage ends on the latest completed
+  US trading session at acquisition, 2026-12-10. Compared every returned date
+  with the NYSE session calendar from each instrument's first returned session
+  through coverage end; no missing sessions or non-session dates were found.
+  Verified exact CSV headers, nonempty numeric fields, strictly increasing
+  unique dates, positive OHLC and Adj Close, OHLC ordering, nonnegative integer
+  Volume, and nonnegative Dividends and Stock Splits. Dividend and split action
+  values are retained from Yahoo Finance. Yahoo's historical split-adjustment
+  convention applies to OHLC with auto_adjust=False; this is not represented as
+  fully unadjusted raw price history. Historical point-in-time availability
+  and revision behavior are not established and remain unverified.
+members:
+  - path: etfs/QLD.csv
+    sha256: 79823885056731c03b2a84f34ea1a6c0d7dca8bb0666e8d6c474d965b732a1ce
+  - path: etfs/SSO.csv
+    sha256: bce319290440f3e09f94a98fb060389060289e6a6858a1dfd066726cb64549c0
+  - path: etfs/TQQQ.csv
+    sha256: 0f0e20b6a6c912de231cfc2e48f745520ac431a67af03a14d8be144f2e491755
+  - path: etfs/UPRO.csv
+    sha256: a050c3583c307d08c8c19f7354ec10ad54225b1163188a33b1d37269f55d22dc
