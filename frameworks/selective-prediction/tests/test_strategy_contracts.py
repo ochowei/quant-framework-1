@@ -444,3 +444,59 @@ def test_vard_strategy_rejects_future_version_two_availability():
     )
     with pytest.raises(ContractValidationError, match="signal_available_at"):
         VardAllocationStrategy().run(data, batch)
+
+
+@pytest.mark.requirement("SP-046")
+@pytest.mark.parametrize(
+    ("method_id", "variant_id", "instrument", "prediction_type", "target_end"),
+    [
+        ("confidence", "A", "XYZ", "expected_return", date(2026, 2, 27)),
+        ("vard", "AB", "XYZ", "expected_return", date(2026, 2, 27)),
+        ("vard", "A", "OTHER", "expected_return", date(2026, 2, 27)),
+        ("vard", "A", "XYZ", "binary_direction", date(2026, 2, 27)),
+        ("vard", "A", "XYZ", "expected_return", date(2026, 3, 31)),
+    ],
+)
+def test_vard_strategy_rejects_incompatible_version_two_signals(
+    method_id, variant_id, instrument, prediction_type, target_end
+):
+    from selective_prediction.contracts import (
+        ContractValidationError,
+        Prediction,
+        PredictionBatch,
+        Selection,
+        SelectionStatus,
+    )
+    from selective_prediction.strategy import VardAllocationStrategy
+
+    data = _market_data()
+    decision_time = datetime(2026, 1, 30, 21, 0, tzinfo=UTC)
+    prediction = Prediction(
+        prediction_id="incompatible:v2:vard",
+        instrument=instrument,
+        method_id=method_id,
+        variant_id=variant_id,
+        decision_time=decision_time,
+        information_cutoff=decision_time - timedelta(minutes=5),
+        training_cutoff=decision_time - timedelta(days=1),
+        target_start=date(2026, 1, 30),
+        target_end=target_end,
+        prediction_type=prediction_type,
+        prediction_value=-0.01,
+        signal_available_at=decision_time - timedelta(seconds=1),
+        model_revision="model-r1",
+        threshold_revision="threshold-r1",
+    )
+    batch = PredictionBatch(
+        predictions=(prediction,),
+        selections=(
+            Selection(
+                prediction_id=prediction.prediction_id,
+                status=SelectionStatus.ACCEPTED,
+                reason="selected",
+            ),
+        ),
+        schema_version=2,
+    )
+    with pytest.raises(ContractValidationError, match="incompatible VARD signal"):
+        VardAllocationStrategy().run(data, batch)
