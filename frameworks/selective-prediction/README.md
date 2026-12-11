@@ -10,6 +10,10 @@ Run the deterministic Always-Up / daily Buy and Hold baseline, daily confidence-
 
 The independent `Strategy` contract accepts `MarketData` and optional decision signals. `VardAllocationStrategy` exposes Buy and Hold, Static 60%, MA120, and VARD A–D through `StrategyResult`; `VardStrategyEvaluator` consumes separate matured market outcomes. It preserves the initial full exposure, 60% defense exposure, 10 bps turnover cost, zero cash return, and monthly CAGR/MDD/Sharpe conventions. The legacy CLI and `strategy.csv` schema remain supported. Execution is still modeled at the decision close, and actual tradability is unverified.
 
+## Multi-asset portfolio & composition
+
+`compose_strategy`, `SignalCompatibility`, and `SignalFollowingStrategy` (`selective_prediction.composition`) connect any compatible `SelectivePredictionMethod` to a `Strategy` with explicit `information_cutoff`, `available_at`, `SelectionStatus`, and `prediction_type` validation. `MultiAssetMarketData`, `CommonEvaluationWindow`, `PortfolioResultBatch`, and `PortfolioOutcomeBatch` (`selective_prediction.portfolio_data` and `contracts`) support aligned multi-asset sessions, pre-committed common out-of-sample cutoffs, and signed portfolio weights without relaxing V1 single-asset `StrategyResult` bounds. `MultiAssetBuyAndHoldStrategy`, `SignalPortfolioStrategy`, and `PortfolioStrategyEvaluator` (`portfolio_strategy` and `portfolio_evaluation`) provide close-confirmed next-session execution, deterministic capital competition, take-profit/holding-cap/reversal exits, short exposure accounting, and calendar-aware (`252`/`365`) metrics attributed by `strategy_id` and `portfolio_id`.
+
 ## Supported methods
 
 All four research workflows and the Always-Up baseline consume daily price observations from a registered Snapshot. Prediction horizons and implementation fidelity differ:
