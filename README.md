@@ -17,7 +17,7 @@ Minimal quantitative research repository for reusable frameworks, datasets, libr
 
 Research notes and long-form reports may live outside Git. The repository retains the information needed to reproduce formal research. Preserve actual snapshots and results with SHA-256 verification; no specific storage platform or location metadata is required. Keep private storage identifiers outside Git. See [AGENTS.md](AGENTS.md) for development and research conventions.
 
-Under the current specification-driven contract, the [architecture specification](specs/architecture.md), [specification standard](specs/specification-standard.md) and domain Specs govern the repository. Use [AGENTS.md](AGENTS.md) for operation and the [contract index](docs/asset-contract.md) for navigation.
+Under the current specification-driven contract, the [architecture specification](specs/architecture.md), [specification standard](specs/specification-standard.md) and domain Specs govern the repository. Use [AGENTS.md](AGENTS.md) for operation, the [contract index](docs/asset-contract.md) for navigation and the non-normative [Glossary](docs/glossary.md) for terminology.
 
 ## Setup
 

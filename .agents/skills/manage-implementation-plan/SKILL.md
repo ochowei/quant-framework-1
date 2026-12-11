@@ -279,6 +279,8 @@ Acceptance Criteria：3–7 項。Deliverables：1–5 項。
 
 新增或調整計畫時，先確認目標與全域範圍，再更新受影響階段的 Objective、Scope、Constraints、Out of Scope、Acceptance Criteria、Deliverables。
 
+計畫優先採用現行正式名詞；新名詞或尚未核准的語意須明確標為 Planned／OPEN，並把計畫或候選 Spec 標為設計來源，不視為規範權威。於相應階段結案時同步受影響的 Glossary 條目；不得重寫歷史執行紀錄。
+
 檢查階段相依與完成條件，再同步總覽摘要。
 
 實作後將 PR、Commit、CI、測試及未解決事項寫入執行紀錄。
