@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 from pytest_bdd import given, scenario, then, when
-
 from selective_prediction.baseline import AlwaysUpMethod
 from selective_prediction.contracts import (
     ContractValidationError,
@@ -81,7 +80,7 @@ def _sample_calendar() -> dict:
 
 
 def _composition_api():
-    import selective_prediction.composition as composition
+    from selective_prediction import composition
 
     return composition
 
@@ -366,7 +365,10 @@ def test_metric_attribution_and_v1_compatibility():
 def test_adapter_availability_boundary_and_two_stage_isolation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from selective_prediction.adapters import TwoStageMethod, filter_available_market_data
+    from selective_prediction.adapters import (
+        TwoStageMethod,
+        filter_available_market_data,
+    )
 
     market_data = _sample_market_data(with_future_availability=True)
     filtered = filter_available_market_data(market_data, cutoff=date(2026, 1, 6))
