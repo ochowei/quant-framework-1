@@ -8,7 +8,7 @@ Provide four research-method selective prediction workflows and an Always-Up pre
 
 ## Scope
 
-Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters, equivalence and resumable fold execution criteria. SP-038–SP-044 define the integrated Always-Up / Buy and Hold baseline, session alignment, daily strategy valuation, metrics and execution outputs. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
+Each workflow accepts one instrument and daily price observations with a source manifest and verified input member digest, method-specific configuration or evaluation dates, and an output directory. Observation dates are session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define the shared capability boundaries, decision-only prediction contracts, separate outcomes, explicit metric denominators, strategy boundaries, compatibility, method adapters, equivalence and resumable fold execution criteria. SP-038–SP-044 define the integrated Always-Up / Buy and Hold baseline, session alignment, daily strategy valuation, metrics and execution outputs. SP-045–SP-047 define reusable method-strategy composition, signal compatibility, metric attribution, and adapter boundary isolation. The nine capabilities are logical responsibilities; methods may compose tightly coupled internals and are not required to provide interchangeable algorithms. Exploration assumes closing prices are available after the recorded session. Availability requires independent evidence for formal research.
 
 The shared capability contracts are:
 
@@ -210,6 +210,18 @@ SharedPredictionEvaluator MUST evaluate Always-Up using its binary non-up/up def
 
 The existing selective-prediction entrypoint MUST expose an integrated Always-Up / Buy and Hold execution, not a separate executable or special bypass; accept configurable instrument, verified input paths, dates, initial capital, currency, fee and declared price/calendar conventions. Preserve all legacy CLI choices, defaults, flags and schemas. Output decision-only predictions.csv, separately linked outcomes.csv, equity.csv (session, proxy price, asset/cash/total value, daily return, drawdown, exposure, turnover, fee amount), evaluation.json with separately identified prediction and strategy metrics, and run.json with actual configuration, data/calendar/price provenance, assumptions, environment and research status. Use a fresh output directory and retain unknowns as null. No Two-Stage optional dependency or model download is required. The SPY case MUST be fixed separately from reusable code and verified through an independent direct price-ratio and label calculation plus independent rerun; exact discrete fields and null placement, finite numeric tolerance abs(diff) <= 1e-8 + 1e-6*abs(reference). Exploration is not formal research or proof of executable trades; applicable DATA/EXP/RESULT requirements remain in force.
 
+### SP-045 — Common composition and signal compatibility
+
+The Framework MUST provide a reusable composition entry point and signal-compatibility check so a compatible `Strategy` consumes decision-only `PredictionBatch` outputs from any compatible `SelectivePredictionMethod` without depending on concrete predictors or method-specific runners. Signal compatibility MUST validate instrument identity, supported `prediction_type`, target horizon/period alignment, `SelectionStatus` handling (`accepted`, `rejected`, `abstained`, `not_applicable`, `not_a_candidate`), `information_cutoff <= decision_time`, and known `available_at <= decision_time`; rejected, abstained, `not_applicable`, `not_a_candidate`, or missing signals MUST NOT silently trigger a sell or trade unless explicitly configured, and unknown availability MUST remain null. Incompatible or contradictory signals MUST raise `ContractValidationError`. A compatible strategy MUST remain callable without predictions (`predictions=None`), and a reusable signal-following strategy MUST accept compatible `PredictionBatch` inputs across methods without strategy modification.
+
+### SP-046 — Metric attribution and V1 schema compatibility
+
+`Metric` MUST support optional `strategy_id` and `portfolio_id` fields while preserving `schema_version=1` across `PredictionBatch`, `Metrics`, and `StrategyResultBatch`. `Metrics` uniqueness MUST key on `(name, method_id, variant_id, strategy_id, portfolio_id, cohort_id, window_id)`. Legacy `VardStrategyEvaluator` and `DailyStrategyEvaluator` MUST preserve `method_id=strategy_id` for V1 backward compatibility, while new strategy and portfolio metrics MUST populate `strategy_id` (and `portfolio_id` where applicable) with `method_id=None`.
+
+### SP-047 — Adapter information boundary and output isolation
+
+Common method adapters MUST enforce `information_cutoff <= decision_time`, exclude or reject observations whose known `available_at` follows `decision_time` without fabricating point-in-time availability, and isolate `TwoStageMethod` working directories per instrument when `output_dir` is shared across runs so instruments cannot overwrite each other's artifacts.
+
 ## Acceptance Criteria
 
 - SP-001: Method: pytest — Verify bytes and reject invalid price rows.
@@ -274,6 +286,10 @@ The existing selective-prediction entrypoint MUST expose an integrated Always-Up
 - SP-044: Method: gherkin — Execute the integrated baseline via the common entrypoint and compare prediction and strategy outputs with known prices.
 - SP-044: Method: manual-review — Check CLI compatibility, distinct metric identities, declared assumptions, provenance, output and independent dependency isolation.
 - SP-044: Method: reproduction — Compare the pinned SPY exploration with independent price/label formulas and an independent rerun under the predeclared tolerance.
+- SP-045: Method: gherkin — Compose a single compatible Strategy with distinct prediction methods and verify explicit rejection of incompatible or unavailable signals.
+- SP-045: Method: pytest — Validate SignalCompatibility checks across prediction types, horizons, SelectionStatus values, information cutoffs, and no-signal execution.
+- SP-046: Method: pytest — Verify optional strategy_id/portfolio_id Metric attribution, uniqueness keys, schema_version=1 compatibility, and legacy evaluator preservation.
+- SP-047: Method: pytest — Verify adapter information/availability time filtering without fabricating PIT and per-instrument TwoStageMethod output_dir isolation.
 
 ## Dependencies
 
