@@ -81,4 +81,7 @@ markers = [
   "SP-045: versioned prediction provenance behavior",
   "SP-046: safe signal compatibility behavior",
   "SP-047: versioned metric attribution behavior",
+  "SP-048: portfolio market data and common out-of-sample period behavior",
+  "SP-049: as-of portfolio price alignment behavior",
+  "SP-050: versioned portfolio strategy result behavior",
 ]
