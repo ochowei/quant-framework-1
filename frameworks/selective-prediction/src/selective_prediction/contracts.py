@@ -697,6 +697,7 @@ class PortfolioMarketMember:
     expected_session_closes: tuple[datetime, ...]
     training_cutoff: datetime | None = None
     validation_cutoff: datetime | None = None
+    execution_market_data: MarketData | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.market_data, MarketData):
@@ -746,6 +747,44 @@ class PortfolioMarketMember:
                 "expected_session_closes must lie within the member OOS interval"
             )
         object.__setattr__(self, "expected_session_closes", expected)
+        execution = self.execution_market_data
+        if execution is not None:
+            if not isinstance(execution, MarketData):
+                raise ContractValidationError(
+                    "execution_market_data must be MarketData"
+                )
+            if execution.instrument != self.market_data.instrument:
+                raise ContractValidationError(
+                    "execution_market_data instrument must match market_data"
+                )
+            if execution.frequency.casefold() != "daily":
+                raise ContractValidationError(
+                    "execution_market_data must use daily frequency"
+                )
+            if execution.price_field != "Open":
+                raise ContractValidationError(
+                    'execution_market_data price_field must be "Open"'
+                )
+            if (
+                execution.price_unit is None
+                or not execution.price_unit.strip()
+                or execution.price_unit != self.market_data.price_unit
+            ):
+                raise ContractValidationError(
+                    "execution_market_data must use the same known price_unit"
+                )
+            expected_dates = {close.date() for close in expected}
+            if expected_dates:
+                first, last = min(expected_dates), max(expected_dates)
+                if any(
+                    first <= observation.session_date <= last
+                    and observation.session_date not in expected_dates
+                    for observation in execution.observations
+                ):
+                    raise ContractValidationError(
+                        "execution_market_data session_date keys must match the declared calendar"
+                    )
+        object.__setattr__(self, "execution_market_data", execution)
 
 
 @dataclass(frozen=True, slots=True)
@@ -921,17 +960,100 @@ class PortfolioMarketData:
 
 
 @dataclass(frozen=True, slots=True)
+class PortfolioTradeResult:
+    trade_id: str
+    instrument: str
+    action: str
+    executed_at: datetime
+    quantity: float
+    reference_price: float
+    execution_price: float
+    commission_amount: float = 0.0
+    slippage_amount: float = 0.0
+    prediction_id: str | None = None
+    method_id: str | None = None
+    variant_id: str | None = None
+    model_revision: str | None = None
+    threshold_revision: str | None = None
+    signal_available_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("trade_id", "instrument"):
+            _identifier(getattr(self, name), name)
+        actions = {
+            "open_long": 1,
+            "increase_long": 1,
+            "reduce_long": -1,
+            "close_long": -1,
+            "open_short": -1,
+            "increase_short": -1,
+            "reduce_short": 1,
+            "close_short": 1,
+        }
+        if self.action not in actions:
+            raise ContractValidationError("unsupported portfolio trade action")
+        executed = _utc_instant(self.executed_at, "executed_at")
+        available = _utc_instant(
+            self.signal_available_at, "signal_available_at", optional=True
+        )
+        object.__setattr__(self, "executed_at", executed)
+        object.__setattr__(self, "signal_available_at", available)
+        for name in ("quantity", "reference_price", "execution_price"):
+            _finite(getattr(self, name), name)
+        if self.quantity == 0 or self.quantity * actions[self.action] <= 0:
+            raise ContractValidationError(
+                "trade quantity sign must match the trade action"
+            )
+        if self.reference_price <= 0 or self.execution_price <= 0:
+            raise ContractValidationError("trade prices must be positive")
+        for name in ("commission_amount", "slippage_amount"):
+            _finite(getattr(self, name), name)
+            if getattr(self, name) < 0:
+                raise ContractValidationError(f"{name} must be nonnegative")
+        for name in (
+            "prediction_id",
+            "method_id",
+            "variant_id",
+            "model_revision",
+            "threshold_revision",
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                _identifier(value, name)
+
+
+@dataclass(frozen=True, slots=True)
 class PortfolioPositionResult:
     position_id: str
     instrument: str
     target_weight: float
     actual_weight: float
+    quantity: float = 0.0
+    mark_price: float | None = None
+    price_observed_at: datetime | None = None
+    price_available_at: datetime | None = None
+    executed_trade: PortfolioTradeResult | None = None
 
     def __post_init__(self) -> None:
         _identifier(self.position_id, "position_id")
         _identifier(self.instrument, "instrument")
         _finite(self.target_weight, "target_weight")
         _finite(self.actual_weight, "actual_weight")
+        _finite(self.quantity, "quantity")
+        if self.mark_price is not None:
+            _finite(self.mark_price, "mark_price")
+            if self.mark_price <= 0:
+                raise ContractValidationError("mark_price must be positive")
+        for name in ("price_observed_at", "price_available_at"):
+            value = _utc_instant(getattr(self, name), name, optional=True)
+            object.__setattr__(self, name, value)
+        if self.executed_trade is not None and (
+            not isinstance(self.executed_trade, PortfolioTradeResult)
+            or self.executed_trade.instrument != self.instrument
+        ):
+            raise ContractValidationError(
+                "executed_trade must describe the same portfolio instrument"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -944,6 +1066,10 @@ class PortfolioStrategyResult:
     gross_exposure: float
     net_exposure: float
     positions: tuple[PortfolioPositionResult, ...]
+    turnover: float = 0.0
+    transaction_cost: float = 0.0
+    financing_cost: float = 0.0
+    cash_return: float = 0.0
 
     def __post_init__(self) -> None:
         _identifier(self.result_id, "result_id")
@@ -955,6 +1081,10 @@ class PortfolioStrategyResult:
             "restricted_short_collateral",
             "gross_exposure",
             "net_exposure",
+            "turnover",
+            "transaction_cost",
+            "financing_cost",
+            "cash_return",
         ):
             _finite(getattr(self, name), name)
         if self.nav <= 0:
@@ -963,6 +1093,10 @@ class PortfolioStrategyResult:
             raise ContractValidationError("cash values must be nonnegative")
         if self.gross_exposure < 0:
             raise ContractValidationError("gross_exposure must be nonnegative")
+        if min(self.turnover, self.transaction_cost, self.financing_cost) < 0:
+            raise ContractValidationError(
+                "turnover and portfolio costs must be nonnegative"
+            )
 
         try:
             positions = tuple(self.positions)
@@ -1010,6 +1144,14 @@ class PortfolioStrategyResult:
             raise ContractValidationError(
                 "NAV must equal free cash plus collateral plus signed position values"
             )
+        for position in positions:
+            if position.mark_price is not None and not _numeric_close(
+                position.actual_weight,
+                position.quantity * position.mark_price / self.nav,
+            ):
+                raise ContractValidationError(
+                    "actual_weight must reconcile with quantity and mark_price"
+                )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1020,6 +1162,7 @@ class PortfolioStrategyResultBatch:
     results: tuple[PortfolioStrategyResult, ...]
     max_gross_exposure: float = 1.0
     schema_version: int = 1
+    assumptions: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         for name in ("portfolio_id", "strategy_id", "currency"):
@@ -1044,6 +1187,13 @@ class PortfolioStrategyResultBatch:
         result_ids = [result.result_id for result in results]
         if len(set(result_ids)) != len(result_ids):
             raise ContractValidationError("portfolio result IDs must be unique")
+        if any(
+            left.decision_time >= right.decision_time
+            for left, right in pairwise(results)
+        ):
+            raise ContractValidationError(
+                "portfolio result decision_time values must be strictly increasing"
+            )
         for result in results:
             target_gross = math.fsum(
                 abs(position.target_weight) for position in result.positions
@@ -1060,6 +1210,12 @@ class PortfolioStrategyResultBatch:
                     "actual gross exposure exceeds max_gross_exposure"
                 )
         object.__setattr__(self, "results", results)
+        if self.assumptions is not None:
+            if not isinstance(self.assumptions, Mapping):
+                raise ContractValidationError("assumptions must be an object")
+            assumptions = dict(self.assumptions)
+            _json_value(assumptions, "assumptions")
+            object.__setattr__(self, "assumptions", assumptions)
 
 
 @dataclass(frozen=True, slots=True)
