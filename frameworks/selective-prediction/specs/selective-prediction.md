@@ -4,11 +4,11 @@ Spec category: Asset
 
 ## Objective
 
-Provide four research-method selective prediction workflows and an Always-Up prediction baseline over pinned daily prices through shared data, prediction, selection and evaluation contracts, while preserving method-specific algorithms and outputs. Keep investment strategy and strategy evaluation separate, including the approved daily multi-asset portfolio data and result contracts within the existing Strategy capability.
+Provide four research-method selective prediction workflows and an Always-Up prediction baseline over pinned daily prices through shared data, prediction, selection and evaluation contracts, while preserving method-specific algorithms and outputs. Keep investment strategy and strategy evaluation separate, including the approved daily multi-asset portfolio data, strategy, execution and evaluation contracts within the existing Strategy capability.
 
 ## Scope
 
-The four research workflows and integrated Always-Up baseline continue to accept one instrument with daily observations, verified Snapshot identity and their existing settings and outputs. The approved portfolio capability composes multiple existing `MarketData` values and one existing `PredictionBatch` under a fixed common out-of-sample period; it does not add a fifth prediction method or Repository asset type. Observation dates remain session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define shared capabilities, decision-only contracts, adapters, compatibility, equivalence and resumable folds. SP-038–SP-044 define the integrated baseline. SP-045–SP-047 define versioned prediction/metric schemas and safe signal composition. SP-048–SP-050 define portfolio input, UTC calendar alignment and versioned result contracts. Exploration assumptions do not establish point-in-time availability or executable trading.
+The four research workflows and integrated Always-Up baseline continue to accept one instrument with daily observations, verified Snapshot identity and their existing settings and outputs. The approved portfolio capability composes multiple existing `MarketData` values and one existing `PredictionBatch` under a fixed common out-of-sample period; it does not add a fifth prediction method or Repository asset type. Observation dates remain session dates. SP-001–SP-025 preserve the existing data, method, timing, evaluation and research-status obligations. SP-026–SP-037 define shared capabilities, decision-only contracts, adapters, compatibility, equivalence and resumable folds. SP-038–SP-044 define the integrated baseline. SP-045–SP-047 define versioned prediction/metric schemas and safe signal composition. SP-048–SP-059 define portfolio input, UTC calendar alignment, strategy, execution, evaluation and integrated engineering acceptance. Exploration assumptions do not establish point-in-time availability or executable trading.
 
 The shared capability contracts are:
 
@@ -246,6 +246,48 @@ When a `PredictionBatch` is used with portfolio data, every prediction instrumen
 
 Gross exposure MUST equal the sum of absolute actual weights; net exposure MUST equal their signed sum. Target and actual gross exposures MUST NOT exceed the batch's declared limit, which MUST be positive and at most 100%. Free cash and restricted collateral MUST be nonnegative. Restricted short collateral MUST equal 100% of short notional and MUST NOT be treated as available for long exposure. NAV MUST equal free cash plus restricted collateral plus signed position market values derived from actual weights and NAV, within `abs(candidate - reference) <= 1e-8 + 1e-6 * abs(reference)`. The existing single-instrument `StrategyResultBatch` v1 fields, 0–1 exposure constraint and serialization MUST remain unchanged.
 
+### SP-051 — Separate close valuation and Open execution inputs
+
+`PortfolioMarketMember` MAY contain an `execution_market_data` value in addition to its existing `market_data`. Strategy `market_data` MUST use the daily `Close` field for signal/valuation; `execution_market_data` MUST use the same instrument, daily frequency, known price unit and declared calendar/session-date keys, with `price_field="Open"`. This separation MUST NOT reinterpret or replace the existing `MarketData` value.
+
+A simulated fill MUST use only the `Open` observation for the first expected session after its decision session. Its `observed_at`, `available_at` and `tradable_at` MUST be aware UTC instants, and availability and tradability MUST be no later than the observed Open instant. An absent Open row, unknown timestamp, late-available price or late-tradable price MUST produce no fill at that scheduled Open. A strategy MUST NOT substitute the same-session Close or a later session's Open for that order. Calendar identity and supplied timestamps are caller-declared evidence; validation MUST NOT claim external calendar authentication or verified point-in-time data.
+
+### SP-052 — Multi-asset Buy and Hold and threshold allocation
+
+The existing I08 Strategy capability MUST accept `PortfolioMarketData` with optional decision-only `PredictionBatch` and return `PortfolioStrategyResultBatch`. Multi-asset Buy and Hold MUST default to equal initial long weights, allow explicit initial weights, enter at the next scheduled Open after the common-period start, and perform no periodic rebalancing. Missing or unavailable Open prices MUST leave the relevant capital uninvested.
+
+A configurable signal rule MUST bind one instrument to an exact `method_id`, `variant_id`, native reliability name/unit and per-instrument threshold, with explicit signed target weights for Up and Down directions. It MUST NOT rank or compare reliability across methods or instruments. Dynamic decisions MUST use schema-v2 signals whose `signal_available_at` is known and no later than `decision_time`; incompatible, unavailable or future signals MUST fail closed, and rejected, abstained or below-threshold signals MUST NOT become sell actions or otherwise alter an existing position.
+
+### SP-053 — Deterministic position and exposure limits
+
+Portfolio strategy settings MUST support a positive gross exposure limit no greater than 100% and a per-instrument exposure limit. Requested positions above a per-instrument cap MUST be clipped to that cap; when combined requested positions exceed the gross limit or available capital, the eligible requests MUST be scaled proportionally and deterministically without ranking reliability. Long exposure MUST be funded by free cash; restricted short collateral and short proceeds MUST NOT fund long positions. The strategy MUST maintain nonnegative free cash, fully reserve short collateral equal to short notional, and reject or scale orders that would exceed the limits. Reversal signals MUST close an existing position at the next scheduled Open; they MUST NOT open the opposite position at that same Open.
+
+### SP-054 — Daily execution, holding and explicit costs
+
+Signals, take-profit conditions and holding limits MUST be confirmed using the Close stream and executed only at the next scheduled Open under SP-051. A configured maximum holding period MUST count the instrument's completed sessions while held. Take-profit MUST use the close-confirmed threshold and the actual next Open fill; a gap MUST use the observed Open price, not the threshold price. OHLC intraday triggers are outside the default capability.
+
+Commission, slippage, short-borrow cost, short-distribution cost and cash return MUST be explicit settings with zero-cost/zero-cash-return defaults. Commission and slippage MUST be charged only on executed notional; borrow and configured distribution costs MUST be charged only while short. The scalar daily price contract supplies no dividend events, so the default distribution cost is zero and MUST NOT be described as dividend-accurate. Valuation MUST use the Close stream, execution MUST use the Open stream, and no `Adj Close` value may be represented as a fill price or combined with separately counted dividends.
+
+### SP-055 — Portfolio trade and accounting records
+
+Each daily portfolio result MUST retain every executed trade for that valuation date, signed position quantity, mark price, original mark observation/availability times, target and actual weights, turnover, transaction and financing costs, free cash, restricted short collateral, Gross/Net Exposure and NAV. The batch MUST use a strictly increasing UTC valuation timeline and must reconcile NAV and short collateral under SP-050. No result may claim a fill when its execution record or required Open timing evidence is absent.
+
+### SP-056 — Independent portfolio equity and return metrics
+
+I09 MUST evaluate `PortfolioStrategyResultBatch` independently from prediction methods and strategy implementations. The equity series MUST use the validated daily NAV values; returns MUST be consecutive NAV ratios; total return MUST be final NAV divided by initial NAV minus one; CAGR MUST use actual elapsed UTC calendar days divided by 365.25; and MDD MUST use the running peak including initial NAV. Undefined results MUST be null. Evaluation MUST report trade count, turnover, transaction costs, financing costs, Gross/Net Exposure and declared currency.
+
+### SP-057 — Portfolio risk metrics and annualization
+
+Annualized volatility MUST use the sample standard deviation (`ddof=1`) of daily NAV returns multiplied by `sqrt(periods_per_year)`. Sharpe MUST use the mean daily excess return divided by that same sample standard deviation and annualization factor; an annual effective risk-free rate MUST be converted to its matching daily effective rate. Zero denominators or insufficient samples MUST yield null; a constant series with sufficient returns MUST have zero volatility. Equity daily series default to 252 periods/year and 24/7 daily series to 365; mixed calendars MUST supply an explicit portfolio annualization factor rather than infer one.
+
+### SP-058 — Comparable portfolio benchmark evaluation
+
+Baseline and strategy comparison MUST require the same portfolio ID, currency, exact daily valuation timeline, initial NAV and declared cost/cash assumptions. Evaluation MUST report baseline and active total returns and their difference; it MUST reject mismatched periods or capital instead of trimming the data after observing results. Existing single-instrument evaluator formulas and Metrics v1 serialization MUST remain unchanged. Portfolio Metrics MUST use schema v2 with independent `strategy_id` and `portfolio_id` attribution.
+
+### SP-059 — Fixed integrated multi-asset acceptance
+
+The integrated acceptance MUST reuse a byte-verified historical dataset, an available prediction entrypoint and controlled effective signals. It MUST exercise both multi-asset Buy and Hold and at least one dynamic strategy through the shared contracts, and independently verify at least one fixed return/NAV result, actual next-Open execution, a no-fill case, and a risk/position behavior. The acceptance MUST record source, model/method, strategy, version, price/session assumptions and independent expectations. It MUST not claim point-in-time validity or investment performance from controlled/synthetic execution timestamps.
+
 ## Acceptance Criteria
 
 - SP-001: Method: pytest — Verify bytes and reject invalid price rows.
@@ -319,6 +361,17 @@ Gross exposure MUST equal the sum of absolute actual weights; net exposure MUST 
 - SP-049: Method: pytest — Reject missing expected sessions, unknown/future price availability and invalid prediction instruments; use only the latest price available by decision time across known closures and preserve source times.
 - SP-049: Method: gherkin — Perturb later observations and verify an earlier portfolio price alignment is unchanged.
 - SP-050: Method: pytest — Validate v1 portfolio result identity, signed weights, exposure arithmetic, cash/NAV consistency, short collateral, uniqueness and no-leverage limits while retaining exact single-instrument v1 compatibility.
+- SP-051: Method: pytest — Validate the optional Open stream's instrument, field, frequency, currency and session identity; reject unknown, late or untradable Open fills.
+- SP-051: Method: gherkin — Reject an unavailable next Open without substituting Close or a later session's Open.
+- SP-052: Method: gherkin — Verify equal/configured initial Buy and Hold weights with no rebalancing and method-native per-instrument threshold signals.
+- SP-052: Method: pytest — Reject future/unknown signal availability and incompatible rules; ensure rejected, abstained and below-threshold signals never close a position.
+- SP-053: Method: pytest — Independently check per-instrument caps, deterministic proportional scaling, cash limits, short collateral and no immediate reversal.
+- SP-054: Method: gherkin — Execute close-confirmed exits at the next available Open, including gaps, holding limits and zero-default costs.
+- SP-055: Method: pytest — Reconcile signed quantity, mark timestamps, trades, turnover, fees, collateral and NAV for fixed portfolio ledgers.
+- SP-056: Method: pytest — Independently calculate portfolio NAV returns, total return, CAGR, MDD, costs, turnover and exposure metrics.
+- SP-057: Method: pytest — Verify 252/365 or explicit mixed-calendar annualization, sample standard deviation, risk-free conversion and undefined metrics.
+- SP-058: Method: pytest — Compare only matching portfolio timelines, currency, initial NAV and assumptions; preserve historical single-instrument metrics.
+- SP-059: Method: gherkin — Run fixed historical multi-asset data and controlled effective signals through shared Strategy and Evaluation contracts; compare to independent expected values and disclose unverified timing.
 
 ## Dependencies
 
