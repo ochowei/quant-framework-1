@@ -21,7 +21,9 @@ from .vard import VardSettings, vard
 
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("method", choices=["confidence", "vard", "shmm", "two-stage", "always-up"])
+    cli.add_argument(
+        "method", choices=["confidence", "vard", "shmm", "two-stage", "always-up"]
+    )
     cli.add_argument("--prices", type=Path, required=True)
     cli.add_argument("--manifest", type=Path, required=True)
     cli.add_argument("--member")

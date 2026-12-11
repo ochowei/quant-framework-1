@@ -1,4 +1,4 @@
-# Selective Prediction Framework 0.1.0
+# Selective Prediction Framework 0.2.0
 
 Run the deterministic Always-Up / daily Buy and Hold baseline, daily confidence-based classification, monthly Variance-Adaptive Risk Defense (VARD), selective HMM methods from El-Yaniv and Pidan (2011), and the Chronos Two-Stage reliability method in an independent CPython 3.13.5 environment. The input adapter checks registered price bytes. Legacy method functions retain their feature generation, fitting, and selection behavior; the shared method adapters expose decision-only `PredictionBatch` values to the common evaluator. Realized values use separate, maturity-checked Outcome records.
 

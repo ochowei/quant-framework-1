@@ -100,16 +100,22 @@ class AlwaysUpMethod(SelectivePredictionMethod):
         return PredictionBatch(predictions, selections)
 
 
-def prediction_outcomes(
-    predictions: PredictionBatch, data: MarketData
-) -> OutcomeBatch:
+def prediction_outcomes(predictions: PredictionBatch, data: MarketData) -> OutcomeBatch:
     prices = {item.session_date: item.price for item in data.observations}
     outcomes = []
     for item in predictions.predictions:
         if item.target_end not in prices:
             outcomes.append(
-                Outcome(item.prediction_id, item.target_start, None,
-                        None, None, None, None, None)
+                Outcome(
+                    item.prediction_id,
+                    item.target_start,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
             )
             continue
         realized = prices[item.target_end] / prices[item.target_start] - 1
@@ -146,13 +152,17 @@ def _write_json(path, payload):
 def run_baseline(args, *, command):
     """Compose the existing method, evaluator, strategy and evaluator interfaces."""
     if not args.calendar or not args.calendar_sha256 or not args.dataset_id:
-        raise ContractValidationError("calendar, calendar SHA-256 and dataset ID required")
+        raise ContractValidationError(
+            "calendar, calendar SHA-256 and dataset ID required"
+        )
     if (
         args.adjustment_semantics != "total_return_proxy"
         or not args.price_unit
         or args.price_unit != args.currency
     ):
-        raise ContractValidationError("declare compatible price adjustment and currency")
+        raise ContractValidationError(
+            "declare compatible price adjustment and currency"
+        )
     raw_calendar = args.calendar.read_bytes()
     calendar_digest = hashlib.sha256(raw_calendar).hexdigest()
     if calendar_digest != args.calendar_sha256:
@@ -285,7 +295,9 @@ def run_baseline(args, *, command):
     }
     args.output.mkdir(parents=True, exist_ok=False)
     _write_csv(args.output / "predictions.csv", prediction_rows)
-    _write_csv(args.output / "outcomes.csv", [asdict(item) for item in outcomes.outcomes])
+    _write_csv(
+        args.output / "outcomes.csv", [asdict(item) for item in outcomes.outcomes]
+    )
     _write_csv(args.output / "equity.csv", equity)
     _write_json(args.output / "evaluation.json", evaluation)
     _write_json(args.output / "run.json", run)

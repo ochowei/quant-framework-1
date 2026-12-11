@@ -132,9 +132,7 @@ def daily_strategy_outcomes(
 class DailyStrategyEvaluator(StrategyEvaluator):
     """Evaluate complete daily full-exposure intervals; no invented first return."""
 
-    def __init__(
-        self, *, initial_capital: float = 100000, risk_free_rate: float = 0.0
-    ):
+    def __init__(self, *, initial_capital: float = 100000, risk_free_rate: float = 0.0):
         self.initial_capital = _finite(initial_capital, "initial_capital")
         self.risk_free_rate = _finite(risk_free_rate, "risk_free_rate")
         if self.initial_capital <= 0 or self.risk_free_rate <= -1:

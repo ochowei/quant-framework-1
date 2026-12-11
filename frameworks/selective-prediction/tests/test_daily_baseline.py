@@ -30,7 +30,9 @@ def _write_inputs(root, prices=PRICES, dates=SESSIONS):
     price_file = root / "XYZ.csv"
     price_file.write_text(
         "Date,Adj Close\n"
-        + "".join(f"{session},{price}\n" for session, price in zip(dates, prices, strict=True))
+        + "".join(
+            f"{session},{price}\n" for session, price in zip(dates, prices, strict=True)
+        )
     )
     manifest = root / "snapshot.yaml"
     manifest.write_text(
@@ -60,21 +62,36 @@ def _run(inputs, output, fee_bps=100):
         [
             str(Path(sys.executable).with_name("selective-prediction")),
             "always-up",
-            "--prices", str(prices),
-            "--manifest", str(manifest),
-            "--instrument", "XYZ",
-            "--dataset-id", "synthetic-dataset",
-            "--price-column", "Adj Close",
-            "--price-unit", "USD",
-            "--adjustment-semantics", "total_return_proxy",
-            "--calendar", str(calendar),
-            "--calendar-sha256", hashlib.sha256(calendar.read_bytes()).hexdigest(),
-            "--start", SESSIONS[0],
-            "--end", SESSIONS[-1],
-            "--initial-capital", "100000",
-            "--currency", "USD",
-            "--fee-bps", str(fee_bps),
-            "--output", str(output),
+            "--prices",
+            str(prices),
+            "--manifest",
+            str(manifest),
+            "--instrument",
+            "XYZ",
+            "--dataset-id",
+            "synthetic-dataset",
+            "--price-column",
+            "Adj Close",
+            "--price-unit",
+            "USD",
+            "--adjustment-semantics",
+            "total_return_proxy",
+            "--calendar",
+            str(calendar),
+            "--calendar-sha256",
+            hashlib.sha256(calendar.read_bytes()).hexdigest(),
+            "--start",
+            SESSIONS[0],
+            "--end",
+            SESSIONS[-1],
+            "--initial-capital",
+            "100000",
+            "--currency",
+            "USD",
+            "--fee-bps",
+            str(fee_bps),
+            "--output",
+            str(output),
         ],
         capture_output=True,
         text=True,
@@ -148,7 +165,9 @@ def verify_predictions(baseline_output):
     assert values["ineligible_outcomes"] == 1
 
 
-@then("the investment equity includes one initial purchase and fee without a terminal sale")
+@then(
+    "the investment equity includes one initial purchase and fee without a terminal sale"
+)
 def verify_equity(baseline_output):
     rows = _read_csv(baseline_output / "equity.csv")
     assert len(rows) == 5
@@ -188,7 +207,9 @@ def verify_causality(baseline_comparison):
 
 @pytest.mark.requirement("SP-039", "SP-044")
 def test_missing_scheduled_session_rejected(tmp_path):
-    inputs = _write_inputs(tmp_path / "missing", (100, 105, 103, 110), SESSIONS[:3] + SESSIONS[4:])
+    inputs = _write_inputs(
+        tmp_path / "missing", (100, 105, 103, 110), SESSIONS[:3] + SESSIONS[4:]
+    )
     output = tmp_path / "invalid"
     result = _run(inputs, output)
     assert result.returncode != 0
@@ -235,7 +256,9 @@ def test_shared_evaluator_handles_always_up_and_flat_labels():
     empty = evaluator.evaluate(batch, OutcomeBatch(()))
     assert {m.name: m.value for m in empty.items}["accuracy"] is None
     flat = Outcome("p1", start, end, 0.0, 0, 0, end, None)
-    metrics = {m.name: m.value for m in evaluator.evaluate(batch, OutcomeBatch((flat,))).items}
+    metrics = {
+        m.name: m.value for m in evaluator.evaluate(batch, OutcomeBatch((flat,))).items
+    }
     assert metrics["accuracy"] == 0
     assert metrics["coverage"] == 1
     assert metrics["selective_risk"] == 1
