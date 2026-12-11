@@ -17,7 +17,7 @@ to `files/<snapshot-id>/`.
 | Binance Spot | [`files/binance-spot-20261208/`](files/binance-spot-20261208/) |
 | [KOSPI 200](snapshots/finance-data-krx-20261208.yaml) | [`files/finance-data-krx-20261208/indices/KOSPI200.KS.csv`](files/finance-data-krx-20261208/indices/KOSPI200.KS.csv) |
 | [VOO](snapshots/user-supplied-voo-20261208.yaml) | [`files/user-supplied-voo-20261208/etfs/VOO.csv`](files/user-supplied-voo-20261208/etfs/VOO.csv) |
-| [Leveraged ETFs](snapshots/yahoo-finance-leveraged-etfs-20261211.yaml) | [`files/yahoo-finance-20261211/etfs/`](files/yahoo-finance-20261211/etfs/) |
+| [Leveraged ETFs](snapshots/yahoo-finance-leveraged-etfs-20261211.yaml) | [`files/yahoo-finance-leveraged-etfs-20261211/etfs/`](files/yahoo-finance-leveraged-etfs-20261211/etfs/) |
 
 The earlier Git-tracked copies were migrated from the uploads after public
 redistribution was confirmed. Their 22 files match the SHA-256 values in their
