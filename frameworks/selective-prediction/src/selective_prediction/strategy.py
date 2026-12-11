@@ -80,7 +80,7 @@ class VardAllocationStrategy(Strategy):
                     if (
                         prediction.instrument != market_data.instrument
                         or prediction.method_id != "vard"
-                        or prediction.variant_id not in "ABCD"
+                        or prediction.variant_id not in ("A", "B", "C", "D")
                         or prediction.prediction_type != "expected_return"
                         or type(decision_session) is not date
                         or not isinstance(prediction.decision_time, datetime)
