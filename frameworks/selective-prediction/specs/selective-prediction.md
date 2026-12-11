@@ -270,7 +270,7 @@ Commission, slippage, short-borrow cost, short-distribution cost and cash return
 
 ### SP-055 — Portfolio trade and accounting records
 
-Each daily portfolio result MUST retain every executed trade for that valuation date, signed position quantity, mark price, original mark observation/availability times, target and actual weights, turnover, transaction and financing costs, free cash, restricted short collateral, Gross/Net Exposure and NAV. The batch MUST use a strictly increasing UTC valuation timeline and must reconcile NAV and short collateral under SP-050. No result may claim a fill when its execution record or required Open timing evidence is absent.
+Each daily portfolio result MUST retain every executed trade for that valuation date, signed position quantity, mark price, original mark observation/availability times, target and actual weights, turnover, transaction and financing costs, free cash, restricted short collateral, Gross/Net Exposure and NAV. The batch MUST retain JSON-compatible initial-capital, cost/cash settings and input Snapshot/calendar provenance so the run can be reviewed and compared. The batch MUST use a strictly increasing UTC valuation timeline and must reconcile NAV and short collateral under SP-050. No result may claim a fill when its execution record or required Open timing evidence is absent.
 
 ### SP-056 — Independent portfolio equity and return metrics
 
@@ -282,7 +282,7 @@ Annualized volatility MUST use the sample standard deviation (`ddof=1`) of daily
 
 ### SP-058 — Comparable portfolio benchmark evaluation
 
-Baseline and strategy comparison MUST require the same portfolio ID, currency, exact daily valuation timeline, initial NAV and declared cost/cash assumptions. Evaluation MUST report baseline and active total returns and their difference; it MUST reject mismatched periods or capital instead of trimming the data after observing results. Existing single-instrument evaluator formulas and Metrics v1 serialization MUST remain unchanged. Portfolio Metrics MUST use schema v2 with independent `strategy_id` and `portfolio_id` attribution.
+Baseline and strategy comparison MUST require the same portfolio ID, currency, exact daily valuation timeline, initial NAV and declared cost/cash assumptions recorded with each result batch. Evaluation MUST report baseline and active total returns and their difference; it MUST reject mismatched periods, capital or cost/cash settings instead of trimming the data after observing results. Existing single-instrument evaluator formulas and Metrics v1 serialization MUST remain unchanged. Portfolio Metrics MUST use schema v2 with independent `strategy_id` and `portfolio_id` attribution.
 
 ### SP-059 — Fixed integrated multi-asset acceptance
 
