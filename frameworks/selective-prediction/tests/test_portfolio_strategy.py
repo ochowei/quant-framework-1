@@ -6,7 +6,6 @@ from datetime import date
 
 import pytest
 from pytest_bdd import given, scenario, then, when
-
 from selective_prediction.contracts import (
     MarketData,
     MarketObservation,
@@ -234,7 +233,9 @@ def test_buy_and_hold_equal_weights_and_zero_trade_signal_portfolio():
     sig = api.SignalPortfolioStrategy(
         portfolio_id="zero",
         strategy_id="zero_trade",
-        policy=api.AllocationPolicy(per_instrument_thresholds={"SPY": 0.99, "QQQ": 0.99}),
+        policy=api.AllocationPolicy(
+            per_instrument_thresholds={"SPY": 0.99, "QQQ": 0.99}
+        ),
         initial_capital=1000.0,
     )
     res_zero = sig.run(market_data, predictions=None)
@@ -290,7 +291,9 @@ def test_overlapping_signals_do_not_exceed_caps():
     sig = api.SignalPortfolioStrategy(
         portfolio_id="cap",
         strategy_id="cap_test",
-        policy=api.AllocationPolicy(max_single_asset_weight=0.5, max_gross_exposure=1.0),
+        policy=api.AllocationPolicy(
+            max_single_asset_weight=0.5, max_gross_exposure=1.0
+        ),
         initial_capital=1000.0,
     )
     res = sig.run(market_data, preds)

@@ -64,7 +64,9 @@ class MultiAssetBuyAndHoldStrategy(PortfolioStrategy):
         self.initial_capital = _finite(initial_capital, "initial_capital")
         if self.initial_capital <= 0:
             raise ContractValidationError("initial_capital must be positive")
-        self.initial_weights = dict(initial_weights) if initial_weights is not None else None
+        self.initial_weights = (
+            dict(initial_weights) if initial_weights is not None else None
+        )
         fee = _finite(fee_bps, "fee_bps") / 10000.0
         if not 0 <= fee < 1:
             raise ContractValidationError("fee_bps must be in [0, 10000)")
@@ -190,7 +192,9 @@ class SignalPortfolioStrategy(PortfolioStrategy):
         self.fee_rate = _finite(fee_bps, "fee_bps") / 10000.0
         self.slippage_rate = _finite(slippage_bps, "slippage_bps") / 10000.0
         if not 0 <= self.fee_rate < 1 or not 0 <= self.slippage_rate < 1:
-            raise ContractValidationError("fee_bps and slippage_bps must be in [0, 10000)")
+            raise ContractValidationError(
+                "fee_bps and slippage_bps must be in [0, 10000)"
+            )
         self.currency = currency
 
     def run(
@@ -272,7 +276,6 @@ class SignalPortfolioStrategy(PortfolioStrategy):
                 for sym in instruments
             }
             gross_exposure = sum(abs(w) for w in actual_weights.values())
-            net_exposure = sum(actual_weights.values())
 
             planned_orders, display_targets = self._plan_next_targets(
                 instruments=instruments,
@@ -283,9 +286,12 @@ class SignalPortfolioStrategy(PortfolioStrategy):
                 holding_sessions=holding_sessions,
             )
             for sym in instruments:
-                if abs(shares[sym]) > 1e-12 and pending_targets is not None:
-                    if holding_sessions[sym] >= 1:
-                        holding_sessions[sym] += 1
+                if (
+                    abs(shares[sym]) > 1e-12
+                    and pending_targets is not None
+                    and holding_sessions[sym] >= 1
+                ):
+                    holding_sessions[sym] += 1
 
             target_gross = sum(abs(w) for w in display_targets.values())
             target_net = sum(display_targets.values())
@@ -350,13 +356,20 @@ class SignalPortfolioStrategy(PortfolioStrategy):
                 and pred.prediction_value is not None
             ):
                 if pred.prediction_type in ("binary_direction", "direction"):
-                    signal_dir = 1 if pred.prediction_value == 1 else -1 if pred.prediction_value == -1 else 0
+                    signal_dir = (
+                        1
+                        if pred.prediction_value == 1
+                        else -1
+                        if pred.prediction_value == -1
+                        else 0
+                    )
                 elif pred.prediction_type == "expected_return":
                     val = float(pred.prediction_value)
                     signal_dir = 1 if val > 0 else -1 if val < 0 else 0
                 score = (
                     float(pred.reliability.value)
-                    if pred.reliability is not None and pred.reliability.value is not None
+                    if pred.reliability is not None
+                    and pred.reliability.value is not None
                     else 1.0
                 )
                 min_thresh = thresholds.get(sym)
