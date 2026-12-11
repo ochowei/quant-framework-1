@@ -445,6 +445,8 @@ class Metric:
     denominator_definition: str | None = None
     method_id: str | None = None
     variant_id: str | None = None
+    strategy_id: str | None = None
+    portfolio_id: str | None = None
     cohort_id: str | None = None
     window_id: str | None = None
 
@@ -459,7 +461,14 @@ class Metric:
                 raise ContractValidationError(
                     "value must be null when denominator is zero"
                 )
-        for name in ("method_id", "variant_id", "cohort_id", "window_id"):
+        for name in (
+            "method_id",
+            "variant_id",
+            "strategy_id",
+            "portfolio_id",
+            "cohort_id",
+            "window_id",
+        ):
             value = getattr(self, name)
             if value is not None:
                 _identifier(value, name)
@@ -474,7 +483,15 @@ class Metrics:
         if self.schema_version != 1:
             raise ContractValidationError("schema_version must be 1")
         keys = [
-            (item.name, item.method_id, item.variant_id, item.cohort_id, item.window_id)
+            (
+                item.name,
+                item.method_id,
+                item.variant_id,
+                item.strategy_id,
+                item.portfolio_id,
+                item.cohort_id,
+                item.window_id,
+            )
             for item in self.items
         ]
         if len(set(keys)) != len(keys):
