@@ -1,6 +1,6 @@
 [project]
 name = "selective-prediction"
-version = "0.1.0"
+version = "0.2.0"
 description = "Walk-forward selective prediction research"
 requires-python = ">=3.13.5,<3.14"
 dependencies = ["catboost==1.2.10", "numpy>=2,<3", "pandas>=2.2,<3", "scikit-learn>=1.6,<2", "pyyaml>=6,<7"]
@@ -71,4 +71,11 @@ markers = [
   "SP-035: method identity and dependency behavior",
   "SP-036: compatibility equivalence behavior",
   "SP-037: resumable sHMM fold batch behavior",
+  "SP-038: integrated Always-Up baseline",
+  "SP-039: daily sessions and independent outcomes",
+  "SP-040: daily Buy and Hold decisions",
+  "SP-041: daily return and valuation",
+  "SP-042: daily strategy metrics",
+  "SP-043: baseline prediction metrics",
+  "SP-044: baseline execution and evidence",
 ]

@@ -295,7 +295,7 @@ class SharedPredictionEvaluator:
         value = prediction.prediction_value
         if value is None:
             return None
-        if prediction.method_id == "confidence":
+        if prediction.method_id in ("confidence", "always_up"):
             if outcome.realized_direction is None:
                 return None
             return int(value) == int(outcome.realized_direction > 0)
