@@ -81,4 +81,7 @@ markers = [
   "SP-045: common composition and signal compatibility",
   "SP-046: metric attribution and V1 schema compatibility",
   "SP-047: adapter information boundary and output isolation",
+  "SP-048: multi-asset market data and session alignment",
+  "SP-049: common out-of-sample period and cutoff enforcement",
+  "SP-050: portfolio result and outcome contracts",
 ]
