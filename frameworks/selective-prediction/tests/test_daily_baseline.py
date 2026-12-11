@@ -199,7 +199,8 @@ def test_missing_scheduled_session_rejected(tmp_path):
 
 @pytest.mark.requirement("SP-041")
 @pytest.mark.parametrize("fee_bps", [-1, 10000])
-def test_invalid_initial_fee_rejected(tmp_path, baseline_inputs, fee_bps):
+def test_invalid_initial_fee_rejected(tmp_path, fee_bps):
+    baseline_inputs = _write_inputs(tmp_path / "source")
     output = tmp_path / "invalid"
     result = _run(baseline_inputs, output, fee_bps)
     assert result.returncode != 0
@@ -222,7 +223,10 @@ def test_shared_evaluator_handles_always_up_and_flat_labels():
         target_end=end,
         prediction_type="binary_direction",
         prediction_value=1,
-        reliability=ReliabilityEstimate("fixed_confidence_score", 1.0, "fixed_acceptance_score"),
+        reliability=ReliabilityEstimate(
+            "fixed_confidence_score", 1.0, "fixed_acceptance_score"
+        ),
+        diagnostics={"class_labels": {"0": "non_up", "1": "up"}},
     )
     batch = PredictionBatch(
         (prediction,),
