@@ -202,6 +202,7 @@ def verify_benchmark_comparison(benchmark_inputs, comparison_metrics):
         )
 
 
+@pytest.mark.requirement("SP-057")
 def test_constant_and_insufficient_return_samples_are_undefined():
     api = _api()
     evaluator = api.PortfolioStrategyEvaluator(periods_per_year=365)
@@ -229,6 +230,7 @@ def test_constant_and_insufficient_return_samples_are_undefined():
     assert _metric(short_metrics, "sharpe") is None
 
 
+@pytest.mark.requirement("SP-057")
 def test_24_7_annualization_is_explicit_and_scales_sample_volatility():
     api = _api()
     results = _batch(api, "crypto-dynamic", [1000, 1020, 1000, 1040])
@@ -243,7 +245,7 @@ def test_24_7_annualization_is_explicit_and_scales_sample_volatility():
     )
 
 
-@pytest.mark.requirement("SP-056")
+@pytest.mark.requirement("SP-055", "SP-056")
 def test_metrics_report_trade_cost_turnover_and_gross_net_exposure():
     api = _api()
     first = datetime(2025, 1, 1, tzinfo=UTC)
@@ -266,6 +268,8 @@ def test_metrics_report_trade_cost_turnover_and_gross_net_exposure():
         actual_weight=0.25,
         quantity=2.5,
         mark_price=10.0,
+        price_observed_at=first,
+        price_available_at=first + timedelta(minutes=5),
         executed_trade=trade,
     )
     second_position = api.PortfolioPositionResult(
@@ -275,6 +279,8 @@ def test_metrics_report_trade_cost_turnover_and_gross_net_exposure():
         actual_weight=0.25,
         quantity=2.5,
         mark_price=11.0,
+        price_observed_at=second,
+        price_available_at=second + timedelta(minutes=5),
     )
     results = api.PortfolioStrategyResultBatch(
         portfolio_id="portfolio-evaluation",
@@ -315,6 +321,23 @@ def test_metrics_report_trade_cost_turnover_and_gross_net_exposure():
 
     metrics = api.PortfolioStrategyEvaluator(periods_per_year=252).evaluate(results)
 
+    first_result = results.results[0]
+    assert first_result.nav == pytest.approx(
+        first_result.free_cash
+        + first_result.restricted_short_collateral
+        + sum(
+            position.actual_weight * first_result.nav
+            for position in first_result.positions
+        )
+    )
+    assert first_result.positions[0].quantity == pytest.approx(2.5)
+    assert first_result.positions[0].mark_price == pytest.approx(10.0)
+    assert first_result.positions[0].price_observed_at == first
+    assert first_result.positions[0].price_available_at == first + timedelta(minutes=5)
+    assert first_result.positions[0].executed_trade == trade
+    assert first_result.turnover == pytest.approx(0.25)
+    assert first_result.transaction_cost == pytest.approx(0.2)
+    assert first_result.financing_cost == pytest.approx(0.05)
     assert _metric(metrics, "trade_count") == 1
     assert _metric(metrics, "turnover") == pytest.approx(0.35)
     assert _metric(metrics, "total_transaction_cost") == pytest.approx(0.5)
@@ -325,6 +348,7 @@ def test_metrics_report_trade_cost_turnover_and_gross_net_exposure():
     assert _metric(metrics, "average_net_exposure") == pytest.approx(0.25)
 
 
+@pytest.mark.requirement("SP-058")
 def test_benchmark_cost_assumptions_must_match():
     api = _api()
     dates = [datetime(2025, 1, 1, tzinfo=UTC), datetime(2026, 1, 1, tzinfo=UTC)]

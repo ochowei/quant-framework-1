@@ -605,6 +605,7 @@ def verify_cost_ledger(cost_results):
         )
 
 
+@pytest.mark.requirement("SP-052")
 def test_buy_and_hold_defaults_to_equal_initial_weights():
     api = _api()
     portfolio = _portfolio(
@@ -621,6 +622,7 @@ def test_buy_and_hold_defaults_to_equal_initial_weights():
     assert _position(entry, "BBB").actual_weight == pytest.approx(0.5)
 
 
+@pytest.mark.requirement("SP-052")
 def test_unavailable_or_future_signal_fails_closed():
     api = _api()
     portfolio = _portfolio(
@@ -647,6 +649,7 @@ def test_unavailable_or_future_signal_fails_closed():
         strategy.run(portfolio, batch)
 
 
+@pytest.mark.requirement("SP-052")
 def test_rejected_and_below_threshold_signals_do_not_exit_position():
     api = _api()
     portfolio = _portfolio(
@@ -674,6 +677,7 @@ def test_rejected_and_below_threshold_signals_do_not_exit_position():
     assert [trade.action for trade in _trades(result, "AAA")] == ["open_long"]
 
 
+@pytest.mark.requirement("SP-051")
 def test_late_or_unknown_open_timestamps_do_not_fill():
     api = _api()
     portfolio = _portfolio(
@@ -698,6 +702,7 @@ def test_late_or_unknown_open_timestamps_do_not_fill():
     assert _trades(results, "AAA") == []
 
 
+@pytest.mark.requirement("SP-051")
 def test_portfolio_member_rejects_incompatible_open_stream():
     api = _api()
     portfolio = _portfolio(
@@ -718,3 +723,97 @@ def test_portfolio_member_rejects_incompatible_open_stream():
             calendar_version=member.calendar_version,
             expected_session_closes=member.expected_session_closes,
         )
+
+
+@pytest.mark.requirement("SP-053")
+def test_exposure_limits_and_reversals_are_applied_deterministically():
+    api = _api()
+    portfolio = _portfolio(
+        api,
+        opens={"AAA": [100, 100, 100, 100], "BBB": [100, 100, 100, 100]},
+    )
+
+    capped = api.PortfolioStrategy(
+        strategy_id="instrument-cap-check",
+        initial_capital=1000,
+        signal_rules={"AAA": _rule(api, "AAA", up_weight=0.8)},
+        max_gross_exposure=0.8,
+        max_instrument_exposure=0.45,
+    ).run(
+        portfolio,
+        _batch(
+            api,
+            [{"instrument": "AAA", "offset": 0, "direction": 1, "reliability": 0.9}],
+        ),
+    )
+    capped_entry = next(
+        item for item in capped.results if item.decision_time.date() == _day(1)
+    )
+    assert _position(capped_entry, "AAA").target_weight == pytest.approx(0.45)
+    assert _position(capped_entry, "AAA").actual_weight == pytest.approx(0.45)
+
+    predictions = _batch(
+        api,
+        [
+            {"instrument": "AAA", "offset": 0, "direction": 1, "reliability": 0.9},
+            {
+                "instrument": "BBB",
+                "offset": 0,
+                "direction": 0,
+                "reliability": 0.9,
+                "method_id": "method-b",
+            },
+            {"instrument": "AAA", "offset": 1, "direction": 0, "reliability": 0.9},
+            {
+                "instrument": "BBB",
+                "offset": 1,
+                "direction": 1,
+                "reliability": 0.9,
+                "method_id": "method-b",
+            },
+        ],
+    )
+    scaled = api.PortfolioStrategy(
+        strategy_id="pro-rata-reversal-check",
+        initial_capital=1000,
+        signal_rules={
+            "AAA": _rule(api, "AAA", up_weight=0.6, down_weight=-0.6),
+            "BBB": _rule(
+                api,
+                "BBB",
+                method_id="method-b",
+                up_weight=0.6,
+                down_weight=-0.6,
+            ),
+        },
+        max_gross_exposure=0.8,
+        max_instrument_exposure=0.7,
+    ).run(portfolio, predictions)
+    scaled_entry = next(
+        item for item in scaled.results if item.decision_time.date() == _day(1)
+    )
+    assert _position(scaled_entry, "AAA").actual_weight == pytest.approx(0.4)
+    assert _position(scaled_entry, "BBB").actual_weight == pytest.approx(-0.4)
+    assert scaled_entry.gross_exposure == pytest.approx(0.8)
+    assert scaled_entry.free_cash >= 0
+    assert scaled_entry.restricted_short_collateral == pytest.approx(
+        scaled_entry.nav * 0.4
+    )
+    assert scaled_entry.nav == pytest.approx(
+        scaled_entry.free_cash
+        + scaled_entry.restricted_short_collateral
+        + sum(
+            position.actual_weight * scaled_entry.nav
+            for position in scaled_entry.positions
+        )
+    )
+
+    reversed_entry = next(
+        item for item in scaled.results if item.decision_time.date() == _day(2)
+    )
+    reversed_trades = [
+        position.executed_trade
+        for position in reversed_entry.positions
+        if position.executed_trade is not None
+    ]
+    assert {trade.action for trade in reversed_trades} == {"close_long", "close_short"}
