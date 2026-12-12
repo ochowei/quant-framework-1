@@ -54,11 +54,11 @@ _EXPECTED_BUY_AND_HOLD_NAV = (
 )
 _EXPECTED_DYNAMIC_NAV = (
     1000.0,
-    998.4861899454675,
-    998.3649849613845,
-    1000.690057048401,
-    992.3658843626794,
-    997.3711339970406,
+    998.7881042227434,
+    998.6910723606861,
+    999.8539881133797,
+    995.6905423439248,
+    998.1939845720026,
 )
 
 
@@ -229,8 +229,8 @@ def _rules(api):
             reliability_name="confidence_score",
             reliability_unit="confidence_score",
             min_reliability=0.0,
-            up_weight=0.8,
-            down_weight=-0.8,
+            up_weight=0.4,
+            down_weight=-0.4,
             max_holding_sessions=5,
             take_profit_return=0.005,
         ),
@@ -241,8 +241,8 @@ def _rules(api):
             reliability_name="confidence_score",
             reliability_unit="confidence_score",
             min_reliability=0.0,
-            up_weight=0.8,
-            down_weight=-0.8,
+            up_weight=0.4,
+            down_weight=-0.4,
             max_holding_sessions=2,
             take_profit_return=10.0,
         ),
@@ -253,8 +253,8 @@ def _rules(api):
             reliability_name="confidence_score",
             reliability_unit="confidence_score",
             min_reliability=0.0,
-            up_weight=0.8,
-            down_weight=-0.8,
+            up_weight=0.4,
+            down_weight=-0.4,
             max_holding_sessions=5,
         ),
     }
@@ -511,12 +511,28 @@ def verify_fixed_independent_expectations(
         (_SESSION_DATES[3], "QQQ", "open_short"),
         (_SESSION_DATES[5], "QQQ", "close_short"),
     ]
+    signal_linked_trades = [
+        trade for trade in dynamic_trades if trade.prediction_id is not None
+    ]
+    rule_triggered_exits = [
+        trade for trade in dynamic_trades if trade.prediction_id is None
+    ]
+    assert len(signal_linked_trades) == 4
+    assert len(rule_triggered_exits) == 2
     assert all(
         trade.method_id == "confidence"
         and trade.model_revision
         and trade.threshold_revision
         and trade.signal_available_at <= trade.executed_at
-        for trade in dynamic_trades
+        for trade in signal_linked_trades
+    )
+    assert all(
+        trade.action in {"close_long", "close_short"}
+        and trade.method_id is None
+        and trade.model_revision is None
+        and trade.threshold_revision is None
+        and trade.signal_available_at is None
+        for trade in rule_triggered_exits
     )
     spy_entry = next(
         trade
@@ -557,8 +573,8 @@ def verify_fixed_independent_expectations(
         position.instrument: position.target_weight
         for position in first_dynamic.positions
     }
-    assert first_weights["SPY"] == pytest.approx(0.5)
-    assert first_weights["QQQ"] == pytest.approx(-0.5)
+    assert first_weights["SPY"] == pytest.approx(0.4)
+    assert first_weights["QQQ"] == pytest.approx(-0.4)
     assert first_weights["TLT"] == 0.0
 
     no_fill = run["missing_open"]
@@ -592,20 +608,28 @@ def verify_fixed_independent_expectations(
         _assert_fixed_tolerance(actual, expected)
     _assert_fixed_tolerance(bh_ledger["fees"], 0.6995103427600681)
     _assert_fixed_tolerance(bh_ledger["turnover"], 0.99930048965724)
-    _assert_fixed_tolerance(dynamic_ledger["fees"], 2.520861172274594)
-    _assert_fixed_tolerance(dynamic_ledger["financing"], 1.050886936752398)
-    _assert_fixed_tolerance(dynamic_ledger["turnover"], 3.6101997663971837)
+    _assert_fixed_tolerance(dynamic_ledger["fees"], 1.6824005149114092)
+    _assert_fixed_tolerance(dynamic_ledger["financing"], 0.6011695301419845)
+    _assert_fixed_tolerance(dynamic_ledger["turnover"], 2.4066565423656536)
 
     _assert_fixed_tolerance(_metric(metrics, "final_equity"), _EXPECTED_DYNAMIC_NAV[-1])
     _assert_fixed_tolerance(
         _metric(metrics, "total_return"), _EXPECTED_DYNAMIC_NAV[-1] / 1000 - 1
     )
     _assert_fixed_tolerance(
-        _metric(metrics, "baseline_total_return"),
+        _metric(
+            metrics,
+            "baseline_total_return",
+            cohort_id=buy_and_hold.strategy_id,
+        ),
         _EXPECTED_BUY_AND_HOLD_NAV[-1] / 1000 - 1,
     )
     _assert_fixed_tolerance(
-        _metric(metrics, "excess_total_return"),
+        _metric(
+            metrics,
+            "excess_total_return",
+            cohort_id=buy_and_hold.strategy_id,
+        ),
         (_EXPECTED_DYNAMIC_NAV[-1] - _EXPECTED_BUY_AND_HOLD_NAV[-1]) / 1000,
     )
     _assert_fixed_tolerance(
