@@ -68,6 +68,7 @@ def load_prices(path, manifest_path, price_column, member=None):
         raise ValueError("Prices must be finite and strictly positive")
     provenance = {
         "snapshot": manifest["id"],
+        "dataset_id": manifest.get("dataset_id"),
         "dataset_version": manifest.get("dataset_version"),
         "source": manifest.get("source_id"),
         "point_in_time": manifest.get("validation", {}).get(
@@ -84,17 +85,25 @@ def load_prices(path, manifest_path, price_column, member=None):
     return pd.Series(values, index=dates), provenance
 
 
-def market_data_from_verified_prices(close, provenance, instrument, price_field):
+def market_data_from_verified_prices(
+    close, provenance, instrument, price_field, *, dataset_id=None
+):
     """Build MarketData only from prices already checked by load_prices."""
     observations = tuple(
         MarketObservation(session_date=timestamp.date(), price=float(price))
         for timestamp, price in close.items()
     )
+    resolved_dataset_id = (
+        dataset_id
+        or provenance.get("dataset_id")
+        or provenance.get("dataset_version")
+        or provenance["snapshot"]
+    )
     return MarketData(
         instrument=instrument,
         observations=observations,
         source_id=provenance["source"] or provenance["snapshot"],
-        dataset_id=provenance["dataset_version"] or provenance["snapshot"],
+        dataset_id=resolved_dataset_id,
         snapshot_id=provenance["snapshot"],
         member=provenance.get("member"),
         input_sha256=provenance["input_digest"],
@@ -106,15 +115,20 @@ def market_data_from_verified_prices(close, provenance, instrument, price_field)
 class SnapshotDataInput:
     """Adapt the existing byte-verifying Snapshot loader to MarketData."""
 
-    def __init__(self, manifest_path):
+    def __init__(self, manifest_path, *, dataset_id=None):
         self.manifest_path = manifest_path
+        self.dataset_id = dataset_id
 
-    def load(self, reference, *, instrument, price_field, member=None):
+    def load(self, reference, *, instrument, price_field, member=None, dataset_id=None):
         close, provenance = load_prices(
             reference, self.manifest_path, price_field, member
         )
         return market_data_from_verified_prices(
-            close, provenance, instrument, price_field
+            close,
+            provenance,
+            instrument,
+            price_field,
+            dataset_id=dataset_id or self.dataset_id,
         )
 
 

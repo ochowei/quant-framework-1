@@ -1,5 +1,19 @@
-"""Shared contracts for selective-prediction workflows."""
+"""Shared contracts and composition entrypoints for selective-prediction workflows."""
 
+from .adapters import (
+    ConfidenceMethod,
+    ShmmMethod,
+    TwoStageMethod,
+    VardMethod,
+)
+from .baseline import AlwaysUpMethod
+from .composition import (
+    CompatibleSignalStrategy,
+    ComposedStrategyRun,
+    SignalCompatibility,
+    compose_strategy_run,
+    validate_signal_compatibility,
+)
 from .contracts import (
     ContractValidationError,
     MarketData,
@@ -20,10 +34,12 @@ from .contracts import (
     validate_outcome_links,
     validate_strategy_outcome_links,
 )
+from .data import SnapshotDataInput
 from .interfaces import (
     DataInput,
     FeaturePreparation,
     PredictionEvaluator,
+    PredictionRequest,
     Predictor,
     ReliabilityEstimator,
     SelectivePredictionMethod,
@@ -33,6 +49,10 @@ from .interfaces import (
 )
 
 __all__ = [
+    "AlwaysUpMethod",
+    "CompatibleSignalStrategy",
+    "ComposedStrategyRun",
+    "ConfidenceMethod",
     "ContractValidationError",
     "DataInput",
     "FeaturePreparation",
@@ -45,6 +65,7 @@ __all__ = [
     "Prediction",
     "PredictionBatch",
     "PredictionEvaluator",
+    "PredictionRequest",
     "Predictor",
     "ReliabilityEstimate",
     "ReliabilityEstimator",
@@ -52,12 +73,19 @@ __all__ = [
     "SelectionStatus",
     "SelectivePredictionMethod",
     "Selector",
+    "ShmmMethod",
+    "SignalCompatibility",
+    "SnapshotDataInput",
     "Strategy",
     "StrategyEvaluator",
     "StrategyOutcome",
     "StrategyOutcomeBatch",
     "StrategyResult",
     "StrategyResultBatch",
+    "TwoStageMethod",
+    "VardMethod",
+    "compose_strategy_run",
     "validate_outcome_links",
+    "validate_signal_compatibility",
     "validate_strategy_outcome_links",
 ]
