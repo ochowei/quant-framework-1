@@ -60,6 +60,7 @@ from .portfolio_contracts import (
     align_portfolio_sessions,
     collect_portfolio_predictions,
 )
+from .portfolio_evaluation import PortfolioEvaluator
 from .portfolio_strategy import (
     AllocationPolicyConfig,
     ExecutionConfig,
@@ -89,6 +90,7 @@ __all__ = [
     "Outcome",
     "OutcomeBatch",
     "PortfolioDecision",
+    "PortfolioEvaluator",
     "PortfolioMarketData",
     "PortfolioResultBatch",
     "PortfolioSnapshot",
