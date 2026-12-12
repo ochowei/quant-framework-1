@@ -83,4 +83,6 @@ markers = [
   "SP-047: method adapter timing, availability and Two-Stage isolation",
   "SP-048: multi-asset MarketData and common evaluation window",
   "SP-049: multi-asset portfolio state and prediction collection contracts",
+  "SP-050: multi-asset Allocation Policy and Buy and Hold",
+  "SP-051: daily execution simulation, risk limits and portfolio accounting",
 ]
