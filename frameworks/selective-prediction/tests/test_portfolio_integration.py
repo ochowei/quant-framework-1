@@ -126,12 +126,13 @@ def run_e2e_real_snapshot(real_snapshot_context):
     bh_metrics = evaluator.evaluate(bh_run1)
 
     # 2. Signal-driven strategy fed by real ConfidenceMethod across SPY & QQQ
+    #    Anchor block checkpoint at 2023-12-29 so training_cutoff strictly precedes window.start.
     #    (No two-stage extra required!)
     conf_preds = collect_portfolio_predictions(
         pmd,
         method=ConfidenceMethod(),
         method_settings={
-            "start": window.start.isoformat(),
+            "start": "2023-12-29",
             "end": window.end.isoformat(),
             "seed": 19,
             "quantile": 0.5,
