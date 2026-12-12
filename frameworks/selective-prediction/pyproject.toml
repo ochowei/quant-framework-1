@@ -85,4 +85,5 @@ markers = [
   "SP-049: multi-asset portfolio state and prediction collection contracts",
   "SP-050: multi-asset Allocation Policy and Buy and Hold",
   "SP-051: daily execution simulation, risk limits and portfolio accounting",
+  "SP-052: multi-asset portfolio performance evaluation and baseline comparison",
 ]
