@@ -5,12 +5,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Protocol, TypeVar
+from typing import Any, Protocol, TypeVar, overload
 
 from .contracts import (
     MarketData,
     Metrics,
     OutcomeBatch,
+    PortfolioMarketData,
+    PortfolioStrategyResultBatch,
     PredictionBatch,
     ReliabilityEstimate,
     Selection,
@@ -85,14 +87,31 @@ class PredictionEvaluator(Protocol):
 
 
 class Strategy(Protocol):
+    @overload
     def run(
         self,
         market_data: MarketData,
         predictions: PredictionBatch | None = None,
     ) -> StrategyResultBatch: ...
 
+    @overload
+    def run(
+        self,
+        market_data: PortfolioMarketData,
+        predictions: PredictionBatch | None = None,
+    ) -> PortfolioStrategyResultBatch: ...
+
 
 class StrategyEvaluator(Protocol):
+    @overload
     def evaluate(
         self, results: StrategyResultBatch, outcomes: StrategyOutcomeBatch
+    ) -> Metrics: ...
+
+    @overload
+    def evaluate(
+        self,
+        results: PortfolioStrategyResultBatch,
+        *,
+        baseline: PortfolioStrategyResultBatch | None = None,
     ) -> Metrics: ...

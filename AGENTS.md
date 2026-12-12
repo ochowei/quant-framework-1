@@ -8,6 +8,8 @@ This repository reproduces and extends executable quantitative research methods.
 
 Read [architecture](specs/architecture.md), [specification standard](specs/specification-standard.md) and the relevant [domain specifications](specs/repository/). These Specs are the normative authority. Use the [contract index](docs/asset-contract.md) to find the relevant domain and historical sources. AGENTS.md and Skills guide operation rather than establish a second contract. On conflict or possible loss of a legacy obligation, stop the affected change and seek resolution.
 
+When changing terminology, responsibilities or interfaces, consult the non-normative [Glossary](docs/glossary.md) and the corresponding Specs; the Specs remain authoritative.
+
 ### Skill routing
 
 | Task | Read and follow |

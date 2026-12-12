@@ -8,6 +8,12 @@ from .contracts import (
     Metrics,
     Outcome,
     OutcomeBatch,
+    PortfolioMarketData,
+    PortfolioMarketMember,
+    PortfolioPositionResult,
+    PortfolioStrategyResult,
+    PortfolioStrategyResultBatch,
+    PortfolioTradeResult,
     Prediction,
     PredictionBatch,
     ReliabilityEstimate,
@@ -31,6 +37,8 @@ from .interfaces import (
     Strategy,
     StrategyEvaluator,
 )
+from .portfolio_evaluation import PortfolioStrategyEvaluator
+from .portfolio_strategy import PortfolioSignalRule, PortfolioStrategy
 
 __all__ = [
     "ContractValidationError",
@@ -42,6 +50,15 @@ __all__ = [
     "Metrics",
     "Outcome",
     "OutcomeBatch",
+    "PortfolioMarketData",
+    "PortfolioMarketMember",
+    "PortfolioPositionResult",
+    "PortfolioSignalRule",
+    "PortfolioStrategy",
+    "PortfolioStrategyEvaluator",
+    "PortfolioStrategyResult",
+    "PortfolioStrategyResultBatch",
+    "PortfolioTradeResult",
     "Prediction",
     "PredictionBatch",
     "PredictionEvaluator",

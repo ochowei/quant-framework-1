@@ -25,6 +25,7 @@ from .contracts import (
     ReliabilityEstimate,
     Selection,
     SelectionStatus,
+    to_primitive,
 )
 from .daily_strategy import (
     BuyAndHoldStrategy,
@@ -250,8 +251,8 @@ def run_baseline(args, *, command):
             }
         )
     evaluation = {
-        "prediction_metrics": [asdict(item) for item in prediction_metrics.items],
-        "strategy_metrics": [asdict(item) for item in strategy_metrics.items],
+        "prediction_metrics": to_primitive(prediction_metrics)["items"],
+        "strategy_metrics": to_primitive(strategy_metrics)["items"],
     }
     run = {
         "mode": "exploration",

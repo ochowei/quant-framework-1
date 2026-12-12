@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from datetime import date
+from datetime import date, datetime
 from itertools import pairwise
 
 from .contracts import (
@@ -18,6 +18,7 @@ from .contracts import (
     StrategyOutcomeBatch,
     StrategyResult,
     StrategyResultBatch,
+    _validate_signal_availability,
     validate_strategy_outcome_links,
 )
 from .interfaces import Strategy, StrategyEvaluator
@@ -54,22 +55,39 @@ class BuyAndHoldStrategy(Strategy):
         if market_data.adjustment_semantics != "total_return_proxy":
             raise ContractValidationError("declare a compatible total-return proxy")
         if predictions is not None:
+            is_version_two = predictions.schema_version == 2
+            if is_version_two:
+                _validate_signal_availability(predictions)
             selected = {item.prediction_id: item for item in predictions.selections}
             signals = {}
             for item in predictions.predictions:
-                session = item.decision_time
+                session = item.target_start if is_version_two else item.decision_time
+                timestamp_matches_session = (
+                    isinstance(item.decision_time, datetime) and type(session) is date
+                )
                 if (
                     session in signals
                     or item.instrument != market_data.instrument
-                    or item.method_id != "always_up"
-                    or item.variant_id != "baseline"
+                    or (
+                        not is_version_two
+                        and (
+                            item.method_id != "always_up"
+                            or item.variant_id != "baseline"
+                        )
+                    )
                     or item.prediction_type != "binary_direction"
                     or item.prediction_value != 1
-                    or item.target_start != session
-                    or item.reliability is None
-                    or item.reliability.name != "fixed_confidence_score"
-                    or item.reliability.unit != "fixed_acceptance_score"
-                    or item.reliability.value != 1
+                    or (item.target_start != session if is_version_two else False)
+                    or (is_version_two and not timestamp_matches_session)
+                    or (
+                        not is_version_two
+                        and (
+                            item.reliability is None
+                            or item.reliability.name != "fixed_confidence_score"
+                            or item.reliability.unit != "fixed_acceptance_score"
+                            or item.reliability.value != 1
+                        )
+                    )
                     or selected[item.prediction_id].status
                     is not SelectionStatus.ACCEPTED
                 ):

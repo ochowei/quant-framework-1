@@ -12,3 +12,15 @@ Feature: Independent strategy and strategy evaluation contracts
     Given strategy decisions and separately matured monthly returns
     When strategy evaluation computes portfolio metrics
     Then it applies monthly exposure and transaction cost semantics
+
+  @SP-045 @SP-046
+  Scenario: One strategy accepts compatible version 2 signals from different methods
+    Given daily market data and compatible version 2 Up signals from two methods
+    When the same Buy and Hold strategy runs with each method batch
+    Then both batches produce the same full-exposure strategy decisions
+
+  @SP-045 @SP-046
+  Scenario: A strategy rejects a version 2 signal that is not yet available
+    Given a version 2 signal that becomes available after its decision time
+    When Buy and Hold runs with that signal
+    Then it rejects the unavailable signal explicitly
