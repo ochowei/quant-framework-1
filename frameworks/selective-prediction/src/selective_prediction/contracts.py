@@ -169,6 +169,9 @@ class Prediction:
     prediction_value: Any
     reliability: ReliabilityEstimate | None = None
     diagnostics: Mapping[str, Any] | None = None
+    signal_available_at: date | datetime | None = None
+    model_version: str | None = None
+    threshold_version: str | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -181,8 +184,12 @@ class Prediction:
             _identifier(getattr(self, name), name)
         for name in ("decision_time", "information_cutoff", "target_start"):
             _time(getattr(self, name), name)
-        for name in ("training_cutoff", "target_end"):
+        for name in ("training_cutoff", "target_end", "signal_available_at"):
             _time(getattr(self, name), name, optional=True)
+        for name in ("model_version", "threshold_version"):
+            value = getattr(self, name)
+            if value is not None:
+                _identifier(value, name)
         if not _not_after(
             self.information_cutoff,
             self.decision_time,
@@ -199,6 +206,28 @@ class Prediction:
             raise ContractValidationError(
                 "training_cutoff cannot follow information_cutoff"
             )
+        if self.signal_available_at is not None:
+            if isinstance(self.information_cutoff, datetime) and not isinstance(
+                self.signal_available_at, datetime
+            ):
+                raise ContractValidationError(
+                    "signal_available_at cannot have lower precision than information_cutoff"
+                )
+            if not isinstance(self.information_cutoff, datetime) and isinstance(
+                self.signal_available_at, datetime
+            ):
+                if self.signal_available_at.date() < self.information_cutoff:
+                    raise ContractValidationError(
+                        "signal_available_at cannot precede information_cutoff"
+                    )
+            elif not _not_after(
+                self.information_cutoff,
+                self.signal_available_at,
+                "information_cutoff/signal_available_at",
+            ):
+                raise ContractValidationError(
+                    "signal_available_at cannot precede information_cutoff"
+                )
         if self.target_end is not None and _not_after(
             self.target_end, self.target_start, "target_end/target_start"
         ):
@@ -447,6 +476,8 @@ class Metric:
     variant_id: str | None = None
     cohort_id: str | None = None
     window_id: str | None = None
+    strategy_id: str | None = None
+    portfolio_id: str | None = None
 
     def __post_init__(self) -> None:
         _identifier(self.name, "name")
@@ -459,7 +490,14 @@ class Metric:
                 raise ContractValidationError(
                     "value must be null when denominator is zero"
                 )
-        for name in ("method_id", "variant_id", "cohort_id", "window_id"):
+        for name in (
+            "method_id",
+            "variant_id",
+            "cohort_id",
+            "window_id",
+            "strategy_id",
+            "portfolio_id",
+        ):
             value = getattr(self, name)
             if value is not None:
                 _identifier(value, name)
@@ -474,7 +512,15 @@ class Metrics:
         if self.schema_version != 1:
             raise ContractValidationError("schema_version must be 1")
         keys = [
-            (item.name, item.method_id, item.variant_id, item.cohort_id, item.window_id)
+            (
+                item.name,
+                item.method_id,
+                item.variant_id,
+                item.strategy_id,
+                item.portfolio_id,
+                item.cohort_id,
+                item.window_id,
+            )
             for item in self.items
         ]
         if len(set(keys)) != len(keys):

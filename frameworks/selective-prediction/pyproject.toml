@@ -1,6 +1,6 @@
 [project]
 name = "selective-prediction"
-version = "0.2.0"
+version = "0.3.0"
 description = "Walk-forward selective prediction research"
 requires-python = ">=3.13.5,<3.14"
 dependencies = ["catboost==1.2.10", "numpy>=2,<3", "pandas>=2.2,<3", "scikit-learn>=1.6,<2", "pyyaml>=6,<7"]
@@ -78,4 +78,12 @@ markers = [
   "SP-042: daily strategy metrics",
   "SP-043: baseline prediction metrics",
   "SP-044: baseline execution and evidence",
+  "SP-045: strategy metric attribution and V1 schema compatibility",
+  "SP-046: common strategy composition and signal compatibility",
+  "SP-047: method adapter timing, availability and Two-Stage isolation",
+  "SP-048: multi-asset MarketData and common evaluation window",
+  "SP-049: multi-asset portfolio state and prediction collection contracts",
+  "SP-050: multi-asset Allocation Policy and Buy and Hold",
+  "SP-051: daily execution simulation, risk limits and portfolio accounting",
+  "SP-052: multi-asset portfolio performance evaluation and baseline comparison",
 ]

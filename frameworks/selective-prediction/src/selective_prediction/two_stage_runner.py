@@ -94,6 +94,8 @@ def run_two_stage(
         windows.decision_indices,
         windows.target_indices,
         config.get("split"),
+        split_dates=config.get("split_dates"),
+        observation_dates=selected_prices.index,
     )
     stage_indices = split_plan["indices"]
     m1_validation_indices = stage_indices["m1_validation"]
