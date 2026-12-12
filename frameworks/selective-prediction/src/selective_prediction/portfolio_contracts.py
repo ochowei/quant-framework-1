@@ -249,16 +249,8 @@ def align_portfolio_sessions(
     # Pre-seed causal prior valuation price strictly from sessions < window.start.
     last_price: dict[str, float | None] = {}
     for instrument, series in market_data.assets.items():
-        val_series = (
-            market_data.execution_prices[instrument]
-            if market_data.execution_prices
-            and instrument in market_data.execution_prices
-            else series
-        )
         prior = [
-            obs.price
-            for obs in val_series.observations
-            if obs.session_date < window.start
+            obs.price for obs in series.observations if obs.session_date < window.start
         ]
         last_price[instrument] = prior[-1] if prior else None
 
@@ -289,7 +281,7 @@ def align_portfolio_sessions(
                 tradable = True
                 status = "observed"
                 exec_price = exec_obs.price
-                val_price = exec_obs.price
+                val_price = obs.price
                 last_price[instrument] = val_price
 
             sig_entry = signals_by_asset[instrument].get(session)

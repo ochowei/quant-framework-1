@@ -60,10 +60,17 @@ from .portfolio_contracts import (
     align_portfolio_sessions,
     collect_portfolio_predictions,
 )
+from .portfolio_strategy import (
+    AllocationPolicyConfig,
+    ExecutionConfig,
+    MultiAssetBuyAndHoldStrategy,
+    MultiAssetPortfolioStrategy,
+)
 
 __all__ = [
     "AlignedAssetState",
     "AlignedPortfolioSession",
+    "AllocationPolicyConfig",
     "AlwaysUpMethod",
     "CommonEvaluationWindow",
     "CompatibleSignalStrategy",
@@ -71,11 +78,14 @@ __all__ = [
     "ConfidenceMethod",
     "ContractValidationError",
     "DataInput",
+    "ExecutionConfig",
     "FeaturePreparation",
     "MarketData",
     "MarketObservation",
     "Metric",
     "Metrics",
+    "MultiAssetBuyAndHoldStrategy",
+    "MultiAssetPortfolioStrategy",
     "Outcome",
     "OutcomeBatch",
     "PortfolioDecision",
