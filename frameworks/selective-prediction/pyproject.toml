@@ -78,4 +78,7 @@ markers = [
   "SP-042: daily strategy metrics",
   "SP-043: baseline prediction metrics",
   "SP-044: baseline execution and evidence",
+  "SP-045: strategy metric attribution and V1 schema compatibility",
+  "SP-046: common strategy composition and signal compatibility",
+  "SP-047: method adapter timing, availability and Two-Stage isolation",
 ]
