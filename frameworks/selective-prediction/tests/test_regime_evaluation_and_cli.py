@@ -485,3 +485,145 @@ def test_r03_compare_baseline_validates_cash_flow_schedule_and_periods():
     ).run(pmd_365, window)
     with pytest.raises(ContractValidationError, match="periods_per_year"):
         ev.compare_baseline(s_same_a, s_365)
+
+
+@pytest.mark.requirement("SP-058")
+def test_r02_fixed_backtest_reports_unverified_freeze_by_default(tmp_path):
+    """R02: Without a pre-OOS freeze record, parameters_frozen_before_oos must NOT be True."""
+    runner = _regime_runner()
+    out_dir = tmp_path / "r02_unverified"
+    runner.run_regime_allocation_study(
+        signal_prices=YAHOO_FILES / "etfs/SPY.csv",
+        signal_manifest=YAHOO_MANIFEST,
+        signal_member="etfs/SPY.csv",
+        signal_instrument="SPY",
+        base_prices=YAHOO_FILES / "etfs/SPY.csv",
+        base_manifest=YAHOO_MANIFEST,
+        base_member="etfs/SPY.csv",
+        base_instrument="SPY",
+        leveraged_prices=LEV_FILES / "etfs/SSO.csv",
+        leveraged_manifest=LEV_MANIFEST,
+        leveraged_member="etfs/SSO.csv",
+        leveraged_instrument="SSO",
+        start=date(2023, 1, 3),
+        end=date(2023, 12, 29),
+        output_dir=out_dir,
+    )
+    run_meta = json.loads((out_dir / "run.json").read_text())
+    assert run_meta["parameters_frozen_before_oos"] is False
+    assert run_meta["freeze_status"] == "unverified"
+    assert run_meta["study_mode"] == "fixed_parameter_backtest"
+    assert "parameter_hash" in run_meta
+
+
+@pytest.mark.requirement("SP-058")
+def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path):
+    """R02: Verify non-overlapping research/OOS windows, freeze hash verification, and continuous state."""
+    from selective_prediction.contracts import ContractValidationError
+
+    runner = _regime_runner()
+    assert hasattr(runner, "ParameterFreezeRecord"), (
+        "ParameterFreezeRecord not implemented"
+    )
+    assert hasattr(runner, "compute_regime_parameter_hash"), (
+        "compute_regime_parameter_hash not implemented"
+    )
+
+    common_kwargs = {
+        "signal_prices": YAHOO_FILES / "etfs/SPY.csv",
+        "signal_manifest": YAHOO_MANIFEST,
+        "signal_member": "etfs/SPY.csv",
+        "signal_instrument": "SPY",
+        "base_prices": YAHOO_FILES / "etfs/SPY.csv",
+        "base_manifest": YAHOO_MANIFEST,
+        "base_member": "etfs/SPY.csv",
+        "base_instrument": "SPY",
+        "leveraged_prices": LEV_FILES / "etfs/SSO.csv",
+        "leveraged_manifest": LEV_MANIFEST,
+        "leveraged_member": "etfs/SSO.csv",
+        "leveraged_instrument": "SSO",
+        "sma_windows": (10, 250),
+        "buffer_pct": 0.02,
+        "initial_capital": 10000.0,
+        "contribution_amount": 1000.0,
+    }
+
+    # 1. Reject overlapping research_end >= start
+    with pytest.raises(ContractValidationError, match="overlap|precede"):
+        runner.run_regime_allocation_study(
+            **common_kwargs,
+            research_start=date(2021, 1, 4),
+            research_end=date(2023, 1, 3),
+            start=date(2023, 1, 3),
+            end=date(2023, 12, 29),
+            output_dir=tmp_path / "overlap",
+        )
+
+    # 2. Valid freeze record
+    param_hash = runner.compute_regime_parameter_hash(
+        signal_instrument="SPY",
+        base_instrument="SPY",
+        leveraged_instrument="SSO",
+        sma_windows=(10, 250),
+        buffer_pct=0.02,
+        regime_weights={
+            "warmup": {},
+            "all_above": {"SSO": 1.0},
+            "partial_above": {"SPY": 1.0},
+            "all_below": {},
+        },
+        initial_capital=10000.0,
+        contribution_amount=1000.0,
+        contribution_day=1,
+        non_trading_day_rule="next_trading_day",
+        buy_fee_bps=0.0,
+        sell_fee_bps=0.0,
+        min_fee=0.0,
+        sell_tax_bps=0.0,
+        slippage_bps=0.0,
+        dividend_mode="none",
+        apply_splits=False,
+        price_column="Close",
+        execution_price_column="Open",
+    )
+    freeze = runner.ParameterFreezeRecord(
+        freeze_id="freeze-2022-12-30",
+        parameter_hash=param_hash,
+        research_start=date(2021, 1, 4),
+        research_end=date(2022, 12, 30),
+        frozen_at="2022-12-31T00:00:00+00:00",
+        freeze_source="pre_oos_review_board",
+    )
+
+    # 3. Reject modified parameter (e.g. buffer_pct=0.03 vs frozen 0.02)
+    modified_kwargs = dict(common_kwargs)
+    modified_kwargs["buffer_pct"] = 0.03
+    with pytest.raises(ContractValidationError, match="hash|modified|mismatch"):
+        runner.run_regime_allocation_study(
+            **modified_kwargs,
+            research_start=date(2021, 1, 4),
+            research_end=date(2022, 12, 30),
+            start=date(2023, 1, 3),
+            end=date(2023, 12, 29),
+            freeze_record=freeze,
+            output_dir=tmp_path / "modified",
+        )
+
+    # 4. Valid frozen OOS execution with continuous carryover
+    out_dir = tmp_path / "valid_oos"
+    runner.run_regime_allocation_study(
+        **common_kwargs,
+        research_start=date(2021, 1, 4),
+        research_end=date(2022, 12, 30),
+        start=date(2023, 1, 3),
+        end=date(2023, 12, 29),
+        freeze_record=freeze,
+        output_dir=out_dir,
+    )
+    run_meta = json.loads((out_dir / "run.json").read_text())
+    assert run_meta["parameters_frozen_before_oos"] is True
+    assert run_meta["freeze_status"] == "verified_from_freeze_record"
+    assert run_meta["study_mode"] == "out_of_sample_frozen"
+    assert run_meta["state_continuity"] == "continuous_carryover"
+    assert run_meta["research_cutoff"] == "2022-12-30"
+    assert run_meta["parameter_hash"] == param_hash
