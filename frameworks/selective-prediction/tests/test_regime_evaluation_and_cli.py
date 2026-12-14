@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, scenario, then, when
 from selective_prediction.contracts import MarketData, MarketObservation
-from selective_prediction.data import SnapshotDataInput
 from selective_prediction.portfolio_contracts import (
     CommonEvaluationWindow,
     PortfolioMarketData,
@@ -19,21 +18,22 @@ from selective_prediction.portfolio_contracts import (
 from selective_prediction.portfolio_evaluation import PortfolioEvaluator
 from selective_prediction.portfolio_strategy import (
     CashFlowScheduleConfig,
-    ExecutionConfig,
     MultiAssetBuyAndHoldStrategy,
-    RegimeAllocationConfig,
-    RegimeAllocationStrategy,
 )
-from selective_prediction.regime import RegimeDetectorConfig, SmaBandRule
 
 FEATURE = "../features/portfolio-evaluation-cashflow.feature"
 ROOT = Path(__file__).resolve().parents[3]
-YAHOO_MANIFEST = ROOT / "datasets/market-data-daily/snapshots/yahoo-finance-20261208.yaml"
+YAHOO_MANIFEST = (
+    ROOT / "datasets/market-data-daily/snapshots/yahoo-finance-20261208.yaml"
+)
 YAHOO_FILES = ROOT / "datasets/market-data-daily/files/yahoo-finance-20261208"
 LEV_MANIFEST = (
-    ROOT / "datasets/market-data-daily/snapshots/yahoo-finance-leveraged-etfs-20261211.yaml"
+    ROOT
+    / "datasets/market-data-daily/snapshots/yahoo-finance-leveraged-etfs-20261211.yaml"
 )
-LEV_FILES = ROOT / "datasets/market-data-daily/files/yahoo-finance-leveraged-etfs-20261211"
+LEV_FILES = (
+    ROOT / "datasets/market-data-daily/files/yahoo-finance-leveraged-etfs-20261211"
+)
 
 
 def _regime_runner():
@@ -181,7 +181,9 @@ def run_three_way_comparison(historical_spy_sso_args):
     return runner.run_regime_allocation_study(**historical_spy_sso_args)
 
 
-@then("all three strategies share identical initial capital, DCA schedule, and transaction costs")
+@then(
+    "all three strategies share identical initial capital, DCA schedule, and transaction costs"
+)
 def check_shared_basis(three_way_output):
     for key in ("base_buy_and_hold", "leveraged_buy_and_hold", "three_state_regime"):
         metrics = three_way_output["metrics"][key]
@@ -235,7 +237,12 @@ def test_hand_checked_twr_xirr_and_adjusted_mdd():
         assets={
             "ETF": _md(
                 "ETF",
-                ((days[0], 100.0), (days[1], 110.0), (days[2], 110.0), (days[3], 121.0)),
+                (
+                    (days[0], 100.0),
+                    (days[1], 110.0),
+                    (days[2], 110.0),
+                    (days[3], 121.0),
+                ),
             )
         },
         calendar=days,

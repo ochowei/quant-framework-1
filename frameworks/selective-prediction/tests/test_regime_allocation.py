@@ -104,9 +104,15 @@ def rotation_context():
     base_prices = (100.0, 100.0, 100.0, 100.0, 110.0, 108.0, 105.0, 100.0, 101.0)
     lev_prices = (50.0, 50.0, 50.0, 50.0, 60.0, 58.0, 55.0, 50.0, 51.0)
 
-    sig_md = _md("SIG", tuple((d, p, 0.0, 1.0) for d, p in zip(days, sig_prices, strict=True)))
-    base_md = _md("BASE", tuple((d, p, 0.0, 1.0) for d, p in zip(days, base_prices, strict=True)))
-    lev_md = _md("LEV", tuple((d, p, 0.0, 1.0) for d, p in zip(days, lev_prices, strict=True)))
+    sig_md = _md(
+        "SIG", tuple((d, p, 0.0, 1.0) for d, p in zip(days, sig_prices, strict=True))
+    )
+    base_md = _md(
+        "BASE", tuple((d, p, 0.0, 1.0) for d, p in zip(days, base_prices, strict=True))
+    )
+    lev_md = _md(
+        "LEV", tuple((d, p, 0.0, 1.0) for d, p in zip(days, lev_prices, strict=True))
+    )
 
     pmd = PortfolioMarketData(
         portfolio_id="rot-port",
@@ -120,7 +126,11 @@ def rotation_context():
     window = CommonEvaluationWindow(
         start=days[0],
         end=days[-1],
-        training_cutoffs={"SIG": date(2025, 1, 1), "BASE": date(2025, 1, 1), "LEV": date(2025, 1, 1)},
+        training_cutoffs={
+            "SIG": date(2025, 1, 1),
+            "BASE": date(2025, 1, 1),
+            "LEV": date(2025, 1, 1),
+        },
     )
     return pmd, window
 
@@ -172,7 +182,9 @@ def check_target_weights(rotation_result):
 
 @then("rotation trades execute sells before buys at the next tradable session")
 def check_sell_before_buy(rotation_result):
-    trades_jan13 = [t for t in rotation_result.trades if t.execution_date == date(2025, 1, 13)]
+    trades_jan13 = [
+        t for t in rotation_result.trades if t.execution_date == date(2025, 1, 13)
+    ]
     assert len(trades_jan13) == 2
     assert trades_jan13[0].side == "sell"
     assert trades_jan13[0].instrument == "LEV"
@@ -184,11 +196,15 @@ def check_sell_before_buy(rotation_result):
 @then("unchanged regime sessions produce zero unnecessary rotation trades")
 def check_no_unnecessary_trades(rotation_result):
     # Jan 9 regime is still all_above -> zero trades on Jan 10
-    trades_jan10 = [t for t in rotation_result.trades if t.execution_date == date(2025, 1, 10)]
+    trades_jan10 = [
+        t for t in rotation_result.trades if t.execution_date == date(2025, 1, 10)
+    ]
     assert trades_jan10 == []
 
 
-@then("cash never becomes negative and gross exposure never exceeds the configured limit")
+@then(
+    "cash never becomes negative and gross exposure never exceeds the configured limit"
+)
 def check_cash_and_exposure(rotation_result):
     for snap in rotation_result.snapshots:
         assert snap.cash >= -1e-9
@@ -283,7 +299,9 @@ def run_dca(dca_context):
     return strat.run(pmd, window)
 
 
-@then("DCA contributions defer to the next tradable session and allocate under the active regime")
+@then(
+    "DCA contributions defer to the next tradable session and allocate under the active regime"
+)
 def check_dca_deferral(dca_result):
     snaps = {s.session_date: s for s in dca_result.snapshots}
     assert snaps[date(2025, 1, 2)].external_cash_flow == pytest.approx(1000.0)
@@ -295,7 +313,9 @@ def check_dca_deferral(dca_result):
     assert feb_trades[0].side == "buy"
 
 
-@then("dividends and stock splits update cash and position quantities without double-counting")
+@then(
+    "dividends and stock splits update cash and position quantities without double-counting"
+)
 def check_dividends_and_splits(dca_result):
     snaps = {s.session_date: s for s in dca_result.snapshots}
     # Dividend on Jan 7
@@ -306,7 +326,9 @@ def check_dividends_and_splits(dca_result):
     assert qty_after >= qty_before * 2.0 - 1e-6
 
 
-@then("buy fees, sell fees, minimum fees, sell tax, and slippage are deducted from cash")
+@then(
+    "buy fees, sell fees, minimum fees, sell tax, and slippage are deducted from cash"
+)
 def check_cost_deduction(dca_result):
     assert len(dca_result.trades) >= 2
     for trade in dca_result.trades:
@@ -359,8 +381,24 @@ def test_differentiated_sell_tax_and_per_instrument_costs():
     pmd = PortfolioMarketData(
         portfolio_id="cost-port",
         assets={
-            "SIG": _md("SIG", ((days[0], 100.0, 0.0, 1.0), (days[1], 110.0, 0.0, 1.0), (days[2], 80.0, 0.0, 1.0), (days[3], 80.0, 0.0, 1.0))),
-            "ETF": _md("ETF", ((days[0], 100.0, 0.0, 1.0), (days[1], 100.0, 0.0, 1.0), (days[2], 100.0, 0.0, 1.0), (days[3], 100.0, 0.0, 1.0))),
+            "SIG": _md(
+                "SIG",
+                (
+                    (days[0], 100.0, 0.0, 1.0),
+                    (days[1], 110.0, 0.0, 1.0),
+                    (days[2], 80.0, 0.0, 1.0),
+                    (days[3], 80.0, 0.0, 1.0),
+                ),
+            ),
+            "ETF": _md(
+                "ETF",
+                (
+                    (days[0], 100.0, 0.0, 1.0),
+                    (days[1], 100.0, 0.0, 1.0),
+                    (days[2], 100.0, 0.0, 1.0),
+                    (days[3], 100.0, 0.0, 1.0),
+                ),
+            ),
         },
         calendar=days,
         calendar_id="syn",
@@ -398,5 +436,7 @@ def test_differentiated_sell_tax_and_per_instrument_costs():
     assert sells[0].tax_amount == pytest.approx(sells[0].notional * 0.003)
     assert sells[0].fee_amount >= 5.0 - 1e-9
     # Exact cash reconciliation: initial - buy_cost - sell_cost == final_cash
-    total_costs = sum(t.fee_amount + t.tax_amount + t.slippage_amount for t in res.trades)
+    total_costs = sum(
+        t.fee_amount + t.tax_amount + t.slippage_amount for t in res.trades
+    )
     assert res.snapshots[-1].total_equity == pytest.approx(10000.0 - total_costs)

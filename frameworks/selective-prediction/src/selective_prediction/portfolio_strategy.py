@@ -63,7 +63,9 @@ class InstrumentCostConfig:
         object.__setattr__(self, "sell_tax_bps", sell_tax)
         object.__setattr__(self, "slippage_bps", slip)
 
-    def compute_trade_costs(self, notional: float, side: str) -> tuple[float, float, float]:
+    def compute_trade_costs(
+        self, notional: float, side: str
+    ) -> tuple[float, float, float]:
         """Return (fee_amount, tax_amount, slippage_amount) for a trade notional."""
         if notional <= 0.0:
             return 0.0, 0.0, 0.0
@@ -195,7 +197,9 @@ class RegimeAllocationConfig:
             raise ContractValidationError("regime_weights must be a non-empty mapping")
         for regime_id, weights in self.regime_weights.items():
             if not isinstance(regime_id, str) or not regime_id.strip():
-                raise ContractValidationError("regime_weights keys must be non-empty strings")
+                raise ContractValidationError(
+                    "regime_weights keys must be non-empty strings"
+                )
             if not isinstance(weights, Mapping):
                 raise ContractValidationError(
                     f"regime_weights[{regime_id!r}] must be a mapping"
@@ -203,7 +207,9 @@ class RegimeAllocationConfig:
             total_w = 0.0
             for inst, w in weights.items():
                 if not isinstance(inst, str) or not inst.strip():
-                    raise ContractValidationError("instrument key must be a non-empty string")
+                    raise ContractValidationError(
+                        "instrument key must be a non-empty string"
+                    )
                 w_val = _finite(w, f"regime_weights[{regime_id!r}][{inst!r}]")
                 if w_val < 0.0:
                     raise ContractValidationError(
@@ -290,10 +296,27 @@ class ExecutionConfig:
         slip = _finite(self.slippage_bps, "slippage_bps")
         min_fee = _finite(self.min_fee, "min_fee")
         sell_tax = _finite(self.sell_tax_bps, "sell_tax_bps")
-        buy_fee = fee if self.buy_fee_bps is None else _finite(self.buy_fee_bps, "buy_fee_bps")
-        sell_fee = fee if self.sell_fee_bps is None else _finite(self.sell_fee_bps, "sell_fee_bps")
-        if fee < 0 or slip < 0 or min_fee < 0 or sell_tax < 0 or buy_fee < 0 or sell_fee < 0:
-            raise ContractValidationError("fee, tax, min_fee, and slippage must be nonnegative")
+        buy_fee = (
+            fee
+            if self.buy_fee_bps is None
+            else _finite(self.buy_fee_bps, "buy_fee_bps")
+        )
+        sell_fee = (
+            fee
+            if self.sell_fee_bps is None
+            else _finite(self.sell_fee_bps, "sell_fee_bps")
+        )
+        if (
+            fee < 0
+            or slip < 0
+            or min_fee < 0
+            or sell_tax < 0
+            or buy_fee < 0
+            or sell_fee < 0
+        ):
+            raise ContractValidationError(
+                "fee, tax, min_fee, and slippage must be nonnegative"
+            )
         if (buy_fee + slip) >= 10000 or (sell_fee + sell_tax + slip) >= 10000:
             raise ContractValidationError(
                 "fee_bps, sell_tax_bps, and slippage_bps must sum to < 10000"
@@ -313,7 +336,9 @@ class ExecutionConfig:
             return self.per_instrument_costs[instrument]
         return InstrumentCostConfig(
             buy_fee_bps=self.fee_bps if self.buy_fee_bps is None else self.buy_fee_bps,
-            sell_fee_bps=self.fee_bps if self.sell_fee_bps is None else self.sell_fee_bps,
+            sell_fee_bps=self.fee_bps
+            if self.sell_fee_bps is None
+            else self.sell_fee_bps,
             min_fee=self.min_fee,
             sell_tax_bps=self.sell_tax_bps,
             slippage_bps=self.slippage_bps,
@@ -588,7 +613,11 @@ class MultiAssetBuyAndHoldStrategy:
                 session_cost += fee + tax + slip
 
             # Invest scheduled cash inflows / reinvested dividends on the next tradable session.
-            if pending_cash_deploy and cash > 1e-9 and pending_decision_date is not None:
+            if (
+                pending_cash_deploy
+                and cash > 1e-9
+                and pending_decision_date is not None
+            ):
                 invested_any = False
                 cash_pool = cash
                 for inst in instruments:
@@ -1455,7 +1484,9 @@ class RegimeAllocationStrategy:
                         )
                         if buy_notional <= 1e-9:
                             continue
-                        fee, tax, slip = cost_cfg.compute_trade_costs(buy_notional, "buy")
+                        fee, tax, slip = cost_cfg.compute_trade_costs(
+                            buy_notional, "buy"
+                        )
                         if buy_notional + fee + tax + slip > cash + 1e-9:
                             continue
                         buy_qty = buy_notional / fill_price
@@ -1542,7 +1573,9 @@ class RegimeAllocationStrategy:
             raw_targets = self.allocation_config.regime_weights.get(
                 reg_obs.regime_id, {}
             )
-            target_weights = {inst: float(raw_targets.get(inst, 0.0)) for inst in instruments}
+            target_weights = {
+                inst: float(raw_targets.get(inst, 0.0)) for inst in instruments
+            }
 
             regime_changed = reg_obs.regime_id != prev_regime_id
             cash_deployed = (
@@ -1642,4 +1675,3 @@ class RegimeAllocationStrategy:
                 "tradability_verified": False,
             },
         )
-

@@ -23,7 +23,9 @@ def _regime_module():
     return importlib.import_module("selective_prediction.regime")
 
 
-def _make_md(instrument: str, prices: list[float], start: date = date(2025, 1, 2)) -> MarketData:
+def _make_md(
+    instrument: str, prices: list[float], start: date = date(2025, 1, 2)
+) -> MarketData:
     observations = []
     cur = start
     for p in prices:
@@ -180,7 +182,9 @@ def check_below(regime_outputs):
     assert regime_outputs[7].rule_states["sma5"].state is mod.RegimeBandState.BELOW
 
 
-@then("prices inside or equal to the buffer band retain the previous valid per-SMA state")
+@then(
+    "prices inside or equal to the buffer band retain the previous valid per-SMA state"
+)
 def check_hysteresis(regime_outputs):
     mod = _regime_module()
     # Session 5 stays ABOVE for both rules inside band
@@ -193,7 +197,9 @@ def check_hysteresis(regime_outputs):
     assert regime_outputs[8].rule_states["sma3"].state is mod.RegimeBandState.BELOW
 
 
-@then('the composite regime distinguishes "all_above", "partial_above", and "all_below"')
+@then(
+    'the composite regime distinguishes "all_above", "partial_above", and "all_below"'
+)
 def check_composite_regimes(regime_outputs):
     assert regime_outputs[4].regime_id == "all_above"
     assert regime_outputs[5].regime_id == "all_above"

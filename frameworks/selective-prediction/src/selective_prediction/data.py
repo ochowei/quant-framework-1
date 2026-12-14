@@ -165,7 +165,9 @@ class SnapshotDataInput:
             else np.zeros(len(raw_frame), dtype=float)
         )
         split_col = (
-            pd.to_numeric(raw_frame["Stock Splits"], errors="raise").to_numpy(dtype=float)
+            pd.to_numeric(raw_frame["Stock Splits"], errors="raise").to_numpy(
+                dtype=float
+            )
             if "Stock Splits" in raw_frame.columns
             else np.ones(len(raw_frame), dtype=float)
         )

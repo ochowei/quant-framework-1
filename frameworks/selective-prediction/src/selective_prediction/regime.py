@@ -31,15 +31,23 @@ class SmaBandRule:
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
             raise ContractValidationError("SmaBandRule.name must be a non-empty string")
-        if isinstance(self.window, bool) or not isinstance(self.window, int) or self.window < 1:
-            raise ContractValidationError("SmaBandRule.window must be a positive integer")
+        if (
+            isinstance(self.window, bool)
+            or not isinstance(self.window, int)
+            or self.window < 1
+        ):
+            raise ContractValidationError(
+                "SmaBandRule.window must be a positive integer"
+            )
         if (
             isinstance(self.buffer_pct, bool)
             or not isinstance(self.buffer_pct, (int, float))
             or not math.isfinite(self.buffer_pct)
             or self.buffer_pct < 0.0
         ):
-            raise ContractValidationError("SmaBandRule.buffer_pct must be finite and nonnegative")
+            raise ContractValidationError(
+                "SmaBandRule.buffer_pct must be finite and nonnegative"
+            )
         object.__setattr__(self, "buffer_pct", float(self.buffer_pct))
 
 
@@ -52,13 +60,22 @@ class RegimeDetectorConfig:
     missing_data_policy: str = "carry_prior"
 
     def __post_init__(self) -> None:
-        if not isinstance(self.signal_instrument, str) or not self.signal_instrument.strip():
-            raise ContractValidationError("signal_instrument must be a non-empty string")
+        if (
+            not isinstance(self.signal_instrument, str)
+            or not self.signal_instrument.strip()
+        ):
+            raise ContractValidationError(
+                "signal_instrument must be a non-empty string"
+            )
         if not self.rules:
-            raise ContractValidationError("RegimeDetectorConfig.rules must be non-empty")
+            raise ContractValidationError(
+                "RegimeDetectorConfig.rules must be non-empty"
+            )
         names = [rule.name for rule in self.rules]
         if len(set(names)) != len(names):
-            raise ContractValidationError("RegimeDetectorConfig.rules names must be unique")
+            raise ContractValidationError(
+                "RegimeDetectorConfig.rules names must be unique"
+            )
         if self.missing_data_policy not in ("carry_prior", "reject"):
             raise ContractValidationError(
                 "missing_data_policy must be 'carry_prior' or 'reject'"
@@ -136,12 +153,16 @@ class MarketRegimeDetector:
             obs.session_date: obs for obs in market_data.observations
         }
         if sessions is None:
-            target_sessions = tuple(obs.session_date for obs in market_data.observations)
+            target_sessions = tuple(
+                obs.session_date for obs in market_data.observations
+            )
             all_dates = target_sessions
             target_set = set(target_sessions)
         else:
             if not sessions:
-                raise ContractValidationError("sessions must be non-empty when provided")
+                raise ContractValidationError(
+                    "sessions must be non-empty when provided"
+                )
             if list(sessions) != sorted(set(sessions)):
                 raise ContractValidationError("sessions must be unique and ascending")
             target_sessions = sessions

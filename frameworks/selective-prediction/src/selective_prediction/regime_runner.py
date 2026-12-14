@@ -125,7 +125,9 @@ def run_regime_allocation_study(
         raise ContractValidationError(f"Output directory already exists: {output_dir}")
 
     include_actions = dividend_mode != "none" or apply_splits
-    adj_sem = "total_return_proxy" if price_column == "Adj Close" else "unadjusted_close"
+    adj_sem = (
+        "total_return_proxy" if price_column == "Adj Close" else "unadjusted_close"
+    )
 
     specs = [
         (signal_instrument, signal_prices, signal_manifest, signal_member),
@@ -283,7 +285,9 @@ def run_regime_allocation_study(
 
     output_dir.mkdir(parents=True, exist_ok=False)
     for name, res in results.items():
-        _write_equity_csv(output_dir / f"{name}_equity.csv", evaluator.equity_curve(res))
+        _write_equity_csv(
+            output_dir / f"{name}_equity.csv", evaluator.equity_curve(res)
+        )
         _write_trades_csv(output_dir / f"{name}_trades.csv", res)
 
     comparison_payload = {
@@ -341,7 +345,9 @@ def run_regime_allocation_study(
     return comparison_payload
 
 
-def run_from_cli_args(args: Any, *, command: Sequence[str] | None = None) -> dict[str, Any]:
+def run_from_cli_args(
+    args: Any, *, command: Sequence[str] | None = None
+) -> dict[str, Any]:
     """Execute regime-allocation study from parsed CLI arguments."""
     regime_weights = None
     if getattr(args, "regime_weights_json", None):
@@ -372,7 +378,9 @@ def run_from_cli_args(args: Any, *, command: Sequence[str] | None = None) -> dic
         contribution_day=args.contribution_day,
         non_trading_day_rule=args.non_trading_day_rule,
         buy_fee_bps=args.buy_fee_bps if args.buy_fee_bps is not None else args.fee_bps,
-        sell_fee_bps=args.sell_fee_bps if args.sell_fee_bps is not None else args.fee_bps,
+        sell_fee_bps=args.sell_fee_bps
+        if args.sell_fee_bps is not None
+        else args.fee_bps,
         min_fee=args.min_fee,
         sell_tax_bps=args.sell_tax_bps,
         slippage_bps=args.slippage_bps,
