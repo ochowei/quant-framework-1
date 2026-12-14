@@ -544,3 +544,116 @@ def test_partial_rebalance_non_tradable_deferral_and_cost_sizing():
     for snap in res.snapshots:
         assert snap.cash >= -1e-9
         assert snap.gross_exposure <= 1.0 + 1e-6
+
+
+@pytest.mark.requirement("SP-054")
+def test_r04_target_weight_not_overwritten_by_actual_weight():
+    """R04: PositionState.target_weight must reflect policy target, never overwritten by actual_weight."""
+    mod = _require_regime_strategy()
+    days = (
+        date(2025, 1, 2),
+        date(2025, 1, 3),
+        date(2025, 1, 6),
+        date(2025, 1, 7),  # all_above -> target 50% A / 50% B for Jan 8
+        date(
+            2025, 1, 8
+        ),  # B missing -> A buys (with fee -> actual != 0.5), B deferred (actual == 0)
+        date(
+            2025, 1, 9
+        ),  # B executes deferred buy; SIG -> all_below (0% A / 0% B for Jan 10)
+        date(2025, 1, 10),  # full exit to 100% cash
+    )
+    pmd = PortfolioMarketData(
+        portfolio_id="r04-weights",
+        assets={
+            "SIG": _md(
+                "SIG",
+                (
+                    (days[0], 100.0, 0.0, 1.0),
+                    (days[1], 100.0, 0.0, 1.0),
+                    (days[2], 100.0, 0.0, 1.0),
+                    (days[3], 115.0, 0.0, 1.0),  # all_above
+                    (days[4], 115.0, 0.0, 1.0),  # stays all_above
+                    (days[5], 90.0, 0.0, 1.0),  # all_below
+                    (days[6], 90.0, 0.0, 1.0),
+                ),
+            ),
+            "A": _md(
+                "A",
+                (
+                    (days[0], 100.0, 0.0, 1.0),
+                    (days[1], 100.0, 0.0, 1.0),
+                    (days[2], 100.0, 0.0, 1.0),
+                    (days[3], 100.0, 0.0, 1.0),
+                    (days[4], 100.0, 0.0, 1.0),
+                    (days[5], 120.0, 0.0, 1.0),  # price jump shifts actual weight
+                    (days[6], 120.0, 0.0, 1.0),
+                ),
+            ),
+            "B": _md(
+                "B",
+                (
+                    (days[0], 100.0, 0.0, 1.0),
+                    (days[1], 100.0, 0.0, 1.0),
+                    (days[2], 100.0, 0.0, 1.0),
+                    (days[3], 100.0, 0.0, 1.0),
+                    # days[4] (Jan 8) omitted -> deferred
+                    (days[5], 100.0, 0.0, 1.0),
+                    (days[6], 100.0, 0.0, 1.0),
+                ),
+            ),
+        },
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+    )
+    window = CommonEvaluationWindow(
+        start=days[0],
+        end=days[-1],
+        training_cutoffs={
+            "SIG": date(2025, 1, 1),
+            "A": date(2025, 1, 1),
+            "B": date(2025, 1, 1),
+        },
+    )
+    strat = mod.RegimeAllocationStrategy(
+        initial_capital=10000.0,
+        allocation_config=mod.RegimeAllocationConfig(
+            detector_config=RegimeDetectorConfig(
+                signal_instrument="SIG",
+                rules=(
+                    SmaBandRule(name="sma2", window=2, buffer_pct=0.02),
+                    SmaBandRule(name="sma4", window=4, buffer_pct=0.02),
+                ),
+            ),
+            regime_weights={
+                "warmup": {},
+                "all_above": {"A": 0.5, "B": 0.5},
+                "partial_above": {"A": 1.0},
+                "all_below": {},
+            },
+        ),
+        execution_config=mod.ExecutionConfig(buy_fee_bps=50.0, sell_fee_bps=50.0),
+    )
+    res = strat.run(pmd, window)
+    snaps = {s.session_date: s for s in res.snapshots}
+
+    # On Jan 8: target is 0.5 A, 0.5 B. B was deferred -> actual_weight == 0.0, target_weight MUST be 0.5!
+    s_jan8 = snaps[date(2025, 1, 8)]
+    assert s_jan8.positions["B"].actual_weight == pytest.approx(0.0)
+    assert s_jan8.positions["B"].target_weight == pytest.approx(0.5)
+    assert s_jan8.positions["A"].target_weight == pytest.approx(0.5)
+    assert s_jan8.positions["A"].actual_weight < 0.5  # fee reduced actual weight
+
+    # On Jan 9: A jumped to 120 -> actual_weight != 0.5, target_weight MUST still be 0.5!
+    s_jan9 = snaps[date(2025, 1, 9)]
+    assert s_jan9.positions["A"].target_weight == pytest.approx(0.5)
+    assert s_jan9.positions["A"].actual_weight > 0.5
+
+    # On Jan 10: exited to 100% cash -> target_weight == 0.0, actual_weight == 0.0
+    s_jan10 = snaps[date(2025, 1, 10)]
+    assert s_jan10.positions["A"].target_weight == pytest.approx(0.0)
+    assert s_jan10.positions["A"].actual_weight == pytest.approx(0.0)
+    assert s_jan10.positions["B"].target_weight == pytest.approx(0.0)
+    assert s_jan10.positions["B"].actual_weight == pytest.approx(0.0)
