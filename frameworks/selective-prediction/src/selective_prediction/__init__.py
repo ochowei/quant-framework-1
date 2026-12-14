@@ -67,6 +67,14 @@ from .portfolio_strategy import (
     MultiAssetBuyAndHoldStrategy,
     MultiAssetPortfolioStrategy,
 )
+from .regime import (
+    MarketRegimeDetector,
+    RegimeBandState,
+    RegimeDetectorConfig,
+    RegimeObservation,
+    SmaBandRule,
+    SmaRuleObservation,
+)
 
 __all__ = [
     "AlignedAssetState",
@@ -83,6 +91,7 @@ __all__ = [
     "FeaturePreparation",
     "MarketData",
     "MarketObservation",
+    "MarketRegimeDetector",
     "Metric",
     "Metrics",
     "MultiAssetBuyAndHoldStrategy",
@@ -101,6 +110,9 @@ __all__ = [
     "PredictionEvaluator",
     "PredictionRequest",
     "Predictor",
+    "RegimeBandState",
+    "RegimeDetectorConfig",
+    "RegimeObservation",
     "ReliabilityEstimate",
     "ReliabilityEstimator",
     "Selection",
@@ -109,6 +121,8 @@ __all__ = [
     "Selector",
     "ShmmMethod",
     "SignalCompatibility",
+    "SmaBandRule",
+    "SmaRuleObservation",
     "SnapshotDataInput",
     "Strategy",
     "StrategyEvaluator",
