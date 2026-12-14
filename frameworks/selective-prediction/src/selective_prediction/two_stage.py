@@ -99,11 +99,70 @@ def build_windows(
     )
 
 
+@dataclass(frozen=True)
+class TwoStageDecisionWindows:
+    """Decision-only rolling windows that do not require future target labels."""
+
+    observation_dates: pd.DatetimeIndex
+    observation_window_start_dates: pd.DatetimeIndex
+    observation_window_end_dates: pd.DatetimeIndex
+    decision_dates: pd.DatetimeIndex
+    target_start_dates: pd.DatetimeIndex
+    target_end_dates: pd.DatetimeIndex
+    decision_indices: np.ndarray
+    windows: np.ndarray
+    start_prices: np.ndarray
+
+
+def build_decision_windows(
+    prices: pd.Series,
+    lookback: int = 90,
+    horizon: int = 7,
+) -> TwoStageDecisionWindows:
+    """Build past-only decision windows through the latest observed session."""
+    if lookback < 1 or horizon < 1:
+        raise ValueError("lookback and horizon must be positive")
+    if not isinstance(prices, pd.Series) or prices.empty:
+        raise ValueError("prices must be a nonempty Series")
+    if not prices.index.is_monotonic_increasing or prices.index.has_duplicates:
+        raise ValueError("prices must have unique ascending observation dates")
+    values = pd.to_numeric(prices, errors="coerce").to_numpy(dtype=np.float64)
+    if not np.isfinite(values).all() or (values <= 0).any():
+        raise ValueError("prices must be finite and positive")
+    if len(values) < lookback:
+        raise ValueError(f"Need at least {lookback} observations; got {len(values)}")
+    decision_indices = np.arange(lookback - 1, len(values), dtype=np.int64)
+    dates = pd.DatetimeIndex(prices.index)
+    windows = np.stack(
+        [values[index - lookback + 1 : index + 1] for index in decision_indices]
+    ).astype(np.float32)
+    start_prices = values[decision_indices]
+    decision_dates = dates.take(decision_indices)
+    target_end_list = [
+        dates[index + horizon] if index + horizon < len(values) else pd.NaT
+        for index in decision_indices
+    ]
+    return TwoStageDecisionWindows(
+        observation_dates=dates,
+        observation_window_start_dates=dates.take(decision_indices - lookback + 1),
+        observation_window_end_dates=dates.take(decision_indices),
+        decision_dates=decision_dates,
+        target_start_dates=decision_dates,
+        target_end_dates=pd.DatetimeIndex(target_end_list),
+        decision_indices=decision_indices,
+        windows=windows,
+        start_prices=start_prices,
+    )
+
+
 def build_split_plan(
     observation_count: int,
     decision_indices: np.ndarray,
     target_indices: np.ndarray,
     split_config: dict[str, float] | None = None,
+    *,
+    split_dates: dict[str, str] | None = None,
+    observation_dates: pd.DatetimeIndex | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build fixed chronological stages and purge labels at every boundary.
 
@@ -122,33 +181,75 @@ def build_split_plan(
     if np.any(targets >= observation_count):
         raise ValueError("target indices must be within the observed price series")
 
-    fractions = {**DEFAULT_SPLIT, **(split_config or {})}
-    primary_train = float(fractions["primary_train"])
-    primary_validation = float(fractions["primary_validation"])
-    meta_train = float(fractions["meta_train"])
-    meta_validation = float(fractions["meta_validation"])
-    if (
-        not 0 < primary_train < 1
-        or not 0 < primary_validation < 1
-        or primary_train + primary_validation >= 1
-        or not 0 < meta_train < 1
-        or not 0 < meta_validation < 1
-        or meta_train + meta_validation >= 1
-    ):
-        raise ValueError(
-            "split fractions must define ordered nonempty chronological stages"
+    if split_dates is not None:
+        if observation_dates is None or len(observation_dates) != observation_count:
+            raise ValueError(
+                "observation_dates aligned with observation_count is required for split_dates"
+            )
+        required_keys = (
+            "m1_training_end",
+            "m1_validation_end",
+            "m2_training_end",
+            "m2_model_validation_end",
+            "m2_threshold_validation_end",
         )
+        missing = [key for key in required_keys if key not in split_dates]
+        if missing:
+            raise ValueError(f"split_dates missing required boundaries: {missing}")
+        dates = pd.DatetimeIndex(observation_dates)
+        resolved = [
+            int(dates.searchsorted(pd.Timestamp(split_dates[key]), side="left"))
+            for key in required_keys
+        ]
+        (
+            m1_training_end,
+            m1_validation_end,
+            m2_training_end,
+            m2_model_validation_end,
+            m2_threshold_validation_end,
+        ) = resolved
+        if not (
+            0
+            < m1_training_end
+            < m1_validation_end
+            < m2_training_end
+            <= m2_model_validation_end
+            < m2_threshold_validation_end
+            < observation_count
+        ):
+            raise ValueError(
+                "split_dates must define strictly ordered nonempty chronological stages"
+            )
+    else:
+        fractions = {**DEFAULT_SPLIT, **(split_config or {})}
+        primary_train = float(fractions["primary_train"])
+        primary_validation = float(fractions["primary_validation"])
+        meta_train = float(fractions["meta_train"])
+        meta_validation = float(fractions["meta_validation"])
+        if (
+            not 0 < primary_train < 1
+            or not 0 < primary_validation < 1
+            or primary_train + primary_validation >= 1
+            or not 0 < meta_train < 1
+            or not 0 < meta_validation < 1
+            or meta_train + meta_validation >= 1
+        ):
+            raise ValueError(
+                "split fractions must define ordered nonempty chronological stages"
+            )
 
-    m1_training_end = int(observation_count * primary_train)
-    m1_validation_end = int(observation_count * (primary_train + primary_validation))
-    remaining = observation_count - m1_validation_end
-    m2_training_end = m1_validation_end + int(remaining * meta_train)
-    m2_threshold_validation_end = m1_validation_end + int(
-        remaining * (meta_train + meta_validation)
-    )
-    m2_model_validation_end = (
-        m2_training_end + (m2_threshold_validation_end - m2_training_end) // 2
-    )
+        m1_training_end = int(observation_count * primary_train)
+        m1_validation_end = int(
+            observation_count * (primary_train + primary_validation)
+        )
+        remaining = observation_count - m1_validation_end
+        m2_training_end = m1_validation_end + int(remaining * meta_train)
+        m2_threshold_validation_end = m1_validation_end + int(
+            remaining * (meta_train + meta_validation)
+        )
+        m2_model_validation_end = (
+            m2_training_end + (m2_threshold_validation_end - m2_training_end) // 2
+        )
     boundaries = {
         "m1_training_end": m1_training_end,
         "m1_validation_end": m1_validation_end,

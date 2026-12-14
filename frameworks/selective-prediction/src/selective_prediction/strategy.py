@@ -237,6 +237,7 @@ class VardStrategyEvaluator(StrategyEvaluator):
                         denominator=denominator,
                         denominator_definition=definition,
                         method_id=strategy_id,
+                        strategy_id=strategy_id,
                     )
                 )
         return Metrics(tuple(metrics))

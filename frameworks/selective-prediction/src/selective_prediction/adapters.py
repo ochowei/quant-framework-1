@@ -271,6 +271,69 @@ def _series(data: MarketData) -> pd.Series:
     )
 
 
+def _validate_decision_times(
+    request: PredictionRequest, batch: PredictionBatch
+) -> None:
+    if not request.decision_times:
+        return
+    expected = set(request.decision_times)
+    actual = {item.decision_time for item in batch.predictions}
+    if actual != expected:
+        raise ContractValidationError(
+            "emitted predictions do not match requested decision_times"
+        )
+
+
+def _apply_market_metadata(
+    batch: PredictionBatch,
+    market_data: MarketData,
+    *,
+    training_cutoff_default: date | None = None,
+    model_version: str | None = None,
+    threshold_version: str | None = None,
+) -> PredictionBatch:
+    from dataclasses import replace
+
+    avail_by_session = {
+        item.session_date: item.available_at for item in market_data.observations
+    }
+    updated = []
+    for prediction in batch.predictions:
+        session = (
+            prediction.decision_time.date()
+            if hasattr(prediction.decision_time, "hour")
+            else prediction.decision_time
+        )
+        known_avail = avail_by_session.get(session)
+        training_cutoff = (
+            prediction.training_cutoff
+            if prediction.training_cutoff is not None
+            else training_cutoff_default
+        )
+        updated.append(
+            replace(
+                prediction,
+                training_cutoff=training_cutoff,
+                signal_available_at=(
+                    prediction.signal_available_at
+                    if prediction.signal_available_at is not None
+                    else known_avail
+                ),
+                model_version=(
+                    prediction.model_version
+                    if prediction.model_version is not None
+                    else model_version
+                ),
+                threshold_version=(
+                    prediction.threshold_version
+                    if prediction.threshold_version is not None
+                    else threshold_version
+                ),
+            )
+        )
+    return PredictionBatch(tuple(updated), batch.selections, batch.schema_version)
+
+
 class ConfidenceMethod(SelectivePredictionMethod):
     def run(self, request: PredictionRequest) -> PredictionBatch:
         from .confidence import confidence
@@ -284,7 +347,14 @@ class ConfidenceMethod(SelectivePredictionMethod):
             seed=int(request.settings.get("seed", 42)),
             quantile=float(request.settings.get("quantile", 0.9)),
         )
-        return confidence_batch(rows)
+        batch = _apply_market_metadata(
+            confidence_batch(rows),
+            request.market_data,
+            model_version=request.settings.get("model_version"),
+            threshold_version=request.settings.get("threshold_version"),
+        )
+        _validate_decision_times(request, batch)
+        return batch
 
 
 class VardMethod(SelectivePredictionMethod):
@@ -301,10 +371,17 @@ class VardMethod(SelectivePredictionMethod):
             settings,
         )
         batches = [vard_batches(rows, variant) for variant in "ABCD"]
-        return _batch(
-            [item for batch in batches for item in batch.predictions],
-            [item for batch in batches for item in batch.selections],
+        batch = _apply_market_metadata(
+            _batch(
+                [item for batch in batches for item in batch.predictions],
+                [item for batch in batches for item in batch.selections],
+            ),
+            request.market_data,
+            model_version=request.settings.get("model_version"),
+            threshold_version=request.settings.get("threshold_version"),
         )
+        _validate_decision_times(request, batch)
+        return batch
 
 
 class ShmmMethod(SelectivePredictionMethod):
@@ -320,7 +397,14 @@ class ShmmMethod(SelectivePredictionMethod):
             str(end),
             settings,
         )
-        return shmm_batch(rows)
+        batch = _apply_market_metadata(
+            shmm_batch(rows),
+            request.market_data,
+            model_version=request.settings.get("model_version"),
+            threshold_version=request.settings.get("threshold_version"),
+        )
+        _validate_decision_times(request, batch)
+        return batch
 
 
 class TwoStageMethod(SelectivePredictionMethod):
@@ -330,18 +414,55 @@ class TwoStageMethod(SelectivePredictionMethod):
         from .two_stage_runner import run_two_stage
 
         settings = request.settings
-        output = Path(settings["output_dir"])
-        run_two_stage(
-            _series(request.market_data),
+        base_output = Path(settings["output_dir"])
+        safe_instrument = request.instrument.replace("/", "_").replace("\\", "_")
+        output = base_output / safe_instrument
+        series = _series(request.market_data)
+        run_record = run_two_stage(
+            series,
             dict(settings.get("provenance", {})),
             request.instrument,
             dict(settings["config"]),
             output,
             config_sha256=settings.get("config_sha256"),
             device=str(settings.get("device", "cpu")),
+            primary_model=settings.get("primary_model"),
             command=settings.get("command"),
         )
-        return two_stage_batch(pd.read_csv(output / "predictions.csv"))
+        training_cutoff = None
+        boundaries = run_record.get("split_boundaries", {}).get(
+            "observation_indices", {}
+        )
+        m2_end = boundaries.get("m2_threshold_validation_end")
+        if isinstance(m2_end, int) and 0 < m2_end <= len(series):
+            # Resolve training cutoff from the selected series slice used by run_two_stage.
+            data_cfg = settings["config"].get("data", {})
+            sliced = series
+            if data_cfg.get("start_date"):
+                sliced = sliced.loc[
+                    sliced.index >= pd.Timestamp(data_cfg["start_date"])
+                ]
+            if data_cfg.get("end_date_exclusive"):
+                sliced = sliced.loc[
+                    sliced.index < pd.Timestamp(data_cfg["end_date_exclusive"])
+                ]
+            if 0 < m2_end <= len(sliced):
+                training_cutoff = sliced.index[m2_end - 1].date()
+        model_info = run_record.get("model", {})
+        model_version = settings.get("model_version") or (
+            f"{model_info['model_id']}@{model_info['revision']}"
+            if model_info.get("model_id") and model_info.get("revision")
+            else None
+        )
+        batch = _apply_market_metadata(
+            two_stage_batch(pd.read_csv(output / "predictions.csv")),
+            request.market_data,
+            training_cutoff_default=training_cutoff,
+            model_version=model_version,
+            threshold_version=settings.get("threshold_version"),
+        )
+        _validate_decision_times(request, batch)
+        return batch
 
 
 def two_stage_batch(rows: pd.DataFrame) -> PredictionBatch:

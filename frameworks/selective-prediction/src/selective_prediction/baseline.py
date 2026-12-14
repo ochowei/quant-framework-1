@@ -72,6 +72,9 @@ class AlwaysUpMethod(SelectivePredictionMethod):
             raise ContractValidationError("missing or unexpected trading session")
         if request.decision_times and request.decision_times != expected:
             raise ContractValidationError("decision times differ from calendar")
+        avail_by_session = {
+            obs.session_date: obs.available_at for obs in data.observations
+        }
         following = dict(pairwise(sessions))
         predictions = tuple(
             Prediction(
@@ -90,6 +93,7 @@ class AlwaysUpMethod(SelectivePredictionMethod):
                     "fixed_confidence_score", 1.0, "fixed_acceptance_score"
                 ),
                 diagnostics={"class_labels": {"0": "non_up", "1": "up"}},
+                signal_available_at=avail_by_session.get(session),
             )
             for session in expected
         )

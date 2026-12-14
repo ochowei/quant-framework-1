@@ -249,7 +249,12 @@ class DailyStrategyEvaluator(StrategyEvaluator):
         }
         return Metrics(
             tuple(
-                Metric(name=name, value=value, method_id=STRATEGY_ID)
+                Metric(
+                    name=name,
+                    value=value,
+                    method_id=STRATEGY_ID,
+                    strategy_id=STRATEGY_ID,
+                )
                 for name, value in values.items()
             )
         )

@@ -1,5 +1,19 @@
-"""Shared contracts for selective-prediction workflows."""
+"""Shared contracts and composition entrypoints for selective-prediction workflows."""
 
+from .adapters import (
+    ConfidenceMethod,
+    ShmmMethod,
+    TwoStageMethod,
+    VardMethod,
+)
+from .baseline import AlwaysUpMethod
+from .composition import (
+    CompatibleSignalStrategy,
+    ComposedStrategyRun,
+    SignalCompatibility,
+    compose_strategy_run,
+    validate_signal_compatibility,
+)
 from .contracts import (
     ContractValidationError,
     MarketData,
@@ -20,10 +34,12 @@ from .contracts import (
     validate_outcome_links,
     validate_strategy_outcome_links,
 )
+from .data import SnapshotDataInput
 from .interfaces import (
     DataInput,
     FeaturePreparation,
     PredictionEvaluator,
+    PredictionRequest,
     Predictor,
     ReliabilityEstimator,
     SelectivePredictionMethod,
@@ -31,20 +47,59 @@ from .interfaces import (
     Strategy,
     StrategyEvaluator,
 )
+from .portfolio_contracts import (
+    AlignedAssetState,
+    AlignedPortfolioSession,
+    CommonEvaluationWindow,
+    PortfolioDecision,
+    PortfolioMarketData,
+    PortfolioResultBatch,
+    PortfolioSnapshot,
+    PortfolioTrade,
+    PositionState,
+    align_portfolio_sessions,
+    collect_portfolio_predictions,
+)
+from .portfolio_evaluation import PortfolioEvaluator
+from .portfolio_strategy import (
+    AllocationPolicyConfig,
+    ExecutionConfig,
+    MultiAssetBuyAndHoldStrategy,
+    MultiAssetPortfolioStrategy,
+)
 
 __all__ = [
+    "AlignedAssetState",
+    "AlignedPortfolioSession",
+    "AllocationPolicyConfig",
+    "AlwaysUpMethod",
+    "CommonEvaluationWindow",
+    "CompatibleSignalStrategy",
+    "ComposedStrategyRun",
+    "ConfidenceMethod",
     "ContractValidationError",
     "DataInput",
+    "ExecutionConfig",
     "FeaturePreparation",
     "MarketData",
     "MarketObservation",
     "Metric",
     "Metrics",
+    "MultiAssetBuyAndHoldStrategy",
+    "MultiAssetPortfolioStrategy",
     "Outcome",
     "OutcomeBatch",
+    "PortfolioDecision",
+    "PortfolioEvaluator",
+    "PortfolioMarketData",
+    "PortfolioResultBatch",
+    "PortfolioSnapshot",
+    "PortfolioTrade",
+    "PositionState",
     "Prediction",
     "PredictionBatch",
     "PredictionEvaluator",
+    "PredictionRequest",
     "Predictor",
     "ReliabilityEstimate",
     "ReliabilityEstimator",
@@ -52,12 +107,21 @@ __all__ = [
     "SelectionStatus",
     "SelectivePredictionMethod",
     "Selector",
+    "ShmmMethod",
+    "SignalCompatibility",
+    "SnapshotDataInput",
     "Strategy",
     "StrategyEvaluator",
     "StrategyOutcome",
     "StrategyOutcomeBatch",
     "StrategyResult",
     "StrategyResultBatch",
+    "TwoStageMethod",
+    "VardMethod",
+    "align_portfolio_sessions",
+    "collect_portfolio_predictions",
+    "compose_strategy_run",
     "validate_outcome_links",
+    "validate_signal_compatibility",
     "validate_strategy_outcome_links",
 ]
