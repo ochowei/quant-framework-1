@@ -1,0 +1,309 @@
+"""Acceptance and unit tests for SP-057 cash-flow evaluation and SP-058 regime research execution."""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+from pytest_bdd import given, scenario, then, when
+from selective_prediction.contracts import MarketData, MarketObservation
+from selective_prediction.data import SnapshotDataInput
+from selective_prediction.portfolio_contracts import (
+    CommonEvaluationWindow,
+    PortfolioMarketData,
+)
+from selective_prediction.portfolio_evaluation import PortfolioEvaluator
+from selective_prediction.portfolio_strategy import (
+    CashFlowScheduleConfig,
+    ExecutionConfig,
+    MultiAssetBuyAndHoldStrategy,
+    RegimeAllocationConfig,
+    RegimeAllocationStrategy,
+)
+from selective_prediction.regime import RegimeDetectorConfig, SmaBandRule
+
+FEATURE = "../features/portfolio-evaluation-cashflow.feature"
+ROOT = Path(__file__).resolve().parents[3]
+YAHOO_MANIFEST = ROOT / "datasets/market-data-daily/snapshots/yahoo-finance-20261208.yaml"
+YAHOO_FILES = ROOT / "datasets/market-data-daily/files/yahoo-finance-20261208"
+LEV_MANIFEST = (
+    ROOT / "datasets/market-data-daily/snapshots/yahoo-finance-leveraged-etfs-20261211.yaml"
+)
+LEV_FILES = ROOT / "datasets/market-data-daily/files/yahoo-finance-leveraged-etfs-20261211"
+
+
+def _regime_runner():
+    spec = importlib.util.find_spec("selective_prediction.regime_runner")
+    assert spec is not None, "selective_prediction.regime_runner is not implemented"
+    return importlib.import_module("selective_prediction.regime_runner")
+
+
+def _md(instrument: str, rows: tuple[tuple[date, float], ...]) -> MarketData:
+    return MarketData(
+        instrument=instrument,
+        observations=tuple(MarketObservation(session_date=d, price=p) for d, p in rows),
+        source_id="synthetic",
+        dataset_id="market-data-daily",
+        snapshot_id="syn-eval",
+        member=f"assets/{instrument}.csv",
+        input_sha256="e" * 64,
+        price_field="Close",
+        frequency="daily",
+        price_unit="USD",
+        adjustment_semantics="unadjusted_close",
+    )
+
+
+@scenario(
+    FEATURE,
+    "Evaluate a portfolio with periodic DCA contributions without treating deposits as investment return",
+)
+@pytest.mark.requirement("SP-057")
+def test_zero_return_dca_evaluation():
+    pass
+
+
+@scenario(
+    FEATURE,
+    "Run a frozen-parameter three-way regime comparison on verified historical Snapshot data",
+)
+@pytest.mark.requirement("SP-058")
+def test_three_way_historical_regime_comparison(tmp_path):
+    pass
+
+
+@given(
+    "a portfolio with initial capital and periodic DCA contributions under flat zero-return prices",
+    target_fixture="flat_dca_result",
+)
+def flat_dca_result():
+    days = (
+        date(2025, 1, 2),
+        date(2025, 1, 3),
+        date(2025, 2, 3),
+        date(2025, 3, 3),
+        date(2025, 4, 1),
+    )
+    pmd = PortfolioMarketData(
+        portfolio_id="flat-dca",
+        assets={"ETF": _md("ETF", tuple((d, 100.0) for d in days))},
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    window = CommonEvaluationWindow(
+        start=days[0], end=days[-1], training_cutoffs={"ETF": date(2025, 1, 1)}
+    )
+    strat = MultiAssetBuyAndHoldStrategy(
+        strategy_id="bh_flat_dca",
+        initial_capital=10000.0,
+        weights={"ETF": 1.0},
+        cash_flow_schedule=CashFlowScheduleConfig(
+            contribution_amount=1000.0,
+            frequency="monthly",
+            day_of_month=1,
+            non_trading_day_rule="next_trading_day",
+        ),
+    )
+    return strat.run(pmd, window)
+
+
+@when(
+    "PortfolioEvaluator evaluates the resulting PortfolioResultBatch",
+    target_fixture="flat_dca_metrics",
+)
+def evaluate_flat_dca(flat_dca_result):
+    ev = PortfolioEvaluator()
+    return {m.name: m.value for m in ev.evaluate(flat_dca_result).items}
+
+
+@then("total_invested_capital equals initial capital plus all external cash flows")
+def check_invested_capital(flat_dca_metrics):
+    assert "total_invested_capital" in flat_dca_metrics
+    assert flat_dca_metrics["total_invested_capital"] == pytest.approx(14000.0)
+
+
+@then("investment_pnl equals final_equity minus total_invested_capital")
+def check_investment_pnl(flat_dca_metrics):
+    assert flat_dca_metrics["investment_pnl"] == pytest.approx(0.0, abs=1e-9)
+
+
+@then(
+    "TWR, annualized TWR, XIRR, and cash-flow-adjusted MDD reflect zero investment return rather than deposit growth"
+)
+def check_zero_return_metrics(flat_dca_metrics):
+    assert flat_dca_metrics["twr"] == pytest.approx(0.0, abs=1e-9)
+    assert flat_dca_metrics["annualized_twr"] == pytest.approx(0.0, abs=1e-9)
+    assert flat_dca_metrics["xirr"] == pytest.approx(0.0, abs=1e-6)
+    assert flat_dca_metrics["mdd"] == pytest.approx(0.0, abs=1e-9)
+
+
+@given(
+    "verified historical SPY and SSO Snapshot inputs over a common out-of-sample window",
+    target_fixture="historical_spy_sso_args",
+)
+def historical_spy_sso_args(tmp_path):
+    return {
+        "signal_prices": YAHOO_FILES / "etfs/SPY.csv",
+        "signal_manifest": YAHOO_MANIFEST,
+        "signal_member": "etfs/SPY.csv",
+        "signal_instrument": "SPY",
+        "base_prices": YAHOO_FILES / "etfs/SPY.csv",
+        "base_manifest": YAHOO_MANIFEST,
+        "base_member": "etfs/SPY.csv",
+        "base_instrument": "SPY",
+        "leveraged_prices": LEV_FILES / "etfs/SSO.csv",
+        "leveraged_manifest": LEV_MANIFEST,
+        "leveraged_member": "etfs/SSO.csv",
+        "leveraged_instrument": "SSO",
+        "start": date(2020, 1, 2),
+        "end": date(2024, 12, 31),
+        "sma_windows": (10, 250),
+        "buffer_pct": 0.02,
+        "initial_capital": 10000.0,
+        "contribution_amount": 1000.0,
+        "output_dir": tmp_path / "spy_sso_study",
+    }
+
+
+@when(
+    "the regime-allocation runner executes base Buy and Hold, leveraged Buy and Hold, and Three-State Regime Allocation",
+    target_fixture="three_way_output",
+)
+def run_three_way_comparison(historical_spy_sso_args):
+    runner = _regime_runner()
+    return runner.run_regime_allocation_study(**historical_spy_sso_args)
+
+
+@then("all three strategies share identical initial capital, DCA schedule, and transaction costs")
+def check_shared_basis(three_way_output):
+    for key in ("base_buy_and_hold", "leveraged_buy_and_hold", "three_state_regime"):
+        metrics = three_way_output["metrics"][key]
+        assert metrics["initial_capital"] == pytest.approx(10000.0)
+        assert metrics["total_invested_capital"] == pytest.approx(
+            three_way_output["metrics"]["base_buy_and_hold"]["total_invested_capital"]
+        )
+
+
+@then(
+    "evaluation outputs report TWR, annualized TWR, XIRR, adjusted MDD, Sharpe, Calmar, and baseline comparisons"
+)
+def check_three_way_metrics(three_way_output, historical_spy_sso_args):
+    for key in ("base_buy_and_hold", "leveraged_buy_and_hold", "three_state_regime"):
+        m = three_way_output["metrics"][key]
+        for field in (
+            "twr",
+            "annualized_twr",
+            "xirr",
+            "mdd",
+            "annualized_volatility",
+            "sharpe",
+            "calmar",
+            "trade_count",
+            "total_transaction_cost",
+        ):
+            assert field in m
+            assert m[field] is not None
+    assert "vs_base_buy_and_hold" in three_way_output["comparisons"]
+    assert "vs_leveraged_buy_and_hold" in three_way_output["comparisons"]
+    out_dir = historical_spy_sso_args["output_dir"]
+    assert (out_dir / "comparison.json").is_file()
+    assert (out_dir / "run.json").is_file()
+
+
+@pytest.mark.requirement("SP-057")
+def test_hand_checked_twr_xirr_and_adjusted_mdd():
+    # Day 0: 10,000 invested at price 100 -> equity 10,000
+    # Day 1 (182.625 days later? Let's use 1 year: 2025-01-02 -> 2025-07-03 -> 2026-01-02):
+    # Price 100 -> 110 (+10%) on 2025-07-03, plus 10,000 DCA deposit -> equity 21,000
+    # Price 110 -> 121 (+10%) on 2026-01-02 -> equity 23,100
+    # TWR = (1.10 * 1.10) - 1 = 0.21!
+    days = (date(2025, 1, 2), date(2025, 7, 3), date(2026, 1, 2))
+    pmd = PortfolioMarketData(
+        portfolio_id="twr-xirr",
+        assets={"ETF": _md("ETF", ((days[0], 100.0), (days[1], 110.0), (days[2], 121.0)))},
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    window = CommonEvaluationWindow(
+        start=days[0], end=days[-1], training_cutoffs={"ETF": date(2025, 1, 1)}
+    )
+    strat = MultiAssetBuyAndHoldStrategy(
+        strategy_id="bh_twr",
+        initial_capital=10000.0,
+        weights={"ETF": 1.0},
+        cash_flow_schedule=CashFlowScheduleConfig(
+            contribution_amount=10000.0,
+            frequency="custom_dates",
+            custom_dates=(days[1],),
+        ),
+    )
+    res = strat.run(pmd, window)
+    ev = PortfolioEvaluator()
+    m = {item.name: item.value for item in ev.evaluate(res).items}
+    assert m["total_invested_capital"] == pytest.approx(20000.0)
+    assert m["twr"] == pytest.approx(0.21, rel=1e-6)
+    assert m["annualized_twr"] == pytest.approx(0.21, rel=1e-4)
+    assert m["mdd"] == pytest.approx(0.0, abs=1e-9)
+    # XIRR: -10000 at t=0, -10000 at t=0.5yr, +23100 at t=1yr => (1+r) = 1.21 => r = 0.21!
+    # Wait: 10000*(1+r)^1 + 10000*(1+r)^0.5 = 23100 -> let u=(1+r)^0.5 -> 10000 u^2 + 10000 u - 23100 = 0
+    # u = (-1 + sqrt(1 + 9.24))/2 = (-1 + 3.2)/2 = 1.1 => (1+r) = u^2 = 1.21 => XIRR = 0.21 exactly!
+    assert m["xirr"] == pytest.approx(0.21, rel=1e-4)
+
+
+@pytest.mark.requirement("SP-058")
+def test_cli_regime_allocation_invocation(tmp_path):
+    from selective_prediction import cli
+
+    out_dir = tmp_path / "cli_regime"
+    parser = cli.parser()
+    args = parser.parse_args(
+        [
+            "regime-allocation",
+            "--signal-prices",
+            str(YAHOO_FILES / "etfs/SPY.csv"),
+            "--signal-manifest",
+            str(YAHOO_MANIFEST),
+            "--signal-member",
+            "etfs/SPY.csv",
+            "--signal-instrument",
+            "SPY",
+            "--base-prices",
+            str(YAHOO_FILES / "etfs/SPY.csv"),
+            "--base-manifest",
+            str(YAHOO_MANIFEST),
+            "--base-member",
+            "etfs/SPY.csv",
+            "--base-instrument",
+            "SPY",
+            "--leveraged-prices",
+            str(LEV_FILES / "etfs/SSO.csv"),
+            "--leveraged-manifest",
+            str(LEV_MANIFEST),
+            "--leveraged-member",
+            "etfs/SSO.csv",
+            "--leveraged-instrument",
+            "SSO",
+            "--start",
+            "2023-01-03",
+            "--end",
+            "2023-12-29",
+            "--output",
+            str(out_dir),
+        ]
+    )
+    assert args.method == "regime-allocation"
+    runner = _regime_runner()
+    runner.run_from_cli_args(args)
+    assert (out_dir / "comparison.json").is_file()
+    payload = json.loads((out_dir / "comparison.json").read_text())
+    assert "three_state_regime" in payload["metrics"]
