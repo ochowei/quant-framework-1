@@ -440,3 +440,108 @@ def test_differentiated_sell_tax_and_per_instrument_costs():
         t.fee_amount + t.tax_amount + t.slippage_amount for t in res.trades
     )
     assert res.snapshots[-1].total_equity == pytest.approx(10000.0 - total_costs)
+
+
+@pytest.mark.requirement("SP-054")
+def test_partial_rebalance_non_tradable_deferral_and_cost_sizing():
+    mod = _require_regime_strategy()
+    days = (
+        date(2025, 1, 2),
+        date(2025, 1, 3),  # all_above -> target 50% A / 50% B on Jan 6
+        date(
+            2025, 1, 6
+        ),  # B is missing/non-tradable on Jan 6 -> A buys, B defers to Jan 7
+        date(2025, 1, 7),  # B executes deferred buy
+        date(
+            2025, 1, 8
+        ),  # partial_above -> target 80% A / 20% B (partial buy A, partial sell B)
+        date(2025, 1, 9),  # partial rebalance executes
+    )
+    pmd = PortfolioMarketData(
+        portfolio_id="partial-defer",
+        assets={
+            "SIG": _md(
+                "SIG",
+                (
+                    (days[0], 100.0, 0.0, 1.0),
+                    (days[1], 110.0, 0.0, 1.0),
+                    (days[2], 112.0, 0.0, 1.0),
+                    (days[3], 114.0, 0.0, 1.0),
+                    (
+                        days[4],
+                        104.0,
+                        0.0,
+                        1.0,
+                    ),  # below SMA3, above SMA5 -> partial_above
+                    (days[5], 104.0, 0.0, 1.0),
+                ),
+            ),
+            "A": _md(
+                "A",
+                tuple((d, 100.0, 0.0, 1.0) for d in days),
+            ),
+            "B": _md(
+                "B",
+                (
+                    (days[0], 100.0, 0.0, 1.0),
+                    (days[1], 100.0, 0.0, 1.0),
+                    # days[2] (Jan 6) omitted -> non-tradable on Jan 6
+                    (days[3], 100.0, 0.0, 1.0),
+                    (days[4], 100.0, 0.0, 1.0),
+                    (days[5], 100.0, 0.0, 1.0),
+                ),
+            ),
+        },
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+    )
+    window = CommonEvaluationWindow(
+        start=days[0],
+        end=days[-1],
+        training_cutoffs={
+            "SIG": date(2025, 1, 1),
+            "A": date(2025, 1, 1),
+            "B": date(2025, 1, 1),
+        },
+    )
+    strat = mod.RegimeAllocationStrategy(
+        initial_capital=10000.0,
+        allocation_config=mod.RegimeAllocationConfig(
+            detector_config=RegimeDetectorConfig(
+                signal_instrument="SIG",
+                rules=(
+                    SmaBandRule(name="sma3", window=3, buffer_pct=0.02),
+                    SmaBandRule(name="sma5", window=5, buffer_pct=0.02),
+                ),
+            ),
+            regime_weights={
+                "warmup": {},
+                "all_above": {"A": 0.5, "B": 0.5},
+                "partial_above": {"A": 0.8, "B": 0.2},
+                "all_below": {},
+            },
+            max_gross_exposure=1.0,
+        ),
+        execution_config=mod.ExecutionConfig(
+            buy_fee_bps=10.0,
+            sell_fee_bps=10.0,
+            min_fee=5.0,
+            sell_tax_bps=10.0,
+        ),
+    )
+    res = strat.run(pmd, window)
+    # Jan 6: A buys, B deferred to Jan 7
+    jan6_trades = [t for t in res.trades if t.execution_date == date(2025, 1, 6)]
+    jan7_trades = [t for t in res.trades if t.execution_date == date(2025, 1, 7)]
+    assert [t.instrument for t in jan6_trades] == ["A"]
+    assert [t.instrument for t in jan7_trades] == ["B"]
+    # Jan 9: partial sell B before partial buy A
+    jan9_trades = [t for t in res.trades if t.execution_date == date(2025, 1, 9)]
+    assert len(jan9_trades) == 2
+    assert jan9_trades[0].side == "sell" and jan9_trades[0].instrument == "B"
+    assert jan9_trades[1].side == "buy" and jan9_trades[1].instrument == "A"
+    for snap in res.snapshots:
+        assert snap.cash >= -1e-9
+        assert snap.gross_exposure <= 1.0 + 1e-6
