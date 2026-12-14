@@ -63,9 +63,13 @@ from .portfolio_contracts import (
 from .portfolio_evaluation import PortfolioEvaluator
 from .portfolio_strategy import (
     AllocationPolicyConfig,
+    CashFlowScheduleConfig,
     ExecutionConfig,
+    InstrumentCostConfig,
     MultiAssetBuyAndHoldStrategy,
     MultiAssetPortfolioStrategy,
+    RegimeAllocationConfig,
+    RegimeAllocationStrategy,
 )
 from .regime import (
     MarketRegimeDetector,
@@ -81,6 +85,7 @@ __all__ = [
     "AlignedPortfolioSession",
     "AllocationPolicyConfig",
     "AlwaysUpMethod",
+    "CashFlowScheduleConfig",
     "CommonEvaluationWindow",
     "CompatibleSignalStrategy",
     "ComposedStrategyRun",
@@ -89,6 +94,7 @@ __all__ = [
     "DataInput",
     "ExecutionConfig",
     "FeaturePreparation",
+    "InstrumentCostConfig",
     "MarketData",
     "MarketObservation",
     "MarketRegimeDetector",
@@ -110,6 +116,8 @@ __all__ = [
     "PredictionEvaluator",
     "PredictionRequest",
     "Predictor",
+    "RegimeAllocationConfig",
+    "RegimeAllocationStrategy",
     "RegimeBandState",
     "RegimeDetectorConfig",
     "RegimeObservation",

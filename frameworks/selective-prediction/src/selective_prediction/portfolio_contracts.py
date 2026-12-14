@@ -378,6 +378,7 @@ class PortfolioTrade:
     fee_amount: float
     slippage_amount: float
     reason: str
+    tax_amount: float = 0.0
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -400,13 +401,19 @@ class PortfolioTrade:
             "notional",
             "fee_amount",
             "slippage_amount",
+            "tax_amount",
         ):
             _finite(getattr(self, field_name), field_name)
         if self.execution_price <= 0:
             raise ContractValidationError("execution_price must be positive")
-        if self.notional < 0 or self.fee_amount < 0 or self.slippage_amount < 0:
+        if (
+            self.notional < 0
+            or self.fee_amount < 0
+            or self.slippage_amount < 0
+            or self.tax_amount < 0
+        ):
             raise ContractValidationError(
-                "notional, fee_amount, and slippage_amount must be nonnegative"
+                "notional, fee_amount, slippage_amount, and tax_amount must be nonnegative"
             )
 
 
@@ -448,6 +455,9 @@ class PortfolioSnapshot:
     currency: str
     max_gross_exposure: float = 1.0
     diagnostics: Mapping[str, Any] | None = None
+    external_cash_flow: float = 0.0
+    cumulative_invested_capital: float | None = None
+    dividend_income: float = 0.0
 
     def __post_init__(self) -> None:
         for field_name in ("snapshot_id", "portfolio_id", "strategy_id", "currency"):
@@ -461,8 +471,15 @@ class PortfolioSnapshot:
             "turnover",
             "transaction_cost",
             "max_gross_exposure",
+            "external_cash_flow",
+            "dividend_income",
         ):
             _finite(getattr(self, field_name), field_name)
+        _finite(
+            self.cumulative_invested_capital,
+            "cumulative_invested_capital",
+            optional=True,
+        )
         if self.max_gross_exposure <= 0:
             raise ContractValidationError("max_gross_exposure must be positive")
         if (
@@ -476,9 +493,10 @@ class PortfolioSnapshot:
             self.collateral_reserved < -1e-9
             or self.turnover < 0
             or self.transaction_cost < 0
+            or self.dividend_income < 0
         ):
             raise ContractValidationError(
-                "collateral_reserved, turnover, and transaction_cost must be nonnegative"
+                "collateral_reserved, turnover, transaction_cost, and dividend_income must be nonnegative"
             )
         if self.diagnostics is None:
             object.__setattr__(self, "diagnostics", {})

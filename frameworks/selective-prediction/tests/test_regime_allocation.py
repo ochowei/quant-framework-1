@@ -204,21 +204,25 @@ def dca_context():
     # Feb 1 is Saturday, Feb 2 is Sunday -> next trading day is Feb 3 (DCA triggers on Feb 3).
     days = (
         date(2025, 1, 2),
-        date(2025, 1, 3),
-        date(2025, 1, 6),  # dividend 2.0 on ETF_A
-        date(2025, 1, 7),  # 2:1 split on ETF_A (price halves from 100 to 50)
+        date(2025, 1, 3),  # all_above -> buy executes Jan 6
+        date(2025, 1, 6),  # initial buy executes
+        date(2025, 1, 7),  # dividend 2.0 on ETF_A
+        date(2025, 1, 8),  # 2:1 split on ETF_A (price halves from 100 to 50)
         date(2025, 2, 3),  # Feb DCA arrives
-        date(2025, 2, 4),  # Feb DCA buy executes at open/close
+        date(2025, 2, 4),  # Feb DCA buy executes
     )
-    # Signal always above SMA1 (window=1)
-    sig_rows = tuple((d, 100.0, 0.0, 1.0) for d in days)
+    # Signal crosses above SMA2 on day 1 (100 -> 105)
+    sig_rows = tuple(
+        (d, 100.0 if i == 0 else 105.0, 0.0, 1.0) for i, d in enumerate(days)
+    )
     etf_rows = (
         (days[0], 100.0, 0.0, 1.0),
         (days[1], 100.0, 0.0, 1.0),
-        (days[2], 100.0, 2.0, 1.0),
-        (days[3], 50.0, 0.0, 2.0),  # 2-for-1 split
-        (days[4], 50.0, 0.0, 1.0),
+        (days[2], 100.0, 0.0, 1.0),
+        (days[3], 100.0, 2.0, 1.0),
+        (days[4], 50.0, 0.0, 2.0),  # 2-for-1 split
         (days[5], 50.0, 0.0, 1.0),
+        (days[6], 50.0, 0.0, 1.0),
     )
     pmd = PortfolioMarketData(
         portfolio_id="dca-port",
@@ -250,7 +254,7 @@ def run_dca(dca_context):
     alloc_cfg = mod.RegimeAllocationConfig(
         detector_config=RegimeDetectorConfig(
             signal_instrument="SIG",
-            rules=(SmaBandRule(name="sma1", window=1, buffer_pct=0.0),),
+            rules=(SmaBandRule(name="sma2", window=2, buffer_pct=0.0),),
         ),
         regime_weights={"all_above": {"ETF_A": 1.0}, "all_below": {}, "warmup": {}},
     )
@@ -294,11 +298,11 @@ def check_dca_deferral(dca_result):
 @then("dividends and stock splits update cash and position quantities without double-counting")
 def check_dividends_and_splits(dca_result):
     snaps = {s.session_date: s for s in dca_result.snapshots}
-    # Dividend on Jan 6
-    assert snaps[date(2025, 1, 6)].dividend_income > 0.0
-    # Split on Jan 7 doubled quantity while price halved -> equity stays continuous
-    qty_before = snaps[date(2025, 1, 6)].positions["ETF_A"].quantity
-    qty_after = snaps[date(2025, 1, 7)].positions["ETF_A"].quantity
+    # Dividend on Jan 7
+    assert snaps[date(2025, 1, 7)].dividend_income > 0.0
+    # Split on Jan 8 doubled quantity while price halved -> equity stays continuous
+    qty_before = snaps[date(2025, 1, 7)].positions["ETF_A"].quantity
+    qty_after = snaps[date(2025, 1, 8)].positions["ETF_A"].quantity
     assert qty_after >= qty_before * 2.0 - 1e-6
 
 

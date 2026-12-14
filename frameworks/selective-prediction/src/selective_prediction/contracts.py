@@ -83,6 +83,8 @@ class MarketObservation:
     observed_at: date | datetime | None = None
     available_at: date | datetime | None = None
     tradable_at: date | datetime | None = None
+    dividend: float = 0.0
+    split_ratio: float = 1.0
 
     def __post_init__(self) -> None:
         _time(self.session_date, "session_date")
@@ -91,6 +93,12 @@ class MarketObservation:
         _finite(self.price, "price")
         if self.price <= 0:
             raise ContractValidationError("price must be positive")
+        _finite(self.dividend, "dividend")
+        if self.dividend < 0:
+            raise ContractValidationError("dividend must be nonnegative")
+        _finite(self.split_ratio, "split_ratio")
+        if self.split_ratio <= 0:
+            raise ContractValidationError("split_ratio must be positive")
         for name in ("observed_at", "available_at", "tradable_at"):
             _time(getattr(self, name), name, optional=True)
 
