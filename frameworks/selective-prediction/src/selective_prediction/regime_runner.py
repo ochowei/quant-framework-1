@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import importlib.metadata
 import json
 import platform
+import re
 import sys
 from collections.abc import Mapping, Sequence
-from datetime import date, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +31,93 @@ from .portfolio_strategy import (
     RegimeAllocationStrategy,
 )
 from .regime import RegimeDetectorConfig, SmaBandRule
+
+
+@dataclass(frozen=True, slots=True)
+class ParameterFreezeRecord:
+    """Explicit pre-OOS parameter freeze artifact for verifiable out-of-sample studies."""
+
+    freeze_id: str
+    parameter_hash: str
+    research_start: date
+    research_end: date
+    frozen_at: str
+    freeze_source: str
+
+    def __post_init__(self) -> None:
+        for name in ("freeze_id", "frozen_at", "freeze_source"):
+            val = getattr(self, name)
+            if not isinstance(val, str) or not val.strip():
+                raise ContractValidationError(f"{name} must be a non-empty string")
+        if not isinstance(self.parameter_hash, str) or not re.fullmatch(
+            r"[0-9a-fA-F]{64}", self.parameter_hash
+        ):
+            raise ContractValidationError(
+                "parameter_hash must be a 64-character SHA-256 hex digest"
+            )
+        if isinstance(self.research_start, datetime) or not isinstance(
+            self.research_start, date
+        ):
+            raise ContractValidationError("research_start must be a date")
+        if isinstance(self.research_end, datetime) or not isinstance(
+            self.research_end, date
+        ):
+            raise ContractValidationError("research_end must be a date")
+        if self.research_start > self.research_end:
+            raise ContractValidationError("research_start must not follow research_end")
+
+
+def compute_regime_parameter_hash(
+    *,
+    signal_instrument: str,
+    base_instrument: str,
+    leveraged_instrument: str,
+    sma_windows: Sequence[int],
+    buffer_pct: float,
+    regime_weights: Mapping[str, Mapping[str, float]],
+    initial_capital: float,
+    contribution_amount: float,
+    contribution_day: int,
+    non_trading_day_rule: str,
+    buy_fee_bps: float,
+    sell_fee_bps: float,
+    min_fee: float,
+    sell_tax_bps: float,
+    slippage_bps: float,
+    dividend_mode: str,
+    apply_splits: bool,
+    price_column: str,
+    execution_price_column: str,
+) -> str:
+    """Compute canonical SHA-256 digest of all regime-allocation strategy parameters."""
+    payload = {
+        "signal_instrument": signal_instrument,
+        "base_instrument": base_instrument,
+        "leveraged_instrument": leveraged_instrument,
+        "sma_windows": [int(w) for w in sma_windows],
+        "buffer_pct": float(buffer_pct),
+        "regime_weights": {
+            str(k): {str(ik): float(iv) for ik, iv in sorted(v.items())}
+            for k, v in sorted(regime_weights.items())
+        },
+        "initial_capital": float(initial_capital),
+        "contribution_amount": float(contribution_amount),
+        "contribution_day": int(contribution_day),
+        "non_trading_day_rule": non_trading_day_rule,
+        "costs": {
+            "buy_fee_bps": float(buy_fee_bps),
+            "sell_fee_bps": float(sell_fee_bps),
+            "min_fee": float(min_fee),
+            "sell_tax_bps": float(sell_tax_bps),
+            "slippage_bps": float(slippage_bps),
+        },
+        "dividend_mode": dividend_mode,
+        "apply_splits": bool(apply_splits),
+        "price_column": price_column,
+        "execution_price_column": execution_price_column,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _write_equity_csv(path: Path, curve: list[dict[str, Any]]) -> None:
@@ -91,6 +181,9 @@ def run_regime_allocation_study(
     start: date,
     end: date,
     output_dir: Path,
+    research_start: date | None = None,
+    research_end: date | None = None,
+    freeze_record: ParameterFreezeRecord | Path | None = None,
     signal_member: str | None = None,
     base_member: str | None = None,
     leveraged_member: str | None = None,
@@ -118,11 +211,106 @@ def run_regime_allocation_study(
     dataset_id: str = "market-data-daily",
     command: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Run frozen-parameter 3-way comparison: base B&H, leveraged B&H, and 3-state regime."""
+    """Run 3-way comparison: base B&H, leveraged B&H, and 3-state regime with verifiable freeze."""
     if start > end:
         raise ContractValidationError("start must not follow end")
+    if (research_start is None) != (research_end is None):
+        raise ContractValidationError(
+            "research_start and research_end must be supplied together"
+        )
+    if research_start is not None and research_end is not None:
+        if research_start > research_end:
+            raise ContractValidationError("research_start must not follow research_end")
+        if research_end >= start:
+            raise ContractValidationError(
+                f"research_end {research_end.isoformat()} must strictly precede "
+                f"OOS start {start.isoformat()} (windows must not overlap)"
+            )
     if output_dir.exists():
         raise ContractValidationError(f"Output directory already exists: {output_dir}")
+
+    effective_weights = (
+        dict(regime_weights)
+        if regime_weights is not None
+        else {
+            "warmup": {},
+            "all_above": {leveraged_instrument: 1.0},
+            "partial_above": {base_instrument: 1.0},
+            "all_below": {},
+        }
+    )
+    param_hash = compute_regime_parameter_hash(
+        signal_instrument=signal_instrument,
+        base_instrument=base_instrument,
+        leveraged_instrument=leveraged_instrument,
+        sma_windows=sma_windows,
+        buffer_pct=buffer_pct,
+        regime_weights=effective_weights,
+        initial_capital=initial_capital,
+        contribution_amount=contribution_amount,
+        contribution_day=contribution_day,
+        non_trading_day_rule=non_trading_day_rule,
+        buy_fee_bps=buy_fee_bps,
+        sell_fee_bps=sell_fee_bps,
+        min_fee=min_fee,
+        sell_tax_bps=sell_tax_bps,
+        slippage_bps=slippage_bps,
+        dividend_mode=dividend_mode,
+        apply_splits=apply_splits,
+        price_column=price_column,
+        execution_price_column=execution_price_column,
+    )
+
+    loaded_freeze: ParameterFreezeRecord | None = None
+    if isinstance(freeze_record, Path):
+        raw_freeze = json.loads(freeze_record.read_text())
+        loaded_freeze = ParameterFreezeRecord(
+            freeze_id=raw_freeze["freeze_id"],
+            parameter_hash=raw_freeze["parameter_hash"],
+            research_start=date.fromisoformat(raw_freeze["research_start"]),
+            research_end=date.fromisoformat(raw_freeze["research_end"]),
+            frozen_at=raw_freeze["frozen_at"],
+            freeze_source=raw_freeze["freeze_source"],
+        )
+    elif freeze_record is not None:
+        loaded_freeze = freeze_record
+
+    if loaded_freeze is not None:
+        if research_start is None or research_end is None:
+            raise ContractValidationError(
+                "freeze_record requires explicit research_start and research_end"
+            )
+        if (
+            loaded_freeze.research_start != research_start
+            or loaded_freeze.research_end != research_end
+        ):
+            raise ContractValidationError(
+                "freeze_record research window does not match requested research window"
+            )
+        if loaded_freeze.parameter_hash.lower() != param_hash.lower():
+            raise ContractValidationError(
+                f"frozen parameter hash mismatch: expected {loaded_freeze.parameter_hash}, "
+                f"got {param_hash}"
+            )
+        study_mode = "out_of_sample_frozen"
+        freeze_status = "verified_from_freeze_record"
+        parameters_frozen_before_oos = True
+        freeze_basis: dict[str, Any] = {
+            "freeze_id": loaded_freeze.freeze_id,
+            "frozen_at": loaded_freeze.frozen_at,
+            "freeze_source": loaded_freeze.freeze_source,
+            "research_start": loaded_freeze.research_start.isoformat(),
+            "research_end": loaded_freeze.research_end.isoformat(),
+        }
+    else:
+        study_mode = (
+            "fixed_parameter_research_carryover"
+            if research_start is not None
+            else "fixed_parameter_backtest"
+        )
+        freeze_status = "unverified"
+        parameters_frozen_before_oos = False
+        freeze_basis = {"reason": "no_external_pre_oos_freeze_record"}
 
     include_actions = dividend_mode != "none" or apply_splits
     adj_sem = (
@@ -160,14 +348,20 @@ def run_regime_allocation_study(
                 adjustment_semantics=adj_sem,
             )
 
-    # Common trading calendar over [start, end] from intersection of traded assets
+    # Common trading calendar over [sim_start, end] from intersection of traded assets
+    sim_start = research_start if research_start is not None else start
+    state_continuity = (
+        "continuous_carryover"
+        if research_start is not None
+        else "warmup_only_fresh_capital"
+    )
     traded_dates = set.intersection(
         *(
             {obs.session_date for obs in assets[inst].observations}
             for inst in (base_instrument, leveraged_instrument)
         )
     )
-    calendar = tuple(sorted(d for d in traded_dates if start <= d <= end))
+    calendar = tuple(sorted(d for d in traded_dates if sim_start <= d <= end))
     if not calendar:
         raise ContractValidationError(
             "no common trading sessions fall within [start, end]"
@@ -183,7 +377,7 @@ def run_regime_allocation_study(
         currency=currency,
         periods_per_year=periods_per_year,
     )
-    cutoff = start - timedelta(days=1)
+    cutoff = sim_start - timedelta(days=1)
     window = CommonEvaluationWindow(
         start=calendar[0],
         end=calendar[-1],
@@ -197,16 +391,6 @@ def run_regime_allocation_study(
     detector_cfg = RegimeDetectorConfig(
         signal_instrument=signal_instrument,
         rules=rules,
-    )
-    effective_weights = (
-        dict(regime_weights)
-        if regime_weights is not None
-        else {
-            "warmup": {},
-            "all_above": {leveraged_instrument: 1.0},
-            "partial_above": {base_instrument: 1.0},
-            "all_below": {},
-        }
     )
     alloc_cfg = RegimeAllocationConfig(
         detector_config=detector_cfg,
@@ -303,7 +487,24 @@ def run_regime_allocation_study(
     run_payload = {
         "mode": "exploration",
         "method": "regime-allocation",
-        "parameters_frozen_before_oos": True,
+        "study_mode": study_mode,
+        "parameters_frozen_before_oos": parameters_frozen_before_oos,
+        "freeze_status": freeze_status,
+        "freeze_basis": freeze_basis,
+        "parameter_hash": param_hash,
+        "state_continuity": state_continuity,
+        "research_window": (
+            {
+                "start": research_start.isoformat(),
+                "end": research_end.isoformat(),
+            }
+            if research_start is not None and research_end is not None
+            else None
+        ),
+        "research_cutoff": research_end.isoformat()
+        if research_end is not None
+        else None,
+        "oos_window": {"start": start.isoformat(), "end": end.isoformat()},
         "window": {"start": calendar[0].isoformat(), "end": calendar[-1].isoformat()},
         "signal_instrument": signal_instrument,
         "base_instrument": base_instrument,
@@ -368,6 +569,9 @@ def run_from_cli_args(
         start=args.start,
         end=args.end,
         output_dir=args.output,
+        research_start=getattr(args, "research_start", None),
+        research_end=getattr(args, "research_end", None),
+        freeze_record=getattr(args, "freeze_record", None),
         price_column=args.price_column,
         execution_price_column=args.execution_price_column,
         sma_windows=tuple(args.sma_windows),
