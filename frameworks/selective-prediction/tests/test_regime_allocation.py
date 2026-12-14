@@ -447,15 +447,12 @@ def test_partial_rebalance_non_tradable_deferral_and_cost_sizing():
     mod = _require_regime_strategy()
     days = (
         date(2025, 1, 2),
-        date(2025, 1, 3),  # all_above -> target 50% A / 50% B on Jan 6
-        date(
-            2025, 1, 6
-        ),  # B is missing/non-tradable on Jan 6 -> A buys, B defers to Jan 7
-        date(2025, 1, 7),  # B executes deferred buy
-        date(
-            2025, 1, 8
-        ),  # partial_above -> target 80% A / 20% B (partial buy A, partial sell B)
-        date(2025, 1, 9),  # partial rebalance executes
+        date(2025, 1, 3),
+        date(2025, 1, 6),
+        date(2025, 1, 7),  # all_above -> target 50% A / 50% B on Jan 8
+        date(2025, 1, 8),  # B missing -> A buys, B defers to Jan 9
+        date(2025, 1, 9),  # B executes deferred buy; SIG->partial_above (80% A / 20% B)
+        date(2025, 1, 10),  # partial rebalance executes (sell B, buy A)
     )
     pmd = PortfolioMarketData(
         portfolio_id="partial-defer",
@@ -464,16 +461,17 @@ def test_partial_rebalance_non_tradable_deferral_and_cost_sizing():
                 "SIG",
                 (
                     (days[0], 100.0, 0.0, 1.0),
-                    (days[1], 110.0, 0.0, 1.0),
-                    (days[2], 112.0, 0.0, 1.0),
-                    (days[3], 114.0, 0.0, 1.0),
+                    (days[1], 100.0, 0.0, 1.0),
+                    (days[2], 100.0, 0.0, 1.0),
+                    (days[3], 115.0, 0.0, 1.0),  # all_above
+                    (days[4], 115.0, 0.0, 1.0),  # stays all_above
                     (
-                        days[4],
-                        104.0,
+                        days[5],
+                        110.1,
                         0.0,
                         1.0,
-                    ),  # below SMA3, above SMA5 -> partial_above
-                    (days[5], 104.0, 0.0, 1.0),
+                    ),  # below SMA2, above SMA4 -> partial_above
+                    (days[6], 110.1, 0.0, 1.0),
                 ),
             ),
             "A": _md(
@@ -485,10 +483,11 @@ def test_partial_rebalance_non_tradable_deferral_and_cost_sizing():
                 (
                     (days[0], 100.0, 0.0, 1.0),
                     (days[1], 100.0, 0.0, 1.0),
-                    # days[2] (Jan 6) omitted -> non-tradable on Jan 6
+                    (days[2], 100.0, 0.0, 1.0),
                     (days[3], 100.0, 0.0, 1.0),
-                    (days[4], 100.0, 0.0, 1.0),
+                    # days[4] (Jan 8) omitted -> non-tradable on Jan 8
                     (days[5], 100.0, 0.0, 1.0),
+                    (days[6], 100.0, 0.0, 1.0),
                 ),
             ),
         },
@@ -512,8 +511,8 @@ def test_partial_rebalance_non_tradable_deferral_and_cost_sizing():
             detector_config=RegimeDetectorConfig(
                 signal_instrument="SIG",
                 rules=(
-                    SmaBandRule(name="sma3", window=3, buffer_pct=0.02),
-                    SmaBandRule(name="sma5", window=5, buffer_pct=0.02),
+                    SmaBandRule(name="sma2", window=2, buffer_pct=0.02),
+                    SmaBandRule(name="sma4", window=4, buffer_pct=0.02),
                 ),
             ),
             regime_weights={
@@ -532,16 +531,16 @@ def test_partial_rebalance_non_tradable_deferral_and_cost_sizing():
         ),
     )
     res = strat.run(pmd, window)
-    # Jan 6: A buys, B deferred to Jan 7
-    jan6_trades = [t for t in res.trades if t.execution_date == date(2025, 1, 6)]
-    jan7_trades = [t for t in res.trades if t.execution_date == date(2025, 1, 7)]
-    assert [t.instrument for t in jan6_trades] == ["A"]
-    assert [t.instrument for t in jan7_trades] == ["B"]
-    # Jan 9: partial sell B before partial buy A
+    # Jan 8: A buys, B deferred to Jan 9
+    jan8_trades = [t for t in res.trades if t.execution_date == date(2025, 1, 8)]
     jan9_trades = [t for t in res.trades if t.execution_date == date(2025, 1, 9)]
-    assert len(jan9_trades) == 2
-    assert jan9_trades[0].side == "sell" and jan9_trades[0].instrument == "B"
-    assert jan9_trades[1].side == "buy" and jan9_trades[1].instrument == "A"
+    assert [t.instrument for t in jan8_trades] == ["A"]
+    assert [t.instrument for t in jan9_trades] == ["B"]
+    # Jan 10: partial sell B before partial buy A
+    jan10_trades = [t for t in res.trades if t.execution_date == date(2025, 1, 10)]
+    assert len(jan10_trades) == 2
+    assert jan10_trades[0].side == "sell" and jan10_trades[0].instrument == "B"
+    assert jan10_trades[1].side == "buy" and jan10_trades[1].instrument == "A"
     for snap in res.snapshots:
         assert snap.cash >= -1e-9
         assert snap.gross_exposure <= 1.0 + 1e-6
