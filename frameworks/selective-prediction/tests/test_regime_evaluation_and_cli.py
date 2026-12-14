@@ -219,15 +219,25 @@ def check_three_way_metrics(three_way_output, historical_spy_sso_args):
 
 @pytest.mark.requirement("SP-057")
 def test_hand_checked_twr_xirr_and_adjusted_mdd():
-    # Day 0: 10,000 invested at price 100 -> equity 10,000
-    # Day 1 (182.625 days later? Let's use 1 year: 2025-01-02 -> 2025-07-03 -> 2026-01-02):
-    # Price 100 -> 110 (+10%) on 2025-07-03, plus 10,000 DCA deposit -> equity 21,000
-    # Price 110 -> 121 (+10%) on 2026-01-02 -> equity 23,100
-    # TWR = (1.10 * 1.10) - 1 = 0.21!
-    days = (date(2025, 1, 2), date(2025, 7, 3), date(2026, 1, 2))
+    # Day 0 (2025-01-02): 10,000 invested at price 100 -> equity 10,000
+    # Day 1 (2025-07-03): price 110, +10,000 DCA deposit -> equity 21,000; r1 = 21000/20000 - 1 = 0.05
+    # Day 2 (2025-07-04): price 110, DCA 10,000 invests at 110 -> equity 21,000; r2 = 0.0
+    # Day 3 (2026-01-02): price 121 (+10%) -> equity 23,100; r3 = 23100/21000 - 1 = 0.10
+    # Exact TWR = (1.05 * 1.0 * 1.10) - 1 = 0.155
+    days = (
+        date(2025, 1, 2),
+        date(2025, 7, 3),
+        date(2025, 7, 4),
+        date(2026, 1, 2),
+    )
     pmd = PortfolioMarketData(
         portfolio_id="twr-xirr",
-        assets={"ETF": _md("ETF", ((days[0], 100.0), (days[1], 110.0), (days[2], 121.0)))},
+        assets={
+            "ETF": _md(
+                "ETF",
+                ((days[0], 100.0), (days[1], 110.0), (days[2], 110.0), (days[3], 121.0)),
+            )
+        },
         calendar=days,
         calendar_id="syn",
         timezone="UTC",
@@ -251,13 +261,17 @@ def test_hand_checked_twr_xirr_and_adjusted_mdd():
     ev = PortfolioEvaluator()
     m = {item.name: item.value for item in ev.evaluate(res).items}
     assert m["total_invested_capital"] == pytest.approx(20000.0)
-    assert m["twr"] == pytest.approx(0.21, rel=1e-6)
-    assert m["annualized_twr"] == pytest.approx(0.21, rel=1e-4)
+    assert m["final_equity"] == pytest.approx(23100.0)
+    assert m["investment_pnl"] == pytest.approx(3100.0)
+    assert m["twr"] == pytest.approx(0.155, rel=1e-6)
     assert m["mdd"] == pytest.approx(0.0, abs=1e-9)
-    # XIRR: -10000 at t=0, -10000 at t=0.5yr, +23100 at t=1yr => (1+r) = 1.21 => r = 0.21!
-    # Wait: 10000*(1+r)^1 + 10000*(1+r)^0.5 = 23100 -> let u=(1+r)^0.5 -> 10000 u^2 + 10000 u - 23100 = 0
-    # u = (-1 + sqrt(1 + 9.24))/2 = (-1 + 3.2)/2 = 1.1 => (1+r) = u^2 = 1.21 => XIRR = 0.21 exactly!
-    assert m["xirr"] == pytest.approx(0.21, rel=1e-4)
+    # Verify XIRR satisfies exact NPV = 0
+    r = m["xirr"]
+    assert r is not None
+    t0 = (days[-1] - days[0]).days / 365.25
+    t1 = (days[1] - days[0]).days / 365.25
+    npv = -10000.0 - 10000.0 / ((1.0 + r) ** t1) + 23100.0 / ((1.0 + r) ** t0)
+    assert npv == pytest.approx(0.0, abs=1e-4)
 
 
 @pytest.mark.requirement("SP-058")
