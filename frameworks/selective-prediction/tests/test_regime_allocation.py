@@ -1,0 +1,398 @@
+"""Acceptance and unit tests for SP-054, SP-055, and SP-056 regime allocation, cash flows, and costs."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+import selective_prediction.portfolio_strategy as ps_mod
+from pytest_bdd import given, scenario, then, when
+from selective_prediction.contracts import (
+    ContractValidationError,
+    MarketData,
+    MarketObservation,
+)
+from selective_prediction.portfolio_contracts import (
+    CommonEvaluationWindow,
+    PortfolioMarketData,
+)
+from selective_prediction.regime import (
+    RegimeDetectorConfig,
+    SmaBandRule,
+)
+
+FEATURE = "../features/regime-allocation.feature"
+
+
+def _require_regime_strategy():
+    for attr in (
+        "InstrumentCostConfig",
+        "CashFlowScheduleConfig",
+        "RegimeAllocationConfig",
+        "RegimeAllocationStrategy",
+    ):
+        assert hasattr(ps_mod, attr), f"{attr} is not implemented"
+    return ps_mod
+
+
+def _md(
+    instrument: str,
+    rows: tuple[tuple[date, float, float, float], ...],
+    *,
+    adjustment_semantics: str = "unadjusted_close",
+    price_field: str = "Close",
+) -> MarketData:
+    return MarketData(
+        instrument=instrument,
+        observations=tuple(
+            MarketObservation(
+                session_date=d,
+                price=p,
+                dividend=div,
+                split_ratio=split,
+            )
+            for d, p, div, split in rows
+        ),
+        source_id="synthetic",
+        dataset_id="market-data-daily",
+        snapshot_id="syn-alloc",
+        member=f"assets/{instrument}.csv",
+        input_sha256="d" * 64,
+        price_field=price_field,
+        frequency="daily",
+        price_unit="USD",
+        adjustment_semantics=adjustment_semantics,
+    )
+
+
+@scenario(
+    FEATURE,
+    "Three-state regime rotation executes sells before buys at next session without unnecessary trades",
+)
+@pytest.mark.requirement("SP-054")
+def test_three_state_regime_rotation():
+    pass
+
+
+@scenario(
+    FEATURE,
+    "Monthly DCA contributions, dividends, splits, and differentiated costs reconcile exactly",
+)
+@pytest.mark.requirement("SP-055", "SP-056")
+def test_dca_dividends_splits_and_costs():
+    pass
+
+
+@given(
+    "a two-asset portfolio with a signal instrument, a base ETF, and a 2x leveraged ETF",
+    target_fixture="rotation_context",
+)
+def rotation_context():
+    # Sessions: 2025-01-02 .. 2025-01-13 (8 trading days)
+    days = (
+        date(2025, 1, 2),
+        date(2025, 1, 3),
+        date(2025, 1, 6),
+        date(2025, 1, 7),
+        date(2025, 1, 8),  # all_above -> buy LEV at Jan 9 open
+        date(2025, 1, 9),  # stays all_above -> no trade on Jan 10
+        date(2025, 1, 10),  # partial_above -> sell LEV, buy BASE at Jan 13 open
+        date(2025, 1, 13),  # all_below -> sell BASE at Jan 14 open
+        date(2025, 1, 14),
+    )
+    sig_prices = (100.0, 100.0, 100.0, 100.0, 110.0, 106.0, 102.0, 94.0, 95.0)
+    base_prices = (100.0, 100.0, 100.0, 100.0, 110.0, 108.0, 105.0, 100.0, 101.0)
+    lev_prices = (50.0, 50.0, 50.0, 50.0, 60.0, 58.0, 55.0, 50.0, 51.0)
+
+    sig_md = _md("SIG", tuple((d, p, 0.0, 1.0) for d, p in zip(days, sig_prices, strict=True)))
+    base_md = _md("BASE", tuple((d, p, 0.0, 1.0) for d, p in zip(days, base_prices, strict=True)))
+    lev_md = _md("LEV", tuple((d, p, 0.0, 1.0) for d, p in zip(days, lev_prices, strict=True)))
+
+    pmd = PortfolioMarketData(
+        portfolio_id="rot-port",
+        assets={"SIG": sig_md, "BASE": base_md, "LEV": lev_md},
+        calendar=days,
+        calendar_id="syn-cal",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    window = CommonEvaluationWindow(
+        start=days[0],
+        end=days[-1],
+        training_cutoffs={"SIG": date(2025, 1, 1), "BASE": date(2025, 1, 1), "LEV": date(2025, 1, 1)},
+    )
+    return pmd, window
+
+
+@when(
+    "RegimeAllocationStrategy runs across all_above, partial_above, and all_below regimes",
+    target_fixture="rotation_result",
+)
+def run_rotation(rotation_context):
+    mod = _require_regime_strategy()
+    pmd, window = rotation_context
+    detector_cfg = RegimeDetectorConfig(
+        signal_instrument="SIG",
+        rules=(
+            SmaBandRule(name="sma3", window=3, buffer_pct=0.02),
+            SmaBandRule(name="sma5", window=5, buffer_pct=0.02),
+        ),
+    )
+    alloc_cfg = mod.RegimeAllocationConfig(
+        detector_config=detector_cfg,
+        regime_weights={
+            "warmup": {},
+            "all_above": {"LEV": 1.0},
+            "partial_above": {"BASE": 1.0},
+            "all_below": {},
+        },
+        max_gross_exposure=1.0,
+    )
+    exec_cfg = mod.ExecutionConfig(fee_bps=10.0, slippage_bps=5.0)
+    strat = mod.RegimeAllocationStrategy(
+        strategy_id="three_state_test",
+        initial_capital=10000.0,
+        allocation_config=alloc_cfg,
+        execution_config=exec_cfg,
+    )
+    return strat.run(pmd, window)
+
+
+@then("target weights switch between 100% leveraged ETF, 100% base ETF, and 100% cash")
+def check_target_weights(rotation_result):
+    by_date = {d.decision_date: d for d in rotation_result.decisions}
+    assert by_date[date(2025, 1, 2)].target_weights.get("LEV", 0.0) == 0.0
+    assert by_date[date(2025, 1, 8)].target_weights["LEV"] == pytest.approx(1.0)
+    assert by_date[date(2025, 1, 10)].target_weights["BASE"] == pytest.approx(1.0)
+    assert by_date[date(2025, 1, 10)].target_weights.get("LEV", 0.0) == 0.0
+    assert by_date[date(2025, 1, 13)].target_weights.get("BASE", 0.0) == 0.0
+    assert by_date[date(2025, 1, 13)].target_weights.get("LEV", 0.0) == 0.0
+
+
+@then("rotation trades execute sells before buys at the next tradable session")
+def check_sell_before_buy(rotation_result):
+    trades_jan13 = [t for t in rotation_result.trades if t.execution_date == date(2025, 1, 13)]
+    assert len(trades_jan13) == 2
+    assert trades_jan13[0].side == "sell"
+    assert trades_jan13[0].instrument == "LEV"
+    assert trades_jan13[1].side == "buy"
+    assert trades_jan13[1].instrument == "BASE"
+    assert all(t.decision_date == date(2025, 1, 10) for t in trades_jan13)
+
+
+@then("unchanged regime sessions produce zero unnecessary rotation trades")
+def check_no_unnecessary_trades(rotation_result):
+    # Jan 9 regime is still all_above -> zero trades on Jan 10
+    trades_jan10 = [t for t in rotation_result.trades if t.execution_date == date(2025, 1, 10)]
+    assert trades_jan10 == []
+
+
+@then("cash never becomes negative and gross exposure never exceeds the configured limit")
+def check_cash_and_exposure(rotation_result):
+    for snap in rotation_result.snapshots:
+        assert snap.cash >= -1e-9
+        assert snap.gross_exposure <= 1.0 + 1e-6
+
+
+@given(
+    "a deterministic portfolio with monthly DCA contributions, cash dividends, a stock split, and differentiated buy/sell costs",
+    target_fixture="dca_context",
+)
+def dca_context():
+    # Jan 1 is holiday, first trading day is Jan 2 (DCA triggers on Jan 2).
+    # Feb 1 is Saturday, Feb 2 is Sunday -> next trading day is Feb 3 (DCA triggers on Feb 3).
+    days = (
+        date(2025, 1, 2),
+        date(2025, 1, 3),
+        date(2025, 1, 6),  # dividend 2.0 on ETF_A
+        date(2025, 1, 7),  # 2:1 split on ETF_A (price halves from 100 to 50)
+        date(2025, 2, 3),  # Feb DCA arrives
+        date(2025, 2, 4),  # Feb DCA buy executes at open/close
+    )
+    # Signal always above SMA1 (window=1)
+    sig_rows = tuple((d, 100.0, 0.0, 1.0) for d in days)
+    etf_rows = (
+        (days[0], 100.0, 0.0, 1.0),
+        (days[1], 100.0, 0.0, 1.0),
+        (days[2], 100.0, 2.0, 1.0),
+        (days[3], 50.0, 0.0, 2.0),  # 2-for-1 split
+        (days[4], 50.0, 0.0, 1.0),
+        (days[5], 50.0, 0.0, 1.0),
+    )
+    pmd = PortfolioMarketData(
+        portfolio_id="dca-port",
+        assets={
+            "SIG": _md("SIG", sig_rows),
+            "ETF_A": _md("ETF_A", etf_rows),
+        },
+        calendar=days,
+        calendar_id="syn-cal",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    window = CommonEvaluationWindow(
+        start=days[0],
+        end=days[-1],
+        training_cutoffs={"SIG": date(2025, 1, 1), "ETF_A": date(2025, 1, 1)},
+    )
+    return pmd, window
+
+
+@when(
+    "RegimeAllocationStrategy runs with next_trading_day deferral on a holiday",
+    target_fixture="dca_result",
+)
+def run_dca(dca_context):
+    mod = _require_regime_strategy()
+    pmd, window = dca_context
+    alloc_cfg = mod.RegimeAllocationConfig(
+        detector_config=RegimeDetectorConfig(
+            signal_instrument="SIG",
+            rules=(SmaBandRule(name="sma1", window=1, buffer_pct=0.0),),
+        ),
+        regime_weights={"all_above": {"ETF_A": 1.0}, "all_below": {}, "warmup": {}},
+    )
+    exec_cfg = mod.ExecutionConfig(
+        buy_fee_bps=10.0,
+        sell_fee_bps=14.25,
+        min_fee=1.0,
+        sell_tax_bps=30.0,
+        slippage_bps=5.0,
+        dividend_mode="reinvest",
+        apply_splits=True,
+    )
+    cf_cfg = mod.CashFlowScheduleConfig(
+        contribution_amount=1000.0,
+        frequency="monthly",
+        day_of_month=1,
+        non_trading_day_rule="next_trading_day",
+    )
+    strat = mod.RegimeAllocationStrategy(
+        strategy_id="dca_test",
+        initial_capital=10000.0,
+        allocation_config=alloc_cfg,
+        execution_config=exec_cfg,
+        cash_flow_schedule=cf_cfg,
+    )
+    return strat.run(pmd, window)
+
+
+@then("DCA contributions defer to the next tradable session and allocate under the active regime")
+def check_dca_deferral(dca_result):
+    snaps = {s.session_date: s for s in dca_result.snapshots}
+    assert snaps[date(2025, 1, 2)].external_cash_flow == pytest.approx(1000.0)
+    assert snaps[date(2025, 2, 3)].external_cash_flow == pytest.approx(1000.0)
+    assert snaps[date(2025, 2, 4)].cumulative_invested_capital == pytest.approx(12000.0)
+    # Feb 3 DCA triggers buy on Feb 4
+    feb_trades = [t for t in dca_result.trades if t.execution_date == date(2025, 2, 4)]
+    assert len(feb_trades) == 1
+    assert feb_trades[0].side == "buy"
+
+
+@then("dividends and stock splits update cash and position quantities without double-counting")
+def check_dividends_and_splits(dca_result):
+    snaps = {s.session_date: s for s in dca_result.snapshots}
+    # Dividend on Jan 6
+    assert snaps[date(2025, 1, 6)].dividend_income > 0.0
+    # Split on Jan 7 doubled quantity while price halved -> equity stays continuous
+    qty_before = snaps[date(2025, 1, 6)].positions["ETF_A"].quantity
+    qty_after = snaps[date(2025, 1, 7)].positions["ETF_A"].quantity
+    assert qty_after >= qty_before * 2.0 - 1e-6
+
+
+@then("buy fees, sell fees, minimum fees, sell tax, and slippage are deducted from cash")
+def check_cost_deduction(dca_result):
+    assert len(dca_result.trades) >= 2
+    for trade in dca_result.trades:
+        assert trade.fee_amount >= 1.0 - 1e-9
+        assert trade.slippage_amount > 0.0
+        assert trade.tax_amount == 0.0  # buys only in this scenario
+
+
+@pytest.mark.requirement("SP-055")
+def test_reject_dividends_on_total_return_proxy():
+    mod = _require_regime_strategy()
+    days = (date(2025, 1, 2), date(2025, 1, 3))
+    pmd = PortfolioMarketData(
+        portfolio_id="trp",
+        assets={
+            "SPY": _md(
+                "SPY",
+                ((days[0], 100.0, 1.5, 1.0), (days[1], 101.0, 0.0, 1.0)),
+                adjustment_semantics="total_return_proxy",
+                price_field="Adj Close",
+            )
+        },
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+    )
+    window = CommonEvaluationWindow(
+        start=days[0], end=days[1], training_cutoffs={"SPY": date(2025, 1, 1)}
+    )
+    strat = mod.RegimeAllocationStrategy(
+        initial_capital=1000.0,
+        allocation_config=mod.RegimeAllocationConfig(
+            detector_config=RegimeDetectorConfig(
+                signal_instrument="SPY",
+                rules=(SmaBandRule(name="sma1", window=1),),
+            ),
+            regime_weights={"all_above": {"SPY": 1.0}, "all_below": {}, "warmup": {}},
+        ),
+        execution_config=mod.ExecutionConfig(dividend_mode="cash"),
+    )
+    with pytest.raises(ContractValidationError, match="total_return_proxy"):
+        strat.run(pmd, window)
+
+
+@pytest.mark.requirement("SP-056")
+def test_differentiated_sell_tax_and_per_instrument_costs():
+    mod = _require_regime_strategy()
+    days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6), date(2025, 1, 7))
+    pmd = PortfolioMarketData(
+        portfolio_id="cost-port",
+        assets={
+            "SIG": _md("SIG", ((days[0], 100.0, 0.0, 1.0), (days[1], 110.0, 0.0, 1.0), (days[2], 80.0, 0.0, 1.0), (days[3], 80.0, 0.0, 1.0))),
+            "ETF": _md("ETF", ((days[0], 100.0, 0.0, 1.0), (days[1], 100.0, 0.0, 1.0), (days[2], 100.0, 0.0, 1.0), (days[3], 100.0, 0.0, 1.0))),
+        },
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+    )
+    window = CommonEvaluationWindow(
+        start=days[0],
+        end=days[-1],
+        training_cutoffs={"SIG": date(2025, 1, 1), "ETF": date(2025, 1, 1)},
+    )
+    etf_cost = mod.InstrumentCostConfig(
+        buy_fee_bps=10.0,
+        sell_fee_bps=20.0,
+        min_fee=5.0,
+        sell_tax_bps=30.0,
+        slippage_bps=0.0,
+    )
+    strat = mod.RegimeAllocationStrategy(
+        initial_capital=10000.0,
+        allocation_config=mod.RegimeAllocationConfig(
+            detector_config=RegimeDetectorConfig(
+                signal_instrument="SIG",
+                rules=(SmaBandRule(name="sma2", window=2, buffer_pct=0.01),),
+            ),
+            regime_weights={"all_above": {"ETF": 1.0}, "all_below": {}, "warmup": {}},
+        ),
+        execution_config=mod.ExecutionConfig(per_instrument_costs={"ETF": etf_cost}),
+    )
+    res = strat.run(pmd, window)
+    buys = [t for t in res.trades if t.side == "buy"]
+    sells = [t for t in res.trades if t.side == "sell"]
+    assert len(buys) == 1 and len(sells) == 1
+    assert buys[0].tax_amount == 0.0
+    assert sells[0].tax_amount == pytest.approx(sells[0].notional * 0.003)
+    assert sells[0].fee_amount >= 5.0 - 1e-9
+    # Exact cash reconciliation: initial - buy_cost - sell_cost == final_cash
+    total_costs = sum(t.fee_amount + t.tax_amount + t.slippage_amount for t in res.trades)
+    assert res.snapshots[-1].total_equity == pytest.approx(10000.0 - total_costs)
