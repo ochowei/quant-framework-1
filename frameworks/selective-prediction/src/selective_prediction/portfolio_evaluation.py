@@ -151,27 +151,32 @@ class PortfolioEvaluator:
         curve = self.equity_curve(result)
         snapshots = result.snapshots
         capital = result.initial_capital
+        has_cash_flows = any(abs(s.external_cash_flow) > 1e-12 for s in snapshots)
         total_cf = sum(s.external_cash_flow for s in snapshots)
         total_invested = capital + total_cf
         final_equity = snapshots[-1].total_equity
         investment_pnl = final_equity - total_invested
-        total_return = final_equity / capital - 1.0
         twr = curve[-1]["wealth_index"] - 1.0
 
         start_date = snapshots[0].session_date
         end_date = snapshots[-1].session_date
         elapsed_days = (end_date - start_date).days
         years = elapsed_days / 365.25
-        cagr = (
-            (final_equity / capital) ** (1.0 / years) - 1.0
-            if years > 0 and final_equity >= 0
-            else None
-        )
         annualized_twr = (
             (1.0 + twr) ** (1.0 / years) - 1.0
             if years > 0 and (1.0 + twr) > 0
             else None
         )
+        if has_cash_flows:
+            total_return = twr
+            cagr = annualized_twr
+        else:
+            total_return = final_equity / capital - 1.0
+            cagr = (
+                (final_equity / capital) ** (1.0 / years) - 1.0
+                if years > 0 and final_equity >= 0
+                else None
+            )
         mdd = min(row["drawdown"] for row in curve)
 
         cf_events: list[tuple[date, float]] = [(start_date, -capital)]
@@ -195,7 +200,7 @@ class PortfolioEvaluator:
             if vol is not None and vol > 0
             else None
         )
-        calmar_num = annualized_twr if abs(total_cf) > 1e-12 else cagr
+        calmar_num = annualized_twr if has_cash_flows else cagr
         calmar = calmar_num / abs(mdd) if calmar_num is not None and mdd < 0 else None
 
         gross_exposures = [s.gross_exposure for s in snapshots]
@@ -268,6 +273,11 @@ class PortfolioEvaluator:
             raise ContractValidationError(
                 "cannot compare portfolios with different initial_capital"
             )
+        if strategy_result.periods_per_year != baseline_result.periods_per_year:
+            raise ContractValidationError(
+                f"cannot compare portfolios with different periods_per_year: "
+                f"{strategy_result.periods_per_year} vs {baseline_result.periods_per_year}"
+            )
         strat_window = (
             strategy_result.snapshots[0].session_date,
             strategy_result.snapshots[-1].session_date,
@@ -280,6 +290,23 @@ class PortfolioEvaluator:
             raise ContractValidationError(
                 f"cannot compare portfolios over different windows: "
                 f"{strat_window} vs {base_window}"
+            )
+        strat_cfs = [
+            (s.session_date, s.external_cash_flow)
+            for s in strategy_result.snapshots
+            if abs(s.external_cash_flow) > 1e-12
+        ]
+        base_cfs = [
+            (s.session_date, s.external_cash_flow)
+            for s in baseline_result.snapshots
+            if abs(s.external_cash_flow) > 1e-12
+        ]
+        if len(strat_cfs) != len(base_cfs) or any(
+            d1 != d2 or not math.isclose(a1, a2, rel_tol=1e-9, abs_tol=1e-9)
+            for (d1, a1), (d2, a2) in zip(strat_cfs, base_cfs, strict=True)
+        ):
+            raise ContractValidationError(
+                "cannot compare portfolios with different external cash flow schedules"
             )
 
         strat_map = {m.name: m.value for m in self.evaluate(strategy_result).items}
