@@ -711,9 +711,7 @@ class MultiAssetBuyAndHoldStrategy:
                     instrument=inst,
                     quantity=pos.quantity if pos is not None else 0.0,
                     market_price=val_price,
-                    target_weight=target_weights[inst]
-                    if session_idx == 0
-                    else w_actual,
+                    target_weight=target_weights[inst],
                     actual_weight=w_actual,
                     entry_price=pos.entry_price if pos is not None else None,
                     entry_date=pos.entry_date if pos is not None else None,
@@ -864,6 +862,7 @@ class MultiAssetPortfolioStrategy:
         cash = self.initial_capital
         collateral_reserved = 0.0
         positions: dict[str, _OpenPosition] = {}
+        active_target_weights: dict[str, float] = {inst: 0.0 for inst in instruments}
         pending: dict[str, _PendingOrder] = {}
         decisions: list[PortfolioDecision] = []
         trades: list[PortfolioTrade] = []
@@ -1018,6 +1017,7 @@ class MultiAssetPortfolioStrategy:
                     )
                     side = "short"
                     qty_delta = -abs_qty
+                active_target_weights[inst] = order.target_weight
                 current_gross_notional += notional
                 trade_seq += 1
                 trades.append(
@@ -1058,13 +1058,19 @@ class MultiAssetPortfolioStrategy:
                     w_actual = signed_notional / total_equity
                 else:
                     w_actual = 0.0
+                if pos is None:
+                    active_target_weights[inst] = 0.0
+                if inst in pending:
+                    effective_target = pending[inst].target_weight
+                else:
+                    effective_target = active_target_weights[inst]
                 gross_exp += abs(w_actual)
                 net_exp += w_actual
                 pos_states[inst] = PositionState(
                     instrument=inst,
                     quantity=pos.quantity if pos is not None else 0.0,
                     market_price=val_price,
-                    target_weight=w_actual,
+                    target_weight=effective_target,
                     actual_weight=w_actual,
                     entry_price=pos.entry_price if pos is not None else None,
                     entry_date=pos.entry_date if pos is not None else None,
@@ -1325,6 +1331,7 @@ class RegimeAllocationStrategy:
         cash = self.initial_capital
         cumulative_invested = self.initial_capital
         positions: dict[str, _OpenPosition] = {}
+        active_target_weights: dict[str, float] = {inst: 0.0 for inst in instruments}
         pending_targets: dict[str, float] | None = None
         pending_decision_date: date | None = None
         pending_reason: str = ""
@@ -1383,6 +1390,9 @@ class RegimeAllocationStrategy:
             # 3. Execute pending target-weight rebalance (sells before buys)
             deferred = False
             if pending_targets is not None and pending_decision_date is not None:
+                active_target_weights = {
+                    inst: float(pending_targets.get(inst, 0.0)) for inst in instruments
+                }
                 eq_exec = _equity_now(session.assets, use_exec=True)
                 deltas: dict[str, float] = {}
                 for inst in instruments:
@@ -1561,7 +1571,7 @@ class RegimeAllocationStrategy:
                     instrument=inst,
                     quantity=pos.quantity if pos is not None else 0.0,
                     market_price=val_price,
-                    target_weight=w_actual,
+                    target_weight=active_target_weights[inst],
                     actual_weight=w_actual,
                     entry_price=pos.entry_price if pos is not None else None,
                     entry_date=pos.entry_date if pos is not None else None,
