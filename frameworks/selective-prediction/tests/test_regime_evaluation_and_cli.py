@@ -328,3 +328,160 @@ def test_cli_regime_allocation_invocation(tmp_path):
     assert (out_dir / "comparison.json").is_file()
     payload = json.loads((out_dir / "comparison.json").read_text())
     assert "three_state_regime" in payload["metrics"]
+
+
+@pytest.mark.requirement("SP-057")
+def test_r01_zero_return_dca_total_return_and_cagr_exclude_deposits():
+    """R01: Initial 100k + 100k deposit on flat market -> total_return == 0 and cagr == 0."""
+    days = (date(2025, 1, 2), date(2025, 7, 3), date(2026, 1, 2))
+    pmd = PortfolioMarketData(
+        portfolio_id="r01-flat",
+        assets={"ETF": _md("ETF", tuple((d, 100.0) for d in days))},
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    window = CommonEvaluationWindow(
+        start=days[0], end=days[-1], training_cutoffs={"ETF": date(2025, 1, 1)}
+    )
+    strat = MultiAssetBuyAndHoldStrategy(
+        strategy_id="bh_r01_flat",
+        initial_capital=100000.0,
+        weights={"ETF": 1.0},
+        cash_flow_schedule=CashFlowScheduleConfig(
+            contribution_amount=100000.0,
+            frequency="custom_dates",
+            custom_dates=(days[1],),
+        ),
+    )
+    res = strat.run(pmd, window)
+    ev = PortfolioEvaluator()
+    m = {item.name: item.value for item in ev.evaluate(res).items}
+    assert m["total_invested_capital"] == pytest.approx(200000.0)
+    assert m["final_equity"] == pytest.approx(200000.0)
+    assert m["investment_pnl"] == pytest.approx(0.0, abs=1e-9)
+    assert m["twr"] == pytest.approx(0.0, abs=1e-9)
+    assert m["annualized_twr"] == pytest.approx(0.0, abs=1e-9)
+    assert m["xirr"] == pytest.approx(0.0, abs=1e-6)
+    assert m["mdd"] == pytest.approx(0.0, abs=1e-9)
+    assert m["total_return"] == pytest.approx(0.0, abs=1e-9)
+    assert m["cagr"] == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.requirement("SP-057")
+def test_r03_compare_baseline_validates_cash_flow_schedule_and_periods():
+    """R03: compare_baseline rejects mismatched cash-flow dates/amounts or periods_per_year."""
+    from selective_prediction.contracts import ContractValidationError
+
+    days = (date(2025, 1, 2), date(2025, 2, 3), date(2025, 3, 3), date(2025, 4, 1))
+    pmd = PortfolioMarketData(
+        portfolio_id="r03-cf",
+        assets={
+            "ETF": _md(
+                "ETF",
+                (
+                    (days[0], 100.0),
+                    (days[1], 105.0),
+                    (days[2], 110.0),
+                    (days[3], 120.0),
+                ),
+            )
+        },
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    window = CommonEvaluationWindow(
+        start=days[0], end=days[-1], training_cutoffs={"ETF": date(2025, 1, 1)}
+    )
+    s_same_a = MultiAssetBuyAndHoldStrategy(
+        strategy_id="s_a",
+        initial_capital=10000.0,
+        weights={"ETF": 1.0},
+        cash_flow_schedule=CashFlowScheduleConfig(
+            contribution_amount=1000.0,
+            frequency="custom_dates",
+            custom_dates=(days[1], days[2]),
+        ),
+    ).run(pmd, window)
+    s_same_b = MultiAssetBuyAndHoldStrategy(
+        strategy_id="s_b",
+        initial_capital=10000.0,
+        weights={"ETF": 1.0},
+        cash_flow_schedule=CashFlowScheduleConfig(
+            contribution_amount=1000.0,
+            frequency="custom_dates",
+            custom_dates=(days[1], days[2]),
+        ),
+    ).run(pmd, window)
+    # Same cumulative (2000), different dates (days[1] + days[3] vs days[1] + days[2])
+    s_diff_dates = MultiAssetBuyAndHoldStrategy(
+        strategy_id="s_diff_dates",
+        initial_capital=10000.0,
+        weights={"ETF": 1.0},
+        cash_flow_schedule=CashFlowScheduleConfig(
+            contribution_amount=1000.0,
+            frequency="custom_dates",
+            custom_dates=(days[1], days[3]),
+        ),
+    ).run(pmd, window)
+    # Same dates (days[1], days[2]), different amount (2000 vs 1000)
+    s_diff_amt = MultiAssetBuyAndHoldStrategy(
+        strategy_id="s_diff_amt",
+        initial_capital=10000.0,
+        weights={"ETF": 1.0},
+        cash_flow_schedule=CashFlowScheduleConfig(
+            contribution_amount=2000.0,
+            frequency="custom_dates",
+            custom_dates=(days[1], days[2]),
+        ),
+    ).run(pmd, window)
+
+    ev = PortfolioEvaluator()
+    comp = ev.compare_baseline(s_same_a, s_same_b)
+    comp_map = {m.name: m.value for m in comp.items}
+    assert comp_map["excess_return"] == pytest.approx(comp_map["excess_twr"], abs=1e-9)
+    assert comp_map["excess_cagr"] == pytest.approx(
+        comp_map["excess_annualized_twr"], abs=1e-9
+    )
+
+    with pytest.raises(ContractValidationError, match="cash"):
+        ev.compare_baseline(s_same_a, s_diff_dates)
+    with pytest.raises(ContractValidationError, match="cash"):
+        ev.compare_baseline(s_same_a, s_diff_amt)
+
+    pmd_365 = PortfolioMarketData(
+        portfolio_id="r03-cf-365",
+        assets={
+            "ETF": _md(
+                "ETF",
+                (
+                    (days[0], 100.0),
+                    (days[1], 105.0),
+                    (days[2], 110.0),
+                    (days[3], 120.0),
+                ),
+            )
+        },
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=365,
+    )
+    s_365 = MultiAssetBuyAndHoldStrategy(
+        strategy_id="s_365",
+        initial_capital=10000.0,
+        weights={"ETF": 1.0},
+        cash_flow_schedule=CashFlowScheduleConfig(
+            contribution_amount=1000.0,
+            frequency="custom_dates",
+            custom_dates=(days[1], days[2]),
+        ),
+    ).run(pmd_365, window)
+    with pytest.raises(ContractValidationError, match="periods_per_year"):
+        ev.compare_baseline(s_same_a, s_365)
