@@ -1609,25 +1609,25 @@ def test_r02a_research_availability_cutoff(
         frozen_at=frozen_at,
         freeze_source="declared",
     )
-    kwargs = dict(
-        signal_prices=base,
-        signal_manifest=base_manifest,
-        signal_instrument="BASE",
-        base_prices=base,
-        base_manifest=base_manifest,
-        base_instrument="BASE",
-        leveraged_prices=lev,
-        leveraged_manifest=lev_manifest,
-        leveraged_instrument="LEV",
-        research_start=freeze.research_start,
-        research_end=freeze.research_end,
-        start=date(2025, 1, 6),
-        end=date(2025, 1, 7),
-        sma_windows=(2, 3),
-        timezone="UTC",
-        freeze_record=freeze,
-        output_dir=tmp_path / "output",
-    )
+    kwargs = {
+        "signal_prices": base,
+        "signal_manifest": base_manifest,
+        "signal_instrument": "BASE",
+        "base_prices": base,
+        "base_manifest": base_manifest,
+        "base_instrument": "BASE",
+        "leveraged_prices": lev,
+        "leveraged_manifest": lev_manifest,
+        "leveraged_instrument": "LEV",
+        "research_start": freeze.research_start,
+        "research_end": freeze.research_end,
+        "start": date(2025, 1, 6),
+        "end": date(2025, 1, 7),
+        "sma_windows": (2, 3),
+        "timezone": "UTC",
+        "freeze_record": freeze,
+        "output_dir": tmp_path / "output",
+    }
     if expected == "reject":
         with pytest.raises(ContractValidationError, match="availability|cutoff"):
             runner.run_regime_allocation_study(**kwargs)

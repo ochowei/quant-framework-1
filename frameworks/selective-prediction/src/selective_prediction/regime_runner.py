@@ -427,11 +427,7 @@ def run_regime_allocation_study(
                 adjustment_semantics=adj_sem,
             )
 
-    if (
-        loaded_freeze is not None
-        and frozen_dt is not None
-        and research_end is not None
-    ):
+    if loaded_freeze is not None and frozen_dt is not None and research_end is not None:
         # Availability evidence must cover all research inputs, not just signal
         # prices. A session date alone does not prove when a price was available.
         latest_known: datetime | None = None
