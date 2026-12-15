@@ -1628,6 +1628,24 @@ class RegimeAllocationStrategy:
                         session_turnover_notional += buy_notional
                         session_cost += fee + tax + slip
 
+                # Fees and cash constraints can leave a partially filled allocation
+                # even when every instrument had an execution price. Keep the
+                # original target until actual weights reach the declared tolerance.
+                eq_after = _equity_now(session.assets, use_exec=True)
+                if eq_after > 0:
+                    tolerance = max(self.allocation_config.rebalance_tolerance, 1e-8)
+                    for inst in instruments:
+                        pos = positions.get(inst)
+                        state = session.assets[inst]
+                        px = state.execution_price or state.valuation_price
+                        value = pos.quantity * (px or pos.entry_price) if pos else 0.0
+                        if (
+                            abs(value / eq_after - pending_targets.get(inst, 0.0))
+                            > tolerance
+                        ):
+                            deferred = True
+                            break
+
                 if not deferred:
                     pending_targets = None
                     pending_decision_date = None
