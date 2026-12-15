@@ -63,6 +63,18 @@ def check_deferred_decision_date(deferred_result):
     assert sale.decision_date == days[3]
 
 
+@pytest.mark.requirement("SP-054")
+def test_new_regime_cancels_pending_exit_before_resumption():
+    pmd, window, strategy, days = deferred_context()
+    signal = pmd.assets["SIG"]
+    from dataclasses import replace
+    obs = tuple(replace(o, price=120 if o.session_date >= days[4] else o.price) for o in signal.observations)
+    pmd = replace(pmd, assets={**pmd.assets, "SIG": replace(signal, observations=obs)})
+    result = strategy.run(pmd, window)
+    assert not [t for t in result.trades if t.side == "sell"]
+    assert result.snapshots[-1].positions["ETF"].quantity == pytest.approx(10)
+
+
 def _require_regime_strategy():
     for attr in (
         "InstrumentCostConfig",
