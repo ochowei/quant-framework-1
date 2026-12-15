@@ -772,7 +772,10 @@ class MultiAssetBuyAndHoldStrategy:
                     transaction_cost=session_cost,
                     currency=market_data.currency,
                     max_gross_exposure=max(self.max_gross_exposure, gross_exp),
-                    diagnostics={"rebalancing": "none"},
+                    diagnostics={"rebalancing": "none", "valuation": {
+                        inst: {"stale": st.valuation_stale, "date": st.valuation_date.isoformat() if st.valuation_date else None, "status": st.status}
+                        for inst, st in session.assets.items()
+                    }},
                     external_cash_flow=session_cf,
                     cumulative_invested_capital=cumulative_invested,
                     dividend_income=session_div,
@@ -1679,6 +1682,10 @@ class RegimeAllocationStrategy:
                         "above_count": reg_obs.above_count,
                         "is_warmup": reg_obs.is_warmup,
                         "signal_available": reg_obs.signal_available,
+                        "valuation": {
+                            inst: {"stale": st.valuation_stale, "date": st.valuation_date.isoformat() if st.valuation_date else None, "status": st.status}
+                            for inst, st in session.assets.items()
+                        },
                     },
                     external_cash_flow=session_cf,
                     cumulative_invested_capital=cumulative_invested,
