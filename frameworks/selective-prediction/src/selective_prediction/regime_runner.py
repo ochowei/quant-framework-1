@@ -119,6 +119,8 @@ def compute_regime_parameter_hash(
     execution_price_column: str,
     signal_split_mode: str = "legacy",
     adjustment_semantics: str | None = None,
+    calendar_mode: str | None = None,
+    calendar_sha256: str | None = None,
 ) -> str:
     """Compute canonical SHA-256 digest of all regime-allocation strategy parameters."""
     payload = {
@@ -151,6 +153,9 @@ def compute_regime_parameter_hash(
         payload["signal_split_mode"] = signal_split_mode
         payload["adjustment_semantics"] = adjustment_semantics
         payload["signal_action_availability"] = "session_assumed_unverified"
+    if calendar_mode is not None:
+        payload["calendar_mode"] = calendar_mode
+        payload["calendar_sha256"] = calendar_sha256
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -301,6 +306,8 @@ def run_regime_allocation_study(
         execution_price_column=execution_price_column,
         signal_split_mode=signal_split_mode,
         adjustment_semantics=adjustment_semantics,
+        calendar_mode="explicit" if calendar is not None else calendar_mode,
+        calendar_sha256=calendar_sha256,
     )
 
     try:
