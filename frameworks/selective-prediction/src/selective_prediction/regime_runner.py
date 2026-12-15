@@ -478,6 +478,25 @@ def run_regime_allocation_study(
         raise ContractValidationError(
             "no common trading sessions fall within [start, end]"
         )
+    research_sessions: tuple[date, ...] = ()
+    oos_sessions: tuple[date, ...] = ()
+    gap_sessions: tuple[date, ...] = ()
+    if research_start is not None and research_end is not None:
+        research_sessions = tuple(
+            d for d in calendar if research_start <= d <= research_end
+        )
+        oos_sessions = tuple(d for d in calendar if start <= d <= end)
+        gap_sessions = tuple(d for d in calendar if research_end < d < start)
+        if not research_sessions:
+            raise ContractValidationError(
+                f"no common trading sessions fall within research window "
+                f"[{research_start.isoformat()}, {research_end.isoformat()}]"
+            )
+        if not oos_sessions:
+            raise ContractValidationError(
+                f"no common trading sessions fall within OOS window "
+                f"[{start.isoformat()}, {end.isoformat()}]"
+            )
 
     pmd = PortfolioMarketData(
         portfolio_id=f"regime-{base_instrument}-{leveraged_instrument}".lower(),
@@ -560,24 +579,108 @@ def run_regime_allocation_study(
 
     evaluator = PortfolioEvaluator(risk_free_rate=risk_free_rate)
     results = {name: strat.run(pmd, window) for name, strat in strategies.items()}
-    metrics_out = {
-        name: {m.name: m.value for m in evaluator.evaluate(res).items}
-        for name, res in results.items()
-    }
-    comparisons_out = {
-        "vs_base_buy_and_hold": {
-            m.name: m.value
-            for m in evaluator.compare_baseline(
-                results["three_state_regime"], results["base_buy_and_hold"]
-            ).items
-        },
-        "vs_leveraged_buy_and_hold": {
-            m.name: m.value
-            for m in evaluator.compare_baseline(
-                results["three_state_regime"], results["leveraged_buy_and_hold"]
-            ).items
-        },
-    }
+
+    def _build_period_block(
+        *,
+        period_type: str,
+        req_start: date,
+        req_end: date,
+        eval_start: date | None,
+        eval_end: date | None,
+        actual_sessions: tuple[date, ...],
+        prior_session: date | None,
+    ) -> dict[str, Any]:
+        p_metrics = {
+            name: {
+                m.name: m.value
+                for m in evaluator.evaluate(
+                    res, period_start=eval_start, period_end=eval_end
+                ).items
+            }
+            for name, res in results.items()
+        }
+        p_comparisons = {
+            "vs_base_buy_and_hold": {
+                m.name: m.value
+                for m in evaluator.compare_baseline(
+                    results["three_state_regime"],
+                    results["base_buy_and_hold"],
+                    period_start=eval_start,
+                    period_end=eval_end,
+                ).items
+            },
+            "vs_leveraged_buy_and_hold": {
+                m.name: m.value
+                for m in evaluator.compare_baseline(
+                    results["three_state_regime"],
+                    results["leveraged_buy_and_hold"],
+                    period_start=eval_start,
+                    period_end=eval_end,
+                ).items
+            },
+        }
+        return {
+            "period_type": period_type,
+            "requested_window": {
+                "start": req_start.isoformat(),
+                "end": req_end.isoformat(),
+            },
+            "window": {
+                "start": actual_sessions[0].isoformat(),
+                "end": actual_sessions[-1].isoformat(),
+            },
+            "prior_session": prior_session.isoformat()
+            if prior_session is not None
+            else None,
+            "metrics": p_metrics,
+            "comparisons": p_comparisons,
+        }
+
+    full_block = _build_period_block(
+        period_type="full_simulation",
+        req_start=sim_start,
+        req_end=end,
+        eval_start=None,
+        eval_end=None,
+        actual_sessions=calendar,
+        prior_session=None,
+    )
+    periods_out: dict[str, Any] = {}
+    gap_window: dict[str, Any] | None = None
+    if research_start is not None and research_end is not None:
+        oos_prior_candidates = [d for d in calendar if d < oos_sessions[0]]
+        oos_prior = oos_prior_candidates[-1] if oos_prior_candidates else None
+        periods_out["research"] = _build_period_block(
+            period_type="research",
+            req_start=research_start,
+            req_end=research_end,
+            eval_start=research_start,
+            eval_end=research_end,
+            actual_sessions=research_sessions,
+            prior_session=None,
+        )
+        periods_out["out_of_sample"] = _build_period_block(
+            period_type="out_of_sample",
+            req_start=start,
+            req_end=end,
+            eval_start=start,
+            eval_end=end,
+            actual_sessions=oos_sessions,
+            prior_session=oos_prior,
+        )
+        gap_window = {
+            "has_gap_sessions": bool(gap_sessions),
+            "session_count": len(gap_sessions),
+            "first_session": gap_sessions[0].isoformat() if gap_sessions else None,
+            "last_session": gap_sessions[-1].isoformat() if gap_sessions else None,
+            "handling": (
+                "gap_sessions_maintain_continuous_state_and_are_excluded_from_"
+                "research_and_oos_metrics"
+            ),
+        }
+    periods_out["full"] = full_block
+    metrics_out = full_block["metrics"]
+    comparisons_out = full_block["comparisons"]
 
     output_dir.mkdir(parents=True, exist_ok=False)
     for name, res in results.items():
@@ -586,7 +689,7 @@ def run_regime_allocation_study(
         )
         _write_trades_csv(output_dir / f"{name}_trades.csv", res)
 
-    comparison_payload = {
+    comparison_payload: dict[str, Any] = {
         "portfolio_id": pmd.portfolio_id,
         "study_mode": study_mode,
         "parameters_frozen_before_oos": parameters_frozen_before_oos,
@@ -595,6 +698,8 @@ def run_regime_allocation_study(
         "window": {"start": calendar[0].isoformat(), "end": calendar[-1].isoformat()},
         "metrics": metrics_out,
         "comparisons": comparisons_out,
+        "periods": periods_out,
+        "gap_window": gap_window,
     }
     (output_dir / "comparison.json").write_text(
         json.dumps(comparison_payload, indent=2, allow_nan=False) + "\n"
@@ -610,6 +715,7 @@ def run_regime_allocation_study(
         "freeze_basis": freeze_basis,
         "parameter_hash": param_hash,
         "state_continuity": state_continuity,
+        "evaluation_periods": list(periods_out.keys()),
         "research_window": (
             {
                 "start": research_start.isoformat(),
@@ -627,6 +733,7 @@ def run_regime_allocation_study(
             if research_start is not None
             else None
         ),
+        "gap_window": gap_window,
         "full_simulation_window": {
             "start": calendar[0].isoformat(),
             "end": calendar[-1].isoformat(),
