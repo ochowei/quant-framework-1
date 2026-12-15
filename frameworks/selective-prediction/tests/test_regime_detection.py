@@ -204,7 +204,7 @@ def test_split_event_known_to_be_late_is_not_used_on_its_effective_date():
 
 @pytest.mark.requirement("SP-027", "SP-053")
 def test_timestamped_split_requires_a_defined_decision_cutoff():
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     mod = _regime_module()
     md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5])
