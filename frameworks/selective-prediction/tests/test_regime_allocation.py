@@ -24,6 +24,45 @@ from selective_prediction.regime import (
 FEATURE = "../features/regime-allocation.feature"
 
 
+@scenario(FEATURE, "A suspended holding defers a rotation without inventing sale proceeds")
+@pytest.mark.requirement("SP-054")
+def test_deferred_rotation_scenario():
+    pass
+
+
+@given("a regime rotation with a temporarily unavailable held instrument", target_fixture="deferred_context")
+def deferred_context():
+    days = tuple(date(2025, 1, i) for i in range(2, 9))
+    signal = _md("SIG", tuple((d, p, 0, 1) for d, p in zip(days, (100, 110, 110, 90, 90, 90, 90), strict=True)))
+    asset = _md("ETF", tuple((d, 100, 0, 1) for d in days if d not in days[4:6]))
+    pmd = PortfolioMarketData("defer", {"SIG": signal, "ETF": asset}, days, "calendar", "UTC", "USD")
+    window = CommonEvaluationWindow(days[0], days[-1], {"SIG": date(2025, 1, 1), "ETF": date(2025, 1, 1)})
+    config = ps_mod.RegimeAllocationConfig(detector_config=RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),)), regime_weights={"all_above": {"ETF": 1}, "all_below": {}, "warmup": {}})
+    return pmd, window, ps_mod.RegimeAllocationStrategy(initial_capital=1000, allocation_config=config), days
+
+
+@when("the rotation is simulated through resumption", target_fixture="deferred_result")
+def run_deferred_rotation(deferred_context):
+    pmd, window, strategy, days = deferred_context
+    return strategy.run(pmd, window), days
+
+
+@then("the unavailable instrument is not sold until a valid execution price returns")
+def check_no_synthetic_sale(deferred_result):
+    result, days = deferred_result
+    sales = [trade for trade in result.trades if trade.side == "sell"]
+    assert len(sales) == 1
+    assert sales[0].execution_date == days[6]
+    assert all(s.cash >= 0 for s in result.snapshots)
+
+
+@then("the deferred trade retains its original decision date")
+def check_deferred_decision_date(deferred_result):
+    result, days = deferred_result
+    sale = next(trade for trade in result.trades if trade.side == "sell")
+    assert sale.decision_date == days[3]
+
+
 def _require_regime_strategy():
     for attr in (
         "InstrumentCostConfig",
