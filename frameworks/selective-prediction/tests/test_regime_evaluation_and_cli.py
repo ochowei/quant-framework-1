@@ -7,7 +7,8 @@ import hashlib
 import importlib
 import importlib.util
 import json
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -648,7 +649,7 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
     fv = run_meta["freeze_verification"]
     assert fv["record_provided"] is True
     assert fv["parameter_consistency"] == "consistent"
-    assert fv["temporal_consistency"] == "consistent"
+    assert fv["temporal_consistency"] == "unverified"
     assert fv["prior_freeze_verification"] == "unverified"
     assert fv["independent_evidence_verified"] is False
     assert comp["parameters_frozen_before_oos"] is False
@@ -831,7 +832,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
 
     # Case 6 & 7: Post-hoc JSON record with backdated historical frozen_at and non-empty
     # freeze_source MUST execute cleanly with consistent parameter/temporal status
-    # while NEVER asserting verified prior freeze.
+    # while NEVER asserting verified prior freeze or precise temporal consistency without availability timestamps.
     post_hoc_file = tmp_path / "post_hoc_backdated_freeze.json"
     post_hoc_file.write_text(
         json.dumps(
@@ -862,7 +863,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
     fv = meta_post_hoc["freeze_verification"]
     assert fv["record_provided"] is True
     assert fv["parameter_consistency"] == "consistent"
-    assert fv["temporal_consistency"] == "consistent"
+    assert fv["temporal_consistency"] == "unverified"
     assert fv["prior_freeze_verification"] == "unverified"
     assert fv["independent_evidence_verified"] is False
     assert comp_post_hoc["parameters_frozen_before_oos"] is False
@@ -956,7 +957,7 @@ def run_carryover_oos_study(carryover_oos_args):
 
 
 @then(
-    "parameter consistency and temporal consistency are verified while prior freeze remains unverified"
+    "parameter consistency is verified while temporal consistency and prior freeze remain unverified for date-only Snapshot inputs"
 )
 def check_carryover_freeze_status(carryover_oos_output, carryover_oos_args):
     out_dir = carryover_oos_args["output_dir"]
@@ -965,7 +966,7 @@ def check_carryover_freeze_status(carryover_oos_output, carryover_oos_args):
     assert run_meta["freeze_status"] == "unverified"
     fv = run_meta["freeze_verification"]
     assert fv["parameter_consistency"] == "consistent"
-    assert fv["temporal_consistency"] == "consistent"
+    assert fv["temporal_consistency"] == "unverified"
     assert fv["prior_freeze_verification"] == "unverified"
     assert fv["independent_evidence_verified"] is False
 
@@ -1515,3 +1516,131 @@ def test_r02b_runner_three_way_periods_gap_and_future_perturbation_invariance(tm
     assert meta_single["oos_window"] is None
     assert set(comp_single["periods"].keys()) == {"full"}
     assert "metrics" in comp_single and "comparisons" in comp_single
+
+
+@pytest.mark.requirement("SP-058")
+@pytest.mark.parametrize(
+    ("availability", "frozen_at", "expected"),
+    [
+        ("missing", "2025-01-03T08:00:00Z", "unverified"),
+        ("date_only", "2025-01-03T08:00:00Z", "unverified"),
+        ("known", "2025-01-03T08:00:00Z", "reject"),
+        ("known", "2025-01-03T16:30:00Z", "consistent"),
+        ("known", "2025-01-03T17:00:00Z", "consistent"),
+        ("partial", "2025-01-03T08:00:00Z", "reject"),
+        ("partial", "2025-01-03T17:00:00Z", "unverified"),
+        ("late_execution", "2025-01-03T16:45:00Z", "reject"),
+    ],
+)
+def test_r02a_research_availability_cutoff(
+    tmp_path, monkeypatch, availability, frozen_at, expected
+):
+    """Date-only inputs cannot prove temporal consistency; known cutoffs still constrain it."""
+    from selective_prediction.contracts import ContractValidationError
+
+    runner = _regime_runner()
+    rows = [
+        ("2025-01-02", 100.0, 100.0),
+        ("2025-01-03", 105.0, 105.0),
+        ("2025-01-06", 110.0, 110.0),
+        ("2025-01-07", 115.0, 115.0),
+    ]
+    base, base_manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
+    lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    original_load = runner.SnapshotDataInput.load
+
+    def load_with_availability(self, *args, **kwargs):
+        md = original_load(self, *args, **kwargs)
+        observations = []
+        for obs in md.observations:
+            timestamp = datetime.fromisoformat(
+                f"{obs.session_date.isoformat()}T16:30:00+00:00"
+            )
+            if availability == "missing":
+                timestamp = None
+            elif availability == "date_only":
+                timestamp = obs.session_date
+            elif (
+                availability == "partial"
+                and md.instrument == "LEV"
+                and md.price_field == "Open"
+            ):
+                timestamp = None
+            elif availability == "late_execution" and md.price_field == "Open":
+                timestamp = datetime.fromisoformat(
+                    f"{obs.session_date.isoformat()}T17:00:00+00:00"
+                )
+            observations.append(replace(obs, available_at=timestamp))
+        return replace(md, observations=tuple(observations))
+
+    monkeypatch.setattr(runner.SnapshotDataInput, "load", load_with_availability)
+    weights = {
+        "warmup": {},
+        "all_above": {"LEV": 1.0},
+        "partial_above": {"BASE": 1.0},
+        "all_below": {},
+    }
+    parameter_hash = runner.compute_regime_parameter_hash(
+        signal_instrument="BASE",
+        base_instrument="BASE",
+        leveraged_instrument="LEV",
+        sma_windows=(2, 3),
+        buffer_pct=0.02,
+        regime_weights=weights,
+        initial_capital=100000.0,
+        contribution_amount=0.0,
+        contribution_day=1,
+        non_trading_day_rule="next_trading_day",
+        buy_fee_bps=0.0,
+        sell_fee_bps=0.0,
+        min_fee=0.0,
+        sell_tax_bps=0.0,
+        slippage_bps=0.0,
+        dividend_mode="none",
+        apply_splits=False,
+        price_column="Close",
+        execution_price_column="Open",
+    )
+    freeze = runner.ParameterFreezeRecord(
+        freeze_id="availability-cutoff",
+        parameter_hash=parameter_hash,
+        research_start=date(2025, 1, 2),
+        research_end=date(2025, 1, 3),
+        frozen_at=frozen_at,
+        freeze_source="declared",
+    )
+    kwargs = dict(
+        signal_prices=base,
+        signal_manifest=base_manifest,
+        signal_instrument="BASE",
+        base_prices=base,
+        base_manifest=base_manifest,
+        base_instrument="BASE",
+        leveraged_prices=lev,
+        leveraged_manifest=lev_manifest,
+        leveraged_instrument="LEV",
+        research_start=freeze.research_start,
+        research_end=freeze.research_end,
+        start=date(2025, 1, 6),
+        end=date(2025, 1, 7),
+        sma_windows=(2, 3),
+        timezone="UTC",
+        freeze_record=freeze,
+        output_dir=tmp_path / "output",
+    )
+    if expected == "reject":
+        with pytest.raises(ContractValidationError, match="availability|cutoff"):
+            runner.run_regime_allocation_study(**kwargs)
+        return
+    result = runner.run_regime_allocation_study(**kwargs)
+    metadata = json.loads((kwargs["output_dir"] / "run.json").read_text())
+    assert result["freeze_verification"]["temporal_consistency"] == expected
+    assert metadata["freeze_verification"] == result["freeze_verification"]
+    assert metadata["parameters_frozen_before_oos"] is False
+    assert metadata["freeze_status"] == "unverified"
+    if expected == "unverified":
+        assert metadata["freeze_basis"]["research_cutoff_boundary"] is None
+    else:
+        assert metadata["freeze_basis"]["research_cutoff_boundary"] == (
+            "2025-01-03T16:30:00+00:00"
+        )
