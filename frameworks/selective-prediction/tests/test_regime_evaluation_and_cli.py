@@ -1091,6 +1091,29 @@ def test_split_aware_runner_rejects_absent_action_data(tmp_path):
         )
 
 
+@pytest.mark.requirement("SP-048", "SP-058")
+def test_runner_calendar_preserves_session_missing_from_both_instruments(tmp_path):
+    runner = _regime_runner()
+    rows = [("2025-01-02", 100, 100), ("2025-01-06", 101, 101)]
+    base, manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
+    lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    calendar = tmp_path / "calendar.json"
+    calendar.write_text(json.dumps({"id": "test-market", "version": "1", "source": "test", "timezone": "UTC", "coverage_start": "2025-01-02", "coverage_end": "2025-01-06", "sessions": ["2025-01-02", "2025-01-03", "2025-01-06"]}))
+    out = tmp_path / "out"
+    runner.run_regime_allocation_study(
+        signal_prices=base, signal_manifest=manifest, signal_instrument="BASE",
+        base_prices=base, base_manifest=manifest, base_instrument="BASE",
+        leveraged_prices=lev, leveraged_manifest=lev_manifest, leveraged_instrument="LEV",
+        start=date(2025, 1, 2), end=date(2025, 1, 6), output_dir=out,
+        sma_windows=(1, 2), timezone="UTC", calendar=calendar,
+        calendar_sha256=hashlib.sha256(calendar.read_bytes()).hexdigest(),
+    )
+    run = json.loads((out / "run.json").read_text())
+    assert run["calendar"]["id"] == "test-market"
+    with (out / "base_buy_and_hold_equity.csv").open() as f:
+        assert [r["session"] for r in csv.DictReader(f)] == ["2025-01-02", "2025-01-03", "2025-01-06"]
+
+
 @pytest.mark.requirement("SP-057")
 def test_r02b_period_evaluation_flat_oos_dca_and_rebased_mdd():
     """R02-B Criteria 1, 2, 3: Flat OOS zero return, OOS-only DCA zero TWR, and rebased OOS MDD."""
