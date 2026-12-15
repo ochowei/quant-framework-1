@@ -1500,6 +1500,20 @@ class RegimeAllocationStrategy:
                         buy_notional = min(
                             cost_cfg.max_affordable_buy_notional(budget), max_affordable
                         )
+                        eq_before = _equity_now(session.assets, use_exec=True)
+                        gross_before = eq_before - cash
+                        gross_limit = self.allocation_config.max_gross_exposure
+                        low, high = 0.0, buy_notional
+                        for _ in range(60):
+                            candidate = (low + high) / 2
+                            fee_candidate, tax_candidate, slip_candidate = cost_cfg.compute_trade_costs(candidate, "buy")
+                            if gross_before + candidate <= gross_limit * (eq_before - fee_candidate - tax_candidate - slip_candidate) + 1e-9:
+                                low = candidate
+                            else:
+                                high = candidate
+                        if low + 1e-7 < buy_notional:
+                            deferred = True
+                        buy_notional = low
                         if buy_notional <= 1e-9:
                             continue
                         fee, tax, slip = cost_cfg.compute_trade_costs(
