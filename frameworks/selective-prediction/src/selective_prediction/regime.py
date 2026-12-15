@@ -6,7 +6,7 @@ import math
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 
 from .contracts import ContractValidationError, MarketData, MarketObservation
@@ -234,6 +234,15 @@ class MarketRegimeDetector:
 
             price = obs.price
             if self.config.split_mode == "raw_split_aware" and obs.split_ratio != 1.0:
+                # This detector has no intraday decision cutoff or timezone.
+                # Explicit timestamps cannot be compared safely, and a later
+                # date is known not to be available for this session.
+                if isinstance(obs.available_at, datetime) or (
+                    obs.available_at is not None and obs.available_at > day
+                ):
+                    raise ContractValidationError(
+                        "split observation availability cannot be established at the decision cutoff"
+                    )
                 for rule in self.config.rules:
                     buffers[rule.name] = deque(
                         (value / obs.split_ratio for value in buffers[rule.name]),
