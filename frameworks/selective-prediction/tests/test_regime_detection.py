@@ -225,6 +225,24 @@ def test_timestamped_split_requires_a_defined_decision_cutoff():
         detector.detect(md)
 
 
+@pytest.mark.requirement("SP-027", "SP-053")
+def test_late_signal_price_is_missing_without_reusing_it_as_new_signal():
+    mod = _regime_module()
+    md = _make_md("SIGNAL_ETF", [100, 110, 130, 140])
+    late = replace(md.observations[2], available_at=md.observations[3].session_date)
+    md = replace(md, observations=md.observations[:2] + (late,) + md.observations[3:])
+    detector = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig(
+            "SIGNAL_ETF", (mod.SmaBandRule("sma2", 2),), split_mode="raw_split_aware"
+        )
+    )
+    result = detector.detect(md)
+    assert result[1].regime_id == "all_above"
+    assert result[2].signal_available is False and result[2].signal_price is None
+    assert result[2].regime_id == "all_above"
+    assert result[3].rule_states["sma2"].sma == pytest.approx(125)
+
+
 @scenario(
     FEATURE,
     "Detect three-state market regimes using two configurable SMAs and a 2% hysteresis buffer band",
