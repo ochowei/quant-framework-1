@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .contracts import ContractValidationError, MarketData
 from .data import SnapshotDataInput
@@ -33,9 +34,31 @@ from .portfolio_strategy import (
 from .regime import RegimeDetectorConfig, SmaBandRule
 
 
+def _parse_aware_iso_timestamp(value: str, field: str = "frozen_at") -> datetime:
+    """Parse an ISO-8601 datetime string that MUST include a time and explicit timezone."""
+    if not isinstance(value, str) or not value.strip():
+        raise ContractValidationError(f"{field} must be a non-empty string")
+    text = value.strip()
+    if "T" not in text and "t" not in text and " " not in text:
+        raise ContractValidationError(
+            f"{field} must be a full ISO-8601 datetime with an explicit timezone"
+        )
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ContractValidationError(
+            f"{field} must be a valid ISO-8601 datetime with an explicit timezone"
+        ) from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ContractValidationError(
+            f"{field} must include an explicit timezone offset"
+        )
+    return parsed
+
+
 @dataclass(frozen=True, slots=True)
 class ParameterFreezeRecord:
-    """Explicit pre-OOS parameter freeze artifact for verifiable out-of-sample studies."""
+    """Declared parameter freeze record for consistency checking prior to OOS evaluation."""
 
     freeze_id: str
     parameter_hash: str
@@ -65,6 +88,11 @@ class ParameterFreezeRecord:
             raise ContractValidationError("research_end must be a date")
         if self.research_start > self.research_end:
             raise ContractValidationError("research_start must not follow research_end")
+        _parse_aware_iso_timestamp(self.frozen_at, "frozen_at")
+
+    def parsed_frozen_at(self) -> datetime:
+        """Return timezone-aware datetime parsed from frozen_at."""
+        return _parse_aware_iso_timestamp(self.frozen_at, "frozen_at")
 
 
 def compute_regime_parameter_hash(
@@ -261,20 +289,41 @@ def run_regime_allocation_study(
         execution_price_column=execution_price_column,
     )
 
+    try:
+        tz = ZoneInfo(timezone)
+    except ZoneInfoNotFoundError as exc:
+        raise ContractValidationError(f"invalid timezone: {timezone!r}") from exc
+
     loaded_freeze: ParameterFreezeRecord | None = None
     if isinstance(freeze_record, Path):
-        raw_freeze = json.loads(freeze_record.read_text())
-        loaded_freeze = ParameterFreezeRecord(
-            freeze_id=raw_freeze["freeze_id"],
-            parameter_hash=raw_freeze["parameter_hash"],
-            research_start=date.fromisoformat(raw_freeze["research_start"]),
-            research_end=date.fromisoformat(raw_freeze["research_end"]),
-            frozen_at=raw_freeze["frozen_at"],
-            freeze_source=raw_freeze["freeze_source"],
-        )
+        try:
+            raw_freeze = json.loads(freeze_record.read_text())
+            if not isinstance(raw_freeze, Mapping):
+                raise ContractValidationError(
+                    "freeze_record file must contain a JSON object"
+                )
+            loaded_freeze = ParameterFreezeRecord(
+                freeze_id=raw_freeze["freeze_id"],
+                parameter_hash=raw_freeze["parameter_hash"],
+                research_start=date.fromisoformat(raw_freeze["research_start"]),
+                research_end=date.fromisoformat(raw_freeze["research_end"]),
+                frozen_at=raw_freeze["frozen_at"],
+                freeze_source=raw_freeze["freeze_source"],
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ContractValidationError(
+                f"invalid freeze_record file {freeze_record}: {exc}"
+            ) from exc
     elif freeze_record is not None:
+        if not isinstance(freeze_record, ParameterFreezeRecord):
+            raise ContractValidationError(
+                "freeze_record must be a ParameterFreezeRecord or Path"
+            )
         loaded_freeze = freeze_record
 
+    frozen_dt: datetime | None = None
+    research_cutoff_boundary: datetime | None = None
+    oos_start_boundary: datetime | None = None
     if loaded_freeze is not None:
         if research_start is None or research_end is None:
             raise ContractValidationError(
@@ -292,15 +341,46 @@ def run_regime_allocation_study(
                 f"frozen parameter hash mismatch: expected {loaded_freeze.parameter_hash}, "
                 f"got {param_hash}"
             )
-        study_mode = "out_of_sample_frozen"
-        freeze_status = "verified_from_freeze_record"
-        parameters_frozen_before_oos = True
+        frozen_dt = loaded_freeze.parsed_frozen_at()
+        research_cutoff_boundary = datetime(
+            research_end.year, research_end.month, research_end.day, 0, 0, 0, tzinfo=tz
+        )
+        oos_start_boundary = datetime(
+            start.year, start.month, start.day, 0, 0, 0, tzinfo=tz
+        )
+        if frozen_dt < research_cutoff_boundary:
+            raise ContractValidationError(
+                f"frozen_at {loaded_freeze.frozen_at} precedes research data cutoff "
+                f"boundary {research_cutoff_boundary.isoformat()}"
+            )
+        if frozen_dt >= oos_start_boundary:
+            raise ContractValidationError(
+                f"frozen_at {loaded_freeze.frozen_at} must strictly precede "
+                f"OOS start boundary {oos_start_boundary.isoformat()}"
+            )
+        study_mode = "out_of_sample_unverified_freeze"
+        freeze_status = "unverified"
+        parameters_frozen_before_oos = False
+        freeze_verification: dict[str, Any] = {
+            "record_provided": True,
+            "parameter_consistency": "consistent",
+            "temporal_consistency": "consistent",
+            "prior_freeze_verification": "unverified",
+            "independent_evidence_verified": False,
+            "reason": "no_independent_timestamp_evidence_verifier",
+        }
         freeze_basis: dict[str, Any] = {
             "freeze_id": loaded_freeze.freeze_id,
             "frozen_at": loaded_freeze.frozen_at,
             "freeze_source": loaded_freeze.freeze_source,
             "research_start": loaded_freeze.research_start.isoformat(),
             "research_end": loaded_freeze.research_end.isoformat(),
+            "research_cutoff_boundary": research_cutoff_boundary.isoformat(),
+            "oos_start_boundary": oos_start_boundary.isoformat(),
+            "evidence_note": (
+                "Self-declared frozen_at and freeze_source are consistency metadata only "
+                "and do not establish independent proof of prior freeze."
+            ),
         }
     else:
         study_mode = (
@@ -310,6 +390,14 @@ def run_regime_allocation_study(
         )
         freeze_status = "unverified"
         parameters_frozen_before_oos = False
+        freeze_verification = {
+            "record_provided": False,
+            "parameter_consistency": "not_provided",
+            "temporal_consistency": "not_provided",
+            "prior_freeze_verification": "unverified",
+            "independent_evidence_verified": False,
+            "reason": "no_freeze_record_provided",
+        }
         freeze_basis = {"reason": "no_external_pre_oos_freeze_record"}
 
     include_actions = dividend_mode != "none" or apply_splits
@@ -347,6 +435,30 @@ def run_regime_allocation_study(
                 price_unit=currency,
                 adjustment_semantics=adj_sem,
             )
+
+    if (
+        loaded_freeze is not None
+        and frozen_dt is not None
+        and research_end is not None
+        and research_cutoff_boundary is not None
+    ):
+        for asset_md in assets.values():
+            for obs in asset_md.observations:
+                if (
+                    obs.session_date <= research_end
+                    and obs.available_at is not None
+                    and obs.available_at.tzinfo is not None
+                ):
+                    avail_local = obs.available_at.astimezone(tz)
+                    research_cutoff_boundary = max(
+                        research_cutoff_boundary, avail_local
+                    )
+        if frozen_dt < research_cutoff_boundary:
+            raise ContractValidationError(
+                f"frozen_at {loaded_freeze.frozen_at} precedes research data availability "
+                f"cutoff {research_cutoff_boundary.isoformat()}"
+            )
+        freeze_basis["research_cutoff_boundary"] = research_cutoff_boundary.isoformat()
 
     # Common trading calendar over [sim_start, end] from intersection of traded assets
     sim_start = research_start if research_start is not None else start
@@ -476,6 +588,10 @@ def run_regime_allocation_study(
 
     comparison_payload = {
         "portfolio_id": pmd.portfolio_id,
+        "study_mode": study_mode,
+        "parameters_frozen_before_oos": parameters_frozen_before_oos,
+        "freeze_status": freeze_status,
+        "freeze_verification": freeze_verification,
         "window": {"start": calendar[0].isoformat(), "end": calendar[-1].isoformat()},
         "metrics": metrics_out,
         "comparisons": comparisons_out,
@@ -490,6 +606,7 @@ def run_regime_allocation_study(
         "study_mode": study_mode,
         "parameters_frozen_before_oos": parameters_frozen_before_oos,
         "freeze_status": freeze_status,
+        "freeze_verification": freeze_verification,
         "freeze_basis": freeze_basis,
         "parameter_hash": param_hash,
         "state_continuity": state_continuity,
@@ -504,7 +621,16 @@ def run_regime_allocation_study(
         "research_cutoff": research_end.isoformat()
         if research_end is not None
         else None,
-        "oos_window": {"start": start.isoformat(), "end": end.isoformat()},
+        "evaluation_window": {"start": start.isoformat(), "end": end.isoformat()},
+        "oos_window": (
+            {"start": start.isoformat(), "end": end.isoformat()}
+            if research_start is not None
+            else None
+        ),
+        "full_simulation_window": {
+            "start": calendar[0].isoformat(),
+            "end": calendar[-1].isoformat(),
+        },
         "window": {"start": calendar[0].isoformat(), "end": calendar[-1].isoformat()},
         "signal_instrument": signal_instrument,
         "base_instrument": base_instrument,
