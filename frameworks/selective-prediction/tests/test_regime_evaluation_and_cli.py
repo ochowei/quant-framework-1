@@ -1113,7 +1113,9 @@ def test_runner_calendar_preserves_session_missing_from_both_instruments(tmp_pat
     run = json.loads((out / "run.json").read_text())
     assert run["calendar"]["id"] == "test-market"
     with (out / "base_buy_and_hold_equity.csv").open() as f:
-        assert [r["session"] for r in csv.DictReader(f)] == ["2025-01-02", "2025-01-03", "2025-01-06"]
+        equity = list(csv.DictReader(f))
+    assert [r["session"] for r in equity] == ["2025-01-02", "2025-01-03", "2025-01-06"]
+    assert json.loads(equity[1]["valuation"])["BASE"]["stale"] is True
 
 
 @pytest.mark.requirement("SP-058")
