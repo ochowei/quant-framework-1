@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -46,6 +47,45 @@ def _make_md(
         price_unit="USD",
         adjustment_semantics="unadjusted_close",
     )
+
+
+@scenario(FEATURE, "A split at unchanged economic price preserves the causal regime")
+@pytest.mark.requirement("SP-053")
+def test_split_aware_regime_scenario():
+    pass
+
+
+@given("a raw signal series with a four-for-one split at an unchanged economic price", target_fixture="split_series")
+def split_series():
+    md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5])
+    return replace(md, observations=md.observations[:-1] + (replace(md.observations[-1], split_ratio=4),))
+
+
+@when("split-aware regime detection runs on the series", target_fixture="split_result")
+def run_split_detector(split_series):
+    mod = _regime_module()
+    cfg = mod.RegimeDetectorConfig(signal_instrument="SIGNAL_ETF", rules=(mod.SmaBandRule("sma3", 3, 0.02),), split_mode="raw_split_aware")
+    return mod.MarketRegimeDetector(cfg).detect(split_series)
+
+
+@then("the split session retains the preceding regime without a false break below its SMA")
+def check_split_result(split_result):
+    assert split_result[-2].regime_id == "all_above"
+    assert split_result[-1].regime_id == "all_above"
+    assert split_result[-1].rule_states["sma3"].sma == pytest.approx(27.5)
+
+
+@pytest.mark.requirement("SP-053")
+def test_split_mode_rejects_unknown_or_adjusted_semantics_and_future_is_causal(split_series):
+    mod = _regime_module()
+    cfg = mod.RegimeDetectorConfig(signal_instrument="SIGNAL_ETF", rules=(mod.SmaBandRule("sma3", 3, 0.02),), split_mode="raw_split_aware")
+    detector = mod.MarketRegimeDetector(cfg)
+    for semantics in (None, "split_adjusted", "total_return_proxy"):
+        with pytest.raises(ContractValidationError):
+            detector.detect(replace(split_series, adjustment_semantics=semantics))
+    baseline = detector.detect(split_series)
+    changed = replace(split_series, observations=split_series.observations[:-1] + (replace(split_series.observations[-1], split_ratio=10, price=11),))
+    assert detector.detect(changed)[:-1] == baseline[:-1]
 
 
 @scenario(
