@@ -69,7 +69,7 @@ def test_zero_return_dca_evaluation():
 
 @scenario(
     FEATURE,
-    "Run a frozen-parameter three-way regime comparison on verified historical Snapshot data",
+    "Run a fixed-parameter three-way regime comparison on verified historical Snapshot data",
 )
 @pytest.mark.requirement("SP-058")
 def test_three_way_historical_regime_comparison(tmp_path):
@@ -145,7 +145,7 @@ def check_zero_return_metrics(flat_dca_metrics):
 
 
 @given(
-    "verified historical SPY and SSO Snapshot inputs over a common out-of-sample window",
+    "verified historical SPY and SSO Snapshot inputs over a common evaluation window",
     target_fixture="historical_spy_sso_args",
 )
 def historical_spy_sso_args(tmp_path):
@@ -217,6 +217,18 @@ def check_three_way_metrics(three_way_output, historical_spy_sso_args):
     out_dir = historical_spy_sso_args["output_dir"]
     assert (out_dir / "comparison.json").is_file()
     assert (out_dir / "run.json").is_file()
+
+
+@then(
+    "prior freeze status is reported as unverified when no independent freeze evidence exists"
+)
+def check_prior_freeze_unverified(three_way_output, historical_spy_sso_args):
+    out_dir = historical_spy_sso_args["output_dir"]
+    run_meta = json.loads((out_dir / "run.json").read_text())
+    assert run_meta["parameters_frozen_before_oos"] is False
+    assert run_meta["freeze_status"] == "unverified"
+    assert three_way_output["parameters_frozen_before_oos"] is False
+    assert three_way_output["freeze_status"] == "unverified"
 
 
 @pytest.mark.requirement("SP-057")
@@ -609,9 +621,9 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
             output_dir=tmp_path / "modified",
         )
 
-    # 4. Valid frozen OOS execution with continuous carryover
+    # 4. Consistent freeze record without independent evidence remains unverified prior freeze
     out_dir = tmp_path / "valid_oos"
-    runner.run_regime_allocation_study(
+    comp = runner.run_regime_allocation_study(
         **common_kwargs,
         research_start=date(2021, 1, 4),
         research_end=date(2022, 12, 30),
@@ -621,9 +633,232 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
         output_dir=out_dir,
     )
     run_meta = json.loads((out_dir / "run.json").read_text())
-    assert run_meta["parameters_frozen_before_oos"] is True
-    assert run_meta["freeze_status"] == "verified_from_freeze_record"
-    assert run_meta["study_mode"] == "out_of_sample_frozen"
+    assert run_meta["parameters_frozen_before_oos"] is False
+    assert run_meta["freeze_status"] == "unverified"
+    assert run_meta["study_mode"] == "out_of_sample_unverified_freeze"
     assert run_meta["state_continuity"] == "continuous_carryover"
     assert run_meta["research_cutoff"] == "2022-12-30"
     assert run_meta["parameter_hash"] == param_hash
+    fv = run_meta["freeze_verification"]
+    assert fv["record_provided"] is True
+    assert fv["parameter_consistency"] == "consistent"
+    assert fv["temporal_consistency"] == "consistent"
+    assert fv["prior_freeze_verification"] == "unverified"
+    assert fv["independent_evidence_verified"] is False
+    assert comp["parameters_frozen_before_oos"] is False
+    assert comp["freeze_status"] == "unverified"
+    assert comp["freeze_verification"] == fv
+
+
+@pytest.mark.requirement("SP-058")
+def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
+    """R02-A: Distinguish parameter consistency, temporal consistency, and prior freeze verification."""
+    from selective_prediction.contracts import ContractValidationError
+
+    runner = _regime_runner()
+    common_kwargs = {
+        "signal_prices": YAHOO_FILES / "etfs/SPY.csv",
+        "signal_manifest": YAHOO_MANIFEST,
+        "signal_member": "etfs/SPY.csv",
+        "signal_instrument": "SPY",
+        "base_prices": YAHOO_FILES / "etfs/SPY.csv",
+        "base_manifest": YAHOO_MANIFEST,
+        "base_member": "etfs/SPY.csv",
+        "base_instrument": "SPY",
+        "leveraged_prices": LEV_FILES / "etfs/SSO.csv",
+        "leveraged_manifest": LEV_MANIFEST,
+        "leveraged_member": "etfs/SSO.csv",
+        "leveraged_instrument": "SSO",
+        "sma_windows": (10, 250),
+        "buffer_pct": 0.02,
+        "initial_capital": 10000.0,
+        "contribution_amount": 1000.0,
+    }
+    param_hash = runner.compute_regime_parameter_hash(
+        signal_instrument="SPY",
+        base_instrument="SPY",
+        leveraged_instrument="SSO",
+        sma_windows=(10, 250),
+        buffer_pct=0.02,
+        regime_weights={
+            "warmup": {},
+            "all_above": {"SSO": 1.0},
+            "partial_above": {"SPY": 1.0},
+            "all_below": {},
+        },
+        initial_capital=10000.0,
+        contribution_amount=1000.0,
+        contribution_day=1,
+        non_trading_day_rule="next_trading_day",
+        buy_fee_bps=0.0,
+        sell_fee_bps=0.0,
+        min_fee=0.0,
+        sell_tax_bps=0.0,
+        slippage_bps=0.0,
+        dividend_mode="none",
+        apply_splits=False,
+        price_column="Close",
+        execution_price_column="Open",
+    )
+
+    # Case 1: No freeze record -> executable, unverified
+    out_none = tmp_path / "case1_no_record"
+    runner.run_regime_allocation_study(
+        **common_kwargs,
+        research_start=date(2022, 1, 3),
+        research_end=date(2022, 12, 30),
+        start=date(2023, 1, 3),
+        end=date(2023, 6, 30),
+        output_dir=out_none,
+    )
+    meta_none = json.loads((out_none / "run.json").read_text())
+    assert meta_none["parameters_frozen_before_oos"] is False
+    assert meta_none["freeze_status"] == "unverified"
+    assert meta_none["freeze_verification"]["record_provided"] is False
+    assert meta_none["freeze_verification"]["parameter_consistency"] == "not_provided"
+    assert meta_none["freeze_verification"]["temporal_consistency"] == "not_provided"
+    assert meta_none["freeze_verification"]["prior_freeze_verification"] == "unverified"
+    assert meta_none["freeze_verification"]["independent_evidence_verified"] is False
+
+    # Case 2: Parameter hash mismatch -> reject
+    bad_hash_freeze = runner.ParameterFreezeRecord(
+        freeze_id="freeze-bad-hash",
+        parameter_hash="0" * 64,
+        research_start=date(2022, 1, 3),
+        research_end=date(2022, 12, 30),
+        frozen_at="2022-12-31T00:00:00+00:00",
+        freeze_source="local_record",
+    )
+    with pytest.raises(ContractValidationError, match="hash|mismatch"):
+        runner.run_regime_allocation_study(
+            **common_kwargs,
+            research_start=date(2022, 1, 3),
+            research_end=date(2022, 12, 30),
+            start=date(2023, 1, 3),
+            end=date(2023, 6, 30),
+            freeze_record=bad_hash_freeze,
+            output_dir=tmp_path / "case2_bad_hash",
+        )
+
+    # Case 3: Research period mismatch -> reject
+    bad_window_freeze = runner.ParameterFreezeRecord(
+        freeze_id="freeze-bad-window",
+        parameter_hash=param_hash,
+        research_start=date(2021, 1, 4),
+        research_end=date(2022, 12, 30),
+        frozen_at="2022-12-31T00:00:00+00:00",
+        freeze_source="local_record",
+    )
+    with pytest.raises(ContractValidationError, match="research window"):
+        runner.run_regime_allocation_study(
+            **common_kwargs,
+            research_start=date(2022, 1, 3),
+            research_end=date(2022, 12, 30),
+            start=date(2023, 1, 3),
+            end=date(2023, 6, 30),
+            freeze_record=bad_window_freeze,
+            output_dir=tmp_path / "case3_bad_window",
+        )
+
+    # Case 4: Invalid frozen_at format or missing explicit timezone -> reject
+    for bad_ts in (
+        "not-a-timestamp",
+        "2022-12-31",
+        "2022-12-31T00:00:00",
+        "2022-13-45T00:00:00+00:00",
+    ):
+        with pytest.raises(ContractValidationError, match="frozen_at|timezone"):
+            runner.ParameterFreezeRecord(
+                freeze_id="freeze-bad-ts",
+                parameter_hash=param_hash,
+                research_start=date(2022, 1, 3),
+                research_end=date(2022, 12, 30),
+                frozen_at=bad_ts,
+                freeze_source="local_record",
+            )
+
+    # Case 5a: Declared frozen_at at or after OOS start boundary -> reject
+    for late_ts in (
+        "2023-01-03T00:00:00-05:00",  # exact OOS start boundary in America/New_York
+        "2023-01-03T10:00:00-05:00",  # during OOS Day 1
+        "2024-06-01T00:00:00+00:00",  # post-OOS
+    ):
+        late_freeze = runner.ParameterFreezeRecord(
+            freeze_id="freeze-late",
+            parameter_hash=param_hash,
+            research_start=date(2022, 1, 3),
+            research_end=date(2022, 12, 30),
+            frozen_at=late_ts,
+            freeze_source="local_record",
+        )
+        with pytest.raises(ContractValidationError, match="OOS|precede|boundary"):
+            runner.run_regime_allocation_study(
+                **common_kwargs,
+                research_start=date(2022, 1, 3),
+                research_end=date(2022, 12, 30),
+                start=date(2023, 1, 3),
+                end=date(2023, 6, 30),
+                freeze_record=late_freeze,
+                output_dir=tmp_path / f"case5_late_{late_ts[:10]}",
+            )
+
+    # Case 5b: Declared frozen_at before research data cutoff boundary -> reject
+    # 2022-12-30T00:00:00+00:00 is 2022-12-29T19:00:00-05:00 in America/New_York (< 2022-12-30)
+    early_freeze = runner.ParameterFreezeRecord(
+        freeze_id="freeze-early",
+        parameter_hash=param_hash,
+        research_start=date(2022, 1, 3),
+        research_end=date(2022, 12, 30),
+        frozen_at="2022-12-30T00:00:00+00:00",
+        freeze_source="local_record",
+    )
+    with pytest.raises(ContractValidationError, match="research|cutoff|precedes"):
+        runner.run_regime_allocation_study(
+            **common_kwargs,
+            research_start=date(2022, 1, 3),
+            research_end=date(2022, 12, 30),
+            start=date(2023, 1, 3),
+            end=date(2023, 6, 30),
+            freeze_record=early_freeze,
+            output_dir=tmp_path / "case5_early",
+        )
+
+    # Case 6 & 7: Post-hoc JSON record with backdated historical frozen_at and non-empty
+    # freeze_source MUST execute cleanly with consistent parameter/temporal status
+    # while NEVER asserting verified prior freeze.
+    post_hoc_file = tmp_path / "post_hoc_backdated_freeze.json"
+    post_hoc_file.write_text(
+        json.dumps(
+            {
+                "freeze_id": "post-hoc-backdated-001",
+                "parameter_hash": param_hash,
+                "research_start": "2022-01-03",
+                "research_end": "2022-12-30",
+                "frozen_at": "2022-12-31T12:00:00Z",
+                "freeze_source": "claimed_pre_oos_committee_signoff",
+            }
+        )
+    )
+    out_post_hoc = tmp_path / "case6_7_post_hoc"
+    comp_post_hoc = runner.run_regime_allocation_study(
+        **common_kwargs,
+        research_start=date(2022, 1, 3),
+        research_end=date(2022, 12, 30),
+        start=date(2023, 1, 3),
+        end=date(2023, 6, 30),
+        freeze_record=post_hoc_file,
+        output_dir=out_post_hoc,
+    )
+    meta_post_hoc = json.loads((out_post_hoc / "run.json").read_text())
+    assert meta_post_hoc["parameters_frozen_before_oos"] is False
+    assert meta_post_hoc["freeze_status"] == "unverified"
+    assert meta_post_hoc["study_mode"] == "out_of_sample_unverified_freeze"
+    fv = meta_post_hoc["freeze_verification"]
+    assert fv["record_provided"] is True
+    assert fv["parameter_consistency"] == "consistent"
+    assert fv["temporal_consistency"] == "consistent"
+    assert fv["prior_freeze_verification"] == "unverified"
+    assert fv["independent_evidence_verified"] is False
+    assert comp_post_hoc["parameters_frozen_before_oos"] is False
+    assert comp_post_hoc["freeze_status"] == "unverified"
+    assert comp_post_hoc["freeze_verification"] == fv
