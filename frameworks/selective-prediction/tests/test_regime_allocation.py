@@ -88,6 +88,14 @@ def test_unavailable_sale_does_not_allow_gross_exposure_above_limit():
     assert not [t for t in result.trades if t.instrument == "OTHER" and t.execution_date in days[4:6]]
 
 
+@pytest.mark.requirement("SP-048", "SP-054")
+def test_snapshot_marks_carried_valuation_as_stale():
+    pmd, window, strategy, days = deferred_context()
+    result = strategy.run(pmd, window)
+    diagnostic = result.snapshots[4].diagnostics["valuation"]["ETF"]
+    assert diagnostic == {"stale": True, "date": days[3].isoformat(), "status": "missing_data"}
+
+
 def _require_regime_strategy():
     for attr in (
         "InstrumentCostConfig",
