@@ -20,6 +20,6 @@ Feature: Cash-flow-aware portfolio evaluation and regime research execution
   Scenario: Evaluate independent Research and Out-of-Sample periods under continuous carryover with unverified prior freeze
     Given verified historical SPY and SSO Snapshot inputs with non-overlapping Research and Out-of-Sample windows and a consistent declared freeze record
     When the regime-allocation runner executes a continuous carryover study across Research and Out-of-Sample windows
-    Then parameter consistency and temporal consistency are verified while prior freeze remains unverified
+    Then parameter consistency is verified while temporal consistency and prior freeze remain unverified for date-only Snapshot inputs
     And independent Research Period, Out-of-Sample Period, and Full Simulation Period metrics and baseline comparisons are reported for all three strategies
 
