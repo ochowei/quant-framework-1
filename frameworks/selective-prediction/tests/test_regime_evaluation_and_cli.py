@@ -1053,6 +1053,11 @@ def test_split_signal_configuration_is_recorded_independently_of_portfolio_split
     rows = [(f"2025-01-0{i}", float(100 + i), float(100 + i)) for i in range(1, 7)]
     base, manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
     lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    for path, manifest_path, name in ((base, manifest, "BASE"), (lev, lev_manifest, "LEV")):
+        lines = path.read_text().splitlines()
+        path.write_text("\n".join([lines[0] + ",Stock Splits"] + [line + ",0" for line in lines[1:]]) + "\n")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest_path.write_text(f"id: syn-{name}\ndataset_id: market-data-daily\nsource_id: synthetic\nsha256: {digest}\n")
     out = tmp_path / "result"
     runner.run_regime_allocation_study(
         signal_prices=base, signal_manifest=manifest, signal_instrument="BASE",
@@ -1067,6 +1072,23 @@ def test_split_signal_configuration_is_recorded_independently_of_portfolio_split
     assert run["signal_action_availability"] == "session_assumed_unverified"
     assert run["provenance"]["BASE"]["adjustment_semantics"] == "unadjusted_close"
     assert run["apply_splits"] is False
+
+
+@pytest.mark.requirement("SP-053")
+def test_split_aware_runner_rejects_absent_action_data(tmp_path):
+    runner = _regime_runner()
+    rows = [(f"2025-01-0{i}", 100.0, 100.0) for i in range(1, 7)]
+    base, manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
+    lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    with pytest.raises(ValueError, match="Stock Splits"):
+        runner.run_regime_allocation_study(
+            signal_prices=base, signal_manifest=manifest, signal_instrument="BASE",
+            base_prices=base, base_manifest=manifest, base_instrument="BASE",
+            leveraged_prices=lev, leveraged_manifest=lev_manifest, leveraged_instrument="LEV",
+            start=date(2025, 1, 1), end=date(2025, 1, 6), output_dir=tmp_path / "result",
+            sma_windows=(2, 3), signal_split_mode="raw_split_aware",
+            adjustment_semantics="unadjusted_close",
+        )
 
 
 @pytest.mark.requirement("SP-057")
