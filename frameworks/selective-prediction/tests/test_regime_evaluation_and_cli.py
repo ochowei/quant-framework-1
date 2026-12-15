@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -18,8 +20,12 @@ from selective_prediction.portfolio_contracts import (
 from selective_prediction.portfolio_evaluation import PortfolioEvaluator
 from selective_prediction.portfolio_strategy import (
     CashFlowScheduleConfig,
+    ExecutionConfig,
     MultiAssetBuyAndHoldStrategy,
+    RegimeAllocationConfig,
+    RegimeAllocationStrategy,
 )
+from selective_prediction.regime import RegimeDetectorConfig, SmaBandRule
 
 FEATURE = "../features/portfolio-evaluation-cashflow.feature"
 ROOT = Path(__file__).resolve().parents[3]
@@ -862,3 +868,650 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
     assert comp_post_hoc["parameters_frozen_before_oos"] is False
     assert comp_post_hoc["freeze_status"] == "unverified"
     assert comp_post_hoc["freeze_verification"] == fv
+
+
+@scenario(
+    FEATURE,
+    "Evaluate independent Research and Out-of-Sample periods under continuous carryover with unverified prior freeze",
+)
+@pytest.mark.requirement("SP-057")
+@pytest.mark.requirement("SP-058")
+def test_continuous_carryover_research_and_oos_bdd(tmp_path):
+    pass
+
+
+@given(
+    "verified historical SPY and SSO Snapshot inputs with non-overlapping Research and Out-of-Sample windows and a consistent declared freeze record",
+    target_fixture="carryover_oos_args",
+)
+def carryover_oos_args(tmp_path):
+    runner = _regime_runner()
+    param_hash = runner.compute_regime_parameter_hash(
+        signal_instrument="SPY",
+        base_instrument="SPY",
+        leveraged_instrument="SSO",
+        sma_windows=(10, 250),
+        buffer_pct=0.02,
+        regime_weights={
+            "warmup": {},
+            "all_above": {"SSO": 1.0},
+            "partial_above": {"SPY": 1.0},
+            "all_below": {},
+        },
+        initial_capital=10000.0,
+        contribution_amount=1000.0,
+        contribution_day=1,
+        non_trading_day_rule="next_trading_day",
+        buy_fee_bps=0.0,
+        sell_fee_bps=0.0,
+        min_fee=0.0,
+        sell_tax_bps=0.0,
+        slippage_bps=0.0,
+        dividend_mode="none",
+        apply_splits=False,
+        price_column="Close",
+        execution_price_column="Open",
+    )
+    freeze = runner.ParameterFreezeRecord(
+        freeze_id="bdd-spy-sso-freeze",
+        parameter_hash=param_hash,
+        research_start=date(2021, 1, 4),
+        research_end=date(2022, 12, 30),
+        frozen_at="2022-12-31T00:00:00+00:00",
+        freeze_source="local_declaration",
+    )
+    return {
+        "signal_prices": YAHOO_FILES / "etfs/SPY.csv",
+        "signal_manifest": YAHOO_MANIFEST,
+        "signal_member": "etfs/SPY.csv",
+        "signal_instrument": "SPY",
+        "base_prices": YAHOO_FILES / "etfs/SPY.csv",
+        "base_manifest": YAHOO_MANIFEST,
+        "base_member": "etfs/SPY.csv",
+        "base_instrument": "SPY",
+        "leveraged_prices": LEV_FILES / "etfs/SSO.csv",
+        "leveraged_manifest": LEV_MANIFEST,
+        "leveraged_member": "etfs/SSO.csv",
+        "leveraged_instrument": "SSO",
+        "research_start": date(2021, 1, 4),
+        "research_end": date(2022, 12, 30),
+        "start": date(2023, 1, 3),
+        "end": date(2023, 12, 29),
+        "sma_windows": (10, 250),
+        "buffer_pct": 0.02,
+        "initial_capital": 10000.0,
+        "contribution_amount": 1000.0,
+        "freeze_record": freeze,
+        "output_dir": tmp_path / "bdd_carryover_oos",
+    }
+
+
+@when(
+    "the regime-allocation runner executes a continuous carryover study across Research and Out-of-Sample windows",
+    target_fixture="carryover_oos_output",
+)
+def run_carryover_oos_study(carryover_oos_args):
+    runner = _regime_runner()
+    return runner.run_regime_allocation_study(**carryover_oos_args)
+
+
+@then(
+    "parameter consistency and temporal consistency are verified while prior freeze remains unverified"
+)
+def check_carryover_freeze_status(carryover_oos_output, carryover_oos_args):
+    out_dir = carryover_oos_args["output_dir"]
+    run_meta = json.loads((out_dir / "run.json").read_text())
+    assert run_meta["parameters_frozen_before_oos"] is False
+    assert run_meta["freeze_status"] == "unverified"
+    fv = run_meta["freeze_verification"]
+    assert fv["parameter_consistency"] == "consistent"
+    assert fv["temporal_consistency"] == "consistent"
+    assert fv["prior_freeze_verification"] == "unverified"
+    assert fv["independent_evidence_verified"] is False
+
+
+@then(
+    "independent Research Period, Out-of-Sample Period, and Full Simulation Period metrics and baseline comparisons are reported for all three strategies"
+)
+def check_carryover_period_outputs(carryover_oos_output, carryover_oos_args):
+    out_dir = carryover_oos_args["output_dir"]
+    periods = carryover_oos_output["periods"]
+    assert set(periods.keys()) == {"research", "out_of_sample", "full"}
+    for p_name in ("research", "out_of_sample", "full"):
+        block = periods[p_name]
+        assert "window" in block
+        assert "metrics" in block
+        assert "comparisons" in block
+        assert set(block["metrics"].keys()) == {
+            "base_buy_and_hold",
+            "leveraged_buy_and_hold",
+            "three_state_regime",
+        }
+        assert set(block["comparisons"].keys()) == {
+            "vs_base_buy_and_hold",
+            "vs_leveraged_buy_and_hold",
+        }
+        # All 3 strategies share identical session_count and external_cash_flow within each period
+        base_m = block["metrics"]["base_buy_and_hold"]
+        for strat_key in ("leveraged_buy_and_hold", "three_state_regime"):
+            sm = block["metrics"][strat_key]
+            assert sm["session_count"] == base_m["session_count"]
+            assert sm["external_cash_flow"] == pytest.approx(
+                base_m["external_cash_flow"]
+            )
+    # OOS starting_equity must match each strategy's actual carried-over equity at research_end
+    oos_block = periods["out_of_sample"]
+    assert oos_block["prior_session"] == "2022-12-30"
+    for strat_key in (
+        "base_buy_and_hold",
+        "leveraged_buy_and_hold",
+        "three_state_regime",
+    ):
+        with (out_dir / f"{strat_key}_equity.csv").open() as handle:
+            rows = {
+                r["session"]: float(r["total_equity"]) for r in csv.DictReader(handle)
+            }
+        prior_eq = rows["2022-12-30"]
+        assert oos_block["metrics"][strat_key]["starting_equity"] == pytest.approx(
+            prior_eq
+        )
+        assert oos_block["metrics"][strat_key]["starting_equity"] != pytest.approx(
+            10000.0
+        )
+        assert oos_block["metrics"][strat_key]["twr"] != pytest.approx(
+            periods["full"]["metrics"][strat_key]["twr"]
+        )
+
+
+def _write_verified_csv_snapshot(
+    directory: Path,
+    name: str,
+    rows: list[tuple[str, float, float]],
+) -> tuple[Path, Path]:
+    """Write deterministic OHLC CSV and matching SHA-256 Snapshot manifest in tmp_path."""
+    csv_path = directory / f"{name}.csv"
+    with csv_path.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["Date", "Open", "Close"])
+        for dt_str, open_px, close_px in rows:
+            writer.writerow([dt_str, f"{open_px:.6f}", f"{close_px:.6f}"])
+    digest = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    manifest_path = directory / f"{name}_manifest.yaml"
+    manifest_path.write_text(
+        f"id: syn-{name}\n"
+        f"dataset_id: market-data-daily\n"
+        f"source_id: synthetic\n"
+        f"sha256: {digest}\n"
+    )
+    return csv_path, manifest_path
+
+
+@pytest.mark.requirement("SP-057")
+def test_r02b_period_evaluation_flat_oos_dca_and_rebased_mdd():
+    """R02-B Criteria 1, 2, 3: Flat OOS zero return, OOS-only DCA zero TWR, and rebased OOS MDD."""
+    ev = PortfolioEvaluator()
+
+    # Criterion 1: Research doubles (+100%), OOS flat -> OOS return == 0.0, not +100%
+    days = (
+        date(2025, 1, 2),
+        date(2025, 1, 3),
+        date(2025, 1, 6),
+        date(2025, 1, 7),
+        date(2025, 1, 8),
+        date(2025, 1, 9),
+    )
+    prices_flat_oos = (100.0, 150.0, 200.0, 200.0, 200.0, 200.0)
+    pmd = PortfolioMarketData(
+        portfolio_id="r02b-flat-oos",
+        assets={"ETF": _md("ETF", tuple(zip(days, prices_flat_oos, strict=True)))},
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    win = CommonEvaluationWindow(
+        start=days[0], end=days[-1], training_cutoffs={"ETF": date(2025, 1, 1)}
+    )
+    res_flat = MultiAssetBuyAndHoldStrategy(
+        strategy_id="bh_flat_oos", initial_capital=10000.0, weights={"ETF": 1.0}
+    ).run(pmd, win)
+
+    res_m = {
+        m.name: m.value
+        for m in ev.evaluate(res_flat, period_start=days[0], period_end=days[2]).items
+    }
+    oos_m = {
+        m.name: m.value
+        for m in ev.evaluate(res_flat, period_start=days[3], period_end=days[5]).items
+    }
+    full_m = {m.name: m.value for m in ev.evaluate(res_flat).items}
+
+    assert res_m["starting_equity"] == pytest.approx(10000.0)
+    assert res_m["final_equity"] == pytest.approx(20000.0)
+    assert res_m["twr"] == pytest.approx(1.0)
+    assert res_m["total_return"] == pytest.approx(1.0)
+    assert full_m["twr"] == pytest.approx(1.0)
+
+    assert oos_m["starting_equity"] == pytest.approx(20000.0)
+    assert oos_m["initial_capital"] == pytest.approx(20000.0)
+    assert oos_m["external_cash_flow"] == pytest.approx(0.0)
+    assert oos_m["total_invested_capital"] == pytest.approx(20000.0)
+    assert oos_m["final_equity"] == pytest.approx(20000.0)
+    assert oos_m["investment_pnl"] == pytest.approx(0.0, abs=1e-9)
+    assert oos_m["twr"] == pytest.approx(0.0, abs=1e-9)
+    assert oos_m["total_return"] == pytest.approx(0.0, abs=1e-9)
+    assert oos_m["annualized_twr"] == pytest.approx(0.0, abs=1e-9)
+    assert oos_m["cagr"] == pytest.approx(0.0, abs=1e-9)
+    assert oos_m["xirr"] == pytest.approx(0.0, abs=1e-6)
+    assert oos_m["mdd"] == pytest.approx(0.0, abs=1e-9)
+
+    # Criterion 2: OOS has ONLY an external cash injection (+5000 on OOS Day 1), flat price, zero cost -> OOS TWR == 0
+    res_dca = MultiAssetBuyAndHoldStrategy(
+        strategy_id="bh_oos_dca",
+        initial_capital=10000.0,
+        weights={"ETF": 1.0},
+        cash_flow_schedule=CashFlowScheduleConfig(
+            contribution_amount=5000.0,
+            frequency="custom_dates",
+            custom_dates=(days[3],),
+        ),
+    ).run(pmd, win)
+    oos_dca = {
+        m.name: m.value
+        for m in ev.evaluate(res_dca, period_start=days[3], period_end=days[5]).items
+    }
+    res_dca_m = {
+        m.name: m.value
+        for m in ev.evaluate(res_dca, period_start=days[0], period_end=days[2]).items
+    }
+    assert res_dca_m["external_cash_flow"] == pytest.approx(0.0)
+    assert oos_dca["starting_equity"] == pytest.approx(20000.0)
+    assert oos_dca["external_cash_flow"] == pytest.approx(5000.0)
+    assert oos_dca["total_invested_capital"] == pytest.approx(25000.0)
+    assert oos_dca["final_equity"] == pytest.approx(25000.0)
+    assert oos_dca["investment_pnl"] == pytest.approx(0.0, abs=1e-9)
+    assert oos_dca["twr"] == pytest.approx(0.0, abs=1e-9)
+    assert oos_dca["total_return"] == pytest.approx(0.0, abs=1e-9)
+    assert oos_dca["xirr"] == pytest.approx(0.0, abs=1e-6)
+    assert oos_dca["mdd"] == pytest.approx(0.0, abs=1e-9)
+
+    # Criterion 3a: Research peak 200 -> 150, OOS 160 -> 144 -> 150 => OOS MDD == -0.10 (NOT -0.28!)
+    prices_mdd = (100.0, 200.0, 150.0, 160.0, 144.0, 150.0)
+    pmd_mdd = PortfolioMarketData(
+        portfolio_id="r02b-mdd",
+        assets={"ETF": _md("ETF", tuple(zip(days, prices_mdd, strict=True)))},
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    res_mdd = MultiAssetBuyAndHoldStrategy(
+        strategy_id="bh_mdd", initial_capital=10000.0, weights={"ETF": 1.0}
+    ).run(pmd_mdd, win)
+    res_mdd_m = {
+        m.name: m.value
+        for m in ev.evaluate(res_mdd, period_start=days[0], period_end=days[2]).items
+    }
+    oos_mdd_m = {
+        m.name: m.value
+        for m in ev.evaluate(res_mdd, period_start=days[3], period_end=days[5]).items
+    }
+    full_mdd_m = {m.name: m.value for m in ev.evaluate(res_mdd).items}
+    assert res_mdd_m["mdd"] == pytest.approx(150.0 / 200.0 - 1.0)  # -0.25
+    assert oos_mdd_m["mdd"] == pytest.approx(144.0 / 160.0 - 1.0)  # -0.10
+    assert full_mdd_m["mdd"] == pytest.approx(144.0 / 200.0 - 1.0)  # -0.28
+
+    # Criterion 3b: OOS Day 1 immediate drop (150 -> 135 -> 140 -> 150) is captured from entry peak 1.0
+    prices_day1_dd = (100.0, 200.0, 150.0, 135.0, 140.0, 150.0)
+    pmd_day1_dd = PortfolioMarketData(
+        portfolio_id="r02b-day1-mdd",
+        assets={"ETF": _md("ETF", tuple(zip(days, prices_day1_dd, strict=True)))},
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    res_day1_dd = MultiAssetBuyAndHoldStrategy(
+        strategy_id="bh_day1_mdd", initial_capital=10000.0, weights={"ETF": 1.0}
+    ).run(pmd_day1_dd, win)
+    oos_day1_dd = {
+        m.name: m.value
+        for m in ev.evaluate(
+            res_day1_dd, period_start=days[3], period_end=days[5]
+        ).items
+    }
+    assert oos_day1_dd["mdd"] == pytest.approx(135.0 / 150.0 - 1.0)  # -0.10
+
+
+@pytest.mark.requirement("SP-057")
+@pytest.mark.requirement("SP-058")
+def test_r02b_boundary_pending_trade_day1_costs_and_gap_continuity():
+    """R02-B Criteria 4, 5, 6: Carryover pending trade across boundary, OOS Day 1 costs, and gap exclusion."""
+    ev = PortfolioEvaluator()
+
+    # Criteria 4 & 5: Pending sell decided on research_end executes on OOS Day 1 Open with jump + 1% fee
+    days = (
+        date(2025, 1, 2),
+        date(2025, 1, 3),
+        date(2025, 1, 6),
+        date(2025, 1, 7),  # research_end: signal drops below SMA -> schedules exit
+        date(2025, 1, 8),  # OOS Day 1: executes sell at Open=130 with 100 bps fee
+        date(2025, 1, 9),  # OOS Day 2: 100% cash
+    )
+    sig_close = (100.0, 120.0, 130.0, 90.0, 80.0, 80.0)
+    lev_open = (100.0, 100.0, 100.0, 120.0, 130.0, 130.0)
+    lev_close = (100.0, 100.0, 110.0, 120.0, 125.0, 125.0)
+    pmd = PortfolioMarketData(
+        portfolio_id="r02b-boundary-trade",
+        assets={
+            "SIG": _md("SIG", tuple(zip(days, sig_close, strict=True))),
+            "LEV": _md("LEV", tuple(zip(days, lev_close, strict=True))),
+        },
+        execution_prices={
+            "SIG": _md("SIG", tuple(zip(days, sig_close, strict=True))),
+            "LEV": _md("LEV", tuple(zip(days, lev_open, strict=True))),
+        },
+        calendar=days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    win = CommonEvaluationWindow(
+        start=days[0],
+        end=days[-1],
+        training_cutoffs={"SIG": date(2025, 1, 1), "LEV": date(2025, 1, 1)},
+    )
+    strat = RegimeAllocationStrategy(
+        strategy_id="regime_boundary",
+        initial_capital=10000.0,
+        allocation_config=RegimeAllocationConfig(
+            detector_config=RegimeDetectorConfig(
+                signal_instrument="SIG",
+                rules=(SmaBandRule(name="sma2", window=2, buffer_pct=0.0),),
+            ),
+            regime_weights={
+                "warmup": {},
+                "all_above": {"LEV": 1.0},
+                "all_below": {},
+            },
+        ),
+        execution_config=ExecutionConfig(
+            buy_fee_bps=100.0,
+            sell_fee_bps=100.0,
+            execution_price_semantics="next_session_open",
+        ),
+    )
+    result = strat.run(pmd, win)
+    assert len(result.trades) == 2
+    buy_trade, sell_trade = result.trades
+    assert buy_trade.decision_date == days[1]
+    assert buy_trade.execution_date == days[2]
+    assert sell_trade.decision_date == days[3]  # decided at research_end
+    assert sell_trade.execution_date == days[4]  # executed at OOS Day 1
+
+    res_m = {
+        m.name: m.value
+        for m in ev.evaluate(result, period_start=days[0], period_end=days[3]).items
+    }
+    oos_m = {
+        m.name: m.value
+        for m in ev.evaluate(result, period_start=days[4], period_end=days[5]).items
+    }
+
+    expected_buy_notional = 10000.0 / 1.01
+    expected_buy_fee = expected_buy_notional * 0.01
+    expected_qty = expected_buy_notional / 100.0
+    expected_res_end_equity = expected_qty * 120.0
+    expected_sell_notional = expected_qty * 130.0
+    expected_sell_fee = expected_sell_notional * 0.01
+    expected_oos_final_equity = expected_sell_notional - expected_sell_fee
+    expected_oos_return = expected_oos_final_equity / expected_res_end_equity - 1.0
+
+    assert res_m["trade_count"] == 1
+    assert res_m["total_transaction_cost"] == pytest.approx(expected_buy_fee)
+    assert res_m["final_equity"] == pytest.approx(expected_res_end_equity)
+
+    assert oos_m["starting_equity"] == pytest.approx(expected_res_end_equity)
+    assert oos_m["final_equity"] == pytest.approx(expected_oos_final_equity)
+    assert oos_m["twr"] == pytest.approx(expected_oos_return, rel=1e-9)
+    assert oos_m["total_return"] == pytest.approx(expected_oos_return, rel=1e-9)
+    assert oos_m["trade_count"] == 1
+    assert oos_m["total_transaction_cost"] == pytest.approx(expected_sell_fee)
+    assert oos_m["turnover"] == pytest.approx(
+        expected_sell_notional / expected_oos_final_equity
+    )
+
+    # Criterion 6: Date gap between research_end and start maintains state without polluting Research or OOS
+    gap_days = (
+        date(2025, 1, 2),  # Research
+        date(2025, 1, 3),  # Research end
+        date(2025, 1, 6),  # Gap day 1 (+5000 DCA, big rally to 150)
+        date(2025, 1, 7),  # Gap day 2 (DCA invests at 200)
+        date(2025, 1, 8),  # OOS Day 1 (price 200)
+        date(2025, 1, 9),  # OOS Day 2 (price 220 -> +10% OOS return)
+        date(2025, 1, 10),  # OOS Day 3 (price 220)
+    )
+    gap_prices = (100.0, 110.0, 150.0, 200.0, 200.0, 220.0, 220.0)
+    pmd_gap = PortfolioMarketData(
+        portfolio_id="r02b-gap",
+        assets={"ETF": _md("ETF", tuple(zip(gap_days, gap_prices, strict=True)))},
+        calendar=gap_days,
+        calendar_id="syn",
+        timezone="UTC",
+        currency="USD",
+        periods_per_year=252,
+    )
+    win_gap = CommonEvaluationWindow(
+        start=gap_days[0], end=gap_days[-1], training_cutoffs={"ETF": date(2025, 1, 1)}
+    )
+    res_gap = MultiAssetBuyAndHoldStrategy(
+        strategy_id="bh_gap",
+        initial_capital=10000.0,
+        weights={"ETF": 1.0},
+        cash_flow_schedule=CashFlowScheduleConfig(
+            contribution_amount=5000.0,
+            frequency="custom_dates",
+            custom_dates=(gap_days[2],),
+        ),
+    ).run(pmd_gap, win_gap)
+
+    gap_res_m = {
+        m.name: m.value
+        for m in ev.evaluate(
+            res_gap, period_start=gap_days[0], period_end=gap_days[1]
+        ).items
+    }
+    gap_oos_m = {
+        m.name: m.value
+        for m in ev.evaluate(
+            res_gap, period_start=gap_days[4], period_end=gap_days[6]
+        ).items
+    }
+    # Research excludes gap rally and gap DCA
+    assert gap_res_m["twr"] == pytest.approx(0.10)
+    assert gap_res_m["external_cash_flow"] == pytest.approx(0.0)
+    assert gap_res_m["trade_count"] == 1
+    # OOS starts from carried-over equity at end of gap (gap_days[3]: 100*200 + 5000 = 25000)
+    assert gap_oos_m["starting_equity"] == pytest.approx(25000.0)
+    assert gap_oos_m["external_cash_flow"] == pytest.approx(0.0)
+    assert gap_oos_m["trade_count"] == 0  # gap DCA buy on gap_days[3] excluded from OOS
+    assert gap_oos_m["twr"] == pytest.approx(0.10)  # 220 / 200 - 1
+    assert gap_oos_m["final_equity"] == pytest.approx(27500.0)
+
+
+@pytest.mark.requirement("SP-058")
+def test_r02b_runner_three_way_periods_gap_and_future_perturbation_invariance(tmp_path):
+    """R02-B Criteria 6, 7, 8: Runner gap disclosure, future-OOS perturbation invariance, and 3-way parity."""
+    runner = _regime_runner()
+
+    # Deterministic 10-session synthetic data:
+    # Research: 2025-01-02 .. 2025-01-07 (4 sessions)
+    # Gap:      2025-01-08 .. 2025-01-09 (2 sessions)
+    # OOS:      2025-01-10 .. 2025-01-15 (4 sessions)
+    base_rows_a = [
+        ("2025-01-02", 100.0, 100.0),
+        ("2025-01-03", 105.0, 105.0),
+        ("2025-01-06", 110.0, 110.0),
+        ("2025-01-07", 115.0, 115.0),
+        ("2025-01-08", 120.0, 120.0),
+        ("2025-01-09", 125.0, 125.0),
+        ("2025-01-10", 125.0, 130.0),
+        ("2025-01-13", 130.0, 135.0),
+        ("2025-01-14", 135.0, 140.0),
+        ("2025-01-15", 140.0, 145.0),
+    ]
+    lev_rows_a = [
+        ("2025-01-02", 50.0, 50.0),
+        ("2025-01-03", 55.0, 55.0),
+        ("2025-01-06", 60.0, 60.0),
+        ("2025-01-07", 65.0, 65.0),
+        ("2025-01-08", 70.0, 70.0),
+        ("2025-01-09", 75.0, 75.0),
+        ("2025-01-10", 75.0, 80.0),
+        ("2025-01-13", 80.0, 85.0),
+        ("2025-01-14", 85.0, 90.0),
+        ("2025-01-15", 90.0, 95.0),
+    ]
+    # Perturbed OOS future prices (identical through 2025-01-09, huge crash/rally in OOS!)
+    base_rows_b = base_rows_a[:6] + [
+        ("2025-01-10", 125.0, 50.0),
+        ("2025-01-13", 50.0, 40.0),
+        ("2025-01-14", 40.0, 30.0),
+        ("2025-01-15", 30.0, 25.0),
+    ]
+    lev_rows_b = lev_rows_a[:6] + [
+        ("2025-01-10", 75.0, 20.0),
+        ("2025-01-13", 20.0, 15.0),
+        ("2025-01-14", 15.0, 10.0),
+        ("2025-01-15", 10.0, 5.0),
+    ]
+
+    dir_a = tmp_path / "snap_a"
+    dir_b = tmp_path / "snap_b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    base_csv_a, base_man_a = _write_verified_csv_snapshot(dir_a, "BASE", base_rows_a)
+    lev_csv_a, lev_man_a = _write_verified_csv_snapshot(dir_a, "LEV", lev_rows_a)
+    base_csv_b, base_man_b = _write_verified_csv_snapshot(dir_b, "BASE", base_rows_b)
+    lev_csv_b, lev_man_b = _write_verified_csv_snapshot(dir_b, "LEV", lev_rows_b)
+
+    out_a = tmp_path / "run_a"
+    out_b = tmp_path / "run_b"
+    comp_a = runner.run_regime_allocation_study(
+        signal_prices=base_csv_a,
+        signal_manifest=base_man_a,
+        signal_instrument="BASE",
+        base_prices=base_csv_a,
+        base_manifest=base_man_a,
+        base_instrument="BASE",
+        leveraged_prices=lev_csv_a,
+        leveraged_manifest=lev_man_a,
+        leveraged_instrument="LEV",
+        research_start=date(2025, 1, 2),
+        research_end=date(2025, 1, 7),
+        start=date(2025, 1, 10),
+        end=date(2025, 1, 15),
+        sma_windows=(2, 3),
+        buffer_pct=0.0,
+        initial_capital=10000.0,
+        contribution_amount=1000.0,
+        contribution_day=10,
+        timezone="UTC",
+        output_dir=out_a,
+    )
+    comp_b = runner.run_regime_allocation_study(
+        signal_prices=base_csv_b,
+        signal_manifest=base_man_b,
+        signal_instrument="BASE",
+        base_prices=base_csv_b,
+        base_manifest=base_man_b,
+        base_instrument="BASE",
+        leveraged_prices=lev_csv_b,
+        leveraged_manifest=lev_man_b,
+        leveraged_instrument="LEV",
+        research_start=date(2025, 1, 2),
+        research_end=date(2025, 1, 7),
+        start=date(2025, 1, 10),
+        end=date(2025, 1, 15),
+        sma_windows=(2, 3),
+        buffer_pct=0.0,
+        initial_capital=10000.0,
+        contribution_amount=1000.0,
+        contribution_day=10,
+        timezone="UTC",
+        output_dir=out_b,
+    )
+
+    # Gap window explicitly disclosed
+    assert comp_a["gap_window"]["has_gap_sessions"] is True
+    assert comp_a["gap_window"]["session_count"] == 2
+    assert comp_a["gap_window"]["first_session"] == "2025-01-08"
+    assert comp_a["gap_window"]["last_session"] == "2025-01-09"
+    assert comp_a["periods"]["out_of_sample"]["prior_session"] == "2025-01-09"
+
+    # Perturbing OOS future prices MUST NOT change Research Period metrics, decisions, or parameter hash
+    meta_a = json.loads((out_a / "run.json").read_text())
+    meta_b = json.loads((out_b / "run.json").read_text())
+    assert meta_a["parameter_hash"] == meta_b["parameter_hash"]
+    assert comp_a["periods"]["research"] == comp_b["periods"]["research"]
+    assert (
+        comp_a["periods"]["out_of_sample"]["metrics"]["base_buy_and_hold"]["twr"]
+        != comp_b["periods"]["out_of_sample"]["metrics"]["base_buy_and_hold"]["twr"]
+    )
+    for strat_key in (
+        "base_buy_and_hold",
+        "leveraged_buy_and_hold",
+        "three_state_regime",
+    ):
+        with (
+            (out_a / f"{strat_key}_trades.csv").open() as ha,
+            (out_b / f"{strat_key}_trades.csv").open() as hb,
+        ):
+            trades_a = [
+                r for r in csv.DictReader(ha) if r["execution_date"] <= "2025-01-07"
+            ]
+            trades_b = [
+                r for r in csv.DictReader(hb) if r["execution_date"] <= "2025-01-07"
+            ]
+        assert trades_a == trades_b
+
+    # All 3 strategies share identical period dates, session count, and external cash flows
+    for p_name in ("research", "out_of_sample", "full"):
+        p_block = comp_a["periods"][p_name]
+        base_m = p_block["metrics"]["base_buy_and_hold"]
+        for strat_key in ("leveraged_buy_and_hold", "three_state_regime"):
+            sm = p_block["metrics"][strat_key]
+            assert sm["session_count"] == base_m["session_count"]
+            assert sm["external_cash_flow"] == pytest.approx(
+                base_m["external_cash_flow"]
+            )
+
+    # Single-period fixed-parameter backtest remains backward compatible
+    out_single = tmp_path / "run_single"
+    comp_single = runner.run_regime_allocation_study(
+        signal_prices=base_csv_a,
+        signal_manifest=base_man_a,
+        signal_instrument="BASE",
+        base_prices=base_csv_a,
+        base_manifest=base_man_a,
+        base_instrument="BASE",
+        leveraged_prices=lev_csv_a,
+        leveraged_manifest=lev_man_a,
+        leveraged_instrument="LEV",
+        start=date(2025, 1, 2),
+        end=date(2025, 1, 15),
+        sma_windows=(2, 3),
+        buffer_pct=0.0,
+        initial_capital=10000.0,
+        timezone="UTC",
+        output_dir=out_single,
+    )
+    meta_single = json.loads((out_single / "run.json").read_text())
+    assert meta_single["study_mode"] == "fixed_parameter_backtest"
+    assert meta_single["oos_window"] is None
+    assert set(comp_single["periods"].keys()) == {"full"}
+    assert "metrics" in comp_single and "comparisons" in comp_single
