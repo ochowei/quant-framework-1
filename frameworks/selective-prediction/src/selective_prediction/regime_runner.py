@@ -912,6 +912,7 @@ def run_from_cli_args(
         calendar_sha256=args.calendar_sha256,
         calendar_mode=args.calendar_mode,
         currency=args.currency,
+        timezone=args.timezone,
         risk_free_rate=args.risk_free_rate,
         dataset_id=args.dataset_id or "market-data-daily",
         command=command if command is not None else sys.argv,
