@@ -1144,7 +1144,13 @@ def test_split_aware_runner_rejects_absent_action_data(tmp_path):
 
 
 @pytest.mark.requirement("SP-055")
-@pytest.mark.parametrize("options,column", [({"apply_splits": True}, "Stock Splits"), ({"dividend_mode": "cash"}, "Dividends")])
+@pytest.mark.parametrize(
+    "options,column",
+    [
+        ({"apply_splits": True}, "Stock Splits"),
+        ({"dividend_mode": "cash"}, "Dividends"),
+    ],
+)
 def test_accounting_rejects_missing_action_columns(tmp_path, options, column):
     runner = _regime_runner()
     rows = [(f"2025-01-0{i}", 100.0, 100.0) for i in range(1, 7)]
@@ -1152,11 +1158,21 @@ def test_accounting_rejects_missing_action_columns(tmp_path, options, column):
     lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
     with pytest.raises(ValueError, match=column):
         runner.run_regime_allocation_study(
-            calendar_mode="observed_union", signal_prices=base, signal_manifest=manifest, signal_instrument="BASE",
-            base_prices=base, base_manifest=manifest, base_instrument="BASE",
-            leveraged_prices=lev, leveraged_manifest=lev_manifest, leveraged_instrument="LEV",
-            start=date(2025, 1, 1), end=date(2025, 1, 6), output_dir=tmp_path / "out",
-            adjustment_semantics="unadjusted_close", **options,
+            calendar_mode="observed_union",
+            signal_prices=base,
+            signal_manifest=manifest,
+            signal_instrument="BASE",
+            base_prices=base,
+            base_manifest=manifest,
+            base_instrument="BASE",
+            leveraged_prices=lev,
+            leveraged_manifest=lev_manifest,
+            leveraged_instrument="LEV",
+            start=date(2025, 1, 1),
+            end=date(2025, 1, 6),
+            output_dir=tmp_path / "out",
+            adjustment_semantics="unadjusted_close",
+            **options,
         )
 
 
@@ -1238,8 +1254,12 @@ def test_calendar_identity_changes_parameter_hash():
         **params, calendar_mode="explicit", calendar_sha256="b" * 64
     )
     assert a != b
-    c = runner.compute_regime_parameter_hash(**params, calendar_mode="observed_union", timezone="Asia/Taipei")
-    d = runner.compute_regime_parameter_hash(**params, calendar_mode="observed_union", timezone="America/New_York")
+    c = runner.compute_regime_parameter_hash(
+        **params, calendar_mode="observed_union", timezone="Asia/Taipei"
+    )
+    d = runner.compute_regime_parameter_hash(
+        **params, calendar_mode="observed_union", timezone="America/New_York"
+    )
     assert c != d
 
 
