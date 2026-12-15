@@ -255,6 +255,46 @@ def test_partial_rotation_across_consecutive_inflows_and_resumption():
     assert metrics["twr"] == pytest.approx(0)
 
 
+@pytest.mark.requirement("SP-054", "SP-056")
+def test_cost_limited_partial_target_remains_pending_with_original_decision():
+    days = tuple(date(2025, 2, d) for d in (3, 4, 5, 6, 7))
+    signal = _md(
+        "SIG",
+        tuple(
+            (d, p, 0, 1) for d, p in zip(days, (100, 110, 110, 110, 110), strict=True)
+        ),
+    )
+    a = _md("A", tuple((d, 100, 0, 1) for d in days))
+    b = _md("B", tuple((d, 100, 0, 1) for d in days))
+    pmd = PortfolioMarketData(
+        "cost-partial", {"SIG": signal, "A": a, "B": b}, days, "test", "UTC", "USD"
+    )
+    window = CommonEvaluationWindow(
+        days[0], days[-1], {inst: date(2025, 2, 2) for inst in pmd.assets}
+    )
+    config = ps_mod.RegimeAllocationConfig(
+        detector_config=RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),)),
+        regime_weights={
+            "all_above": {"A": 0.5, "B": 0.5},
+            "warmup": {},
+            "all_below": {},
+        },
+    )
+    costs = ps_mod.ExecutionConfig(
+        per_instrument_costs={"A": ps_mod.InstrumentCostConfig(buy_fee_bps=1000)}
+    )
+    result = ps_mod.RegimeAllocationStrategy(
+        initial_capital=1000, allocation_config=config, execution_config=costs
+    ).run(pmd, window)
+    retry = [t for t in result.trades if t.execution_date == days[3]]
+    assert [(t.instrument, t.side) for t in retry] == [("B", "sell"), ("A", "buy")]
+    assert all(t.decision_date == days[1] for t in retry)
+    assert all(s.cash >= 0 and s.gross_exposure <= 1 + 1e-9 for s in result.snapshots)
+    assert abs(result.snapshots[3].positions["A"].actual_weight - 0.5) < abs(
+        result.snapshots[2].positions["A"].actual_weight - 0.5
+    )
+
+
 @pytest.mark.requirement("SP-053", "SP-054", "SP-055", "SP-057")
 def test_split_signal_suspension_contribution_and_resumption_integration():
     from datetime import timedelta
