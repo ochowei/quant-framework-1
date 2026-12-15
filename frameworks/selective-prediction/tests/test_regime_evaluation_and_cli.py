@@ -185,7 +185,7 @@ def historical_spy_sso_args(tmp_path):
 )
 def run_three_way_comparison(historical_spy_sso_args):
     runner = _regime_runner()
-    return runner.run_regime_allocation_study(**historical_spy_sso_args)
+    return runner.run_regime_allocation_study(calendar_mode="observed_union", **historical_spy_sso_args)
 
 
 @then(
@@ -309,6 +309,8 @@ def test_cli_regime_allocation_invocation(tmp_path):
     args = parser.parse_args(
         [
             "regime-allocation",
+            "--calendar-mode",
+            "observed_union",
             "--signal-prices",
             str(YAHOO_FILES / "etfs/SPY.csv"),
             "--signal-manifest",
@@ -511,7 +513,7 @@ def test_r02_fixed_backtest_reports_unverified_freeze_by_default(tmp_path):
     """R02: Without a pre-OOS freeze record, parameters_frozen_before_oos must NOT be True."""
     runner = _regime_runner()
     out_dir = tmp_path / "r02_unverified"
-    runner.run_regime_allocation_study(
+    runner.run_regime_allocation_study(calendar_mode="observed_union", 
         signal_prices=YAHOO_FILES / "etfs/SPY.csv",
         signal_manifest=YAHOO_MANIFEST,
         signal_member="etfs/SPY.csv",
@@ -569,7 +571,7 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
 
     # 1. Reject overlapping research_end >= start
     with pytest.raises(ContractValidationError, match="overlap|precede"):
-        runner.run_regime_allocation_study(
+        runner.run_regime_allocation_study(calendar_mode="observed_union", 
             **common_kwargs,
             research_start=date(2021, 1, 4),
             research_end=date(2023, 1, 3),
@@ -618,7 +620,7 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
     modified_kwargs = dict(common_kwargs)
     modified_kwargs["buffer_pct"] = 0.03
     with pytest.raises(ContractValidationError, match="hash|modified|mismatch"):
-        runner.run_regime_allocation_study(
+        runner.run_regime_allocation_study(calendar_mode="observed_union", 
             **modified_kwargs,
             research_start=date(2021, 1, 4),
             research_end=date(2022, 12, 30),
@@ -630,7 +632,7 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
 
     # 4. Consistent freeze record without independent evidence remains unverified prior freeze
     out_dir = tmp_path / "valid_oos"
-    comp = runner.run_regime_allocation_study(
+    comp = runner.run_regime_allocation_study(calendar_mode="observed_union", 
         **common_kwargs,
         research_start=date(2021, 1, 4),
         research_end=date(2022, 12, 30),
@@ -710,7 +712,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
 
     # Case 1: No freeze record -> executable, unverified
     out_none = tmp_path / "case1_no_record"
-    runner.run_regime_allocation_study(
+    runner.run_regime_allocation_study(calendar_mode="observed_union", 
         **common_kwargs,
         research_start=date(2022, 1, 3),
         research_end=date(2022, 12, 30),
@@ -737,7 +739,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
         freeze_source="local_record",
     )
     with pytest.raises(ContractValidationError, match="hash|mismatch"):
-        runner.run_regime_allocation_study(
+        runner.run_regime_allocation_study(calendar_mode="observed_union", 
             **common_kwargs,
             research_start=date(2022, 1, 3),
             research_end=date(2022, 12, 30),
@@ -757,7 +759,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
         freeze_source="local_record",
     )
     with pytest.raises(ContractValidationError, match="research window"):
-        runner.run_regime_allocation_study(
+        runner.run_regime_allocation_study(calendar_mode="observed_union", 
             **common_kwargs,
             research_start=date(2022, 1, 3),
             research_end=date(2022, 12, 30),
@@ -799,7 +801,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
             freeze_source="local_record",
         )
         with pytest.raises(ContractValidationError, match="OOS|precede|boundary"):
-            runner.run_regime_allocation_study(
+            runner.run_regime_allocation_study(calendar_mode="observed_union", 
                 **common_kwargs,
                 research_start=date(2022, 1, 3),
                 research_end=date(2022, 12, 30),
@@ -820,7 +822,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
         freeze_source="local_record",
     )
     with pytest.raises(ContractValidationError, match="research|cutoff|precedes"):
-        runner.run_regime_allocation_study(
+        runner.run_regime_allocation_study(calendar_mode="observed_union", 
             **common_kwargs,
             research_start=date(2022, 1, 3),
             research_end=date(2022, 12, 30),
@@ -847,7 +849,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
         )
     )
     out_post_hoc = tmp_path / "case6_7_post_hoc"
-    comp_post_hoc = runner.run_regime_allocation_study(
+    comp_post_hoc = runner.run_regime_allocation_study(calendar_mode="observed_union", 
         **common_kwargs,
         research_start=date(2022, 1, 3),
         research_end=date(2022, 12, 30),
@@ -953,7 +955,7 @@ def carryover_oos_args(tmp_path):
 )
 def run_carryover_oos_study(carryover_oos_args):
     runner = _regime_runner()
-    return runner.run_regime_allocation_study(**carryover_oos_args)
+    return runner.run_regime_allocation_study(calendar_mode="observed_union", **carryover_oos_args)
 
 
 @then(
@@ -1059,7 +1061,7 @@ def test_split_signal_configuration_is_recorded_independently_of_portfolio_split
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         manifest_path.write_text(f"id: syn-{name}\ndataset_id: market-data-daily\nsource_id: synthetic\nsha256: {digest}\n")
     out = tmp_path / "result"
-    runner.run_regime_allocation_study(
+    runner.run_regime_allocation_study(calendar_mode="observed_union", 
         signal_prices=base, signal_manifest=manifest, signal_instrument="BASE",
         base_prices=base, base_manifest=manifest, base_instrument="BASE",
         leveraged_prices=lev, leveraged_manifest=lev_manifest, leveraged_instrument="LEV",
@@ -1081,7 +1083,7 @@ def test_split_aware_runner_rejects_absent_action_data(tmp_path):
     base, manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
     lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
     with pytest.raises(ValueError, match="Stock Splits"):
-        runner.run_regime_allocation_study(
+        runner.run_regime_allocation_study(calendar_mode="observed_union", 
             signal_prices=base, signal_manifest=manifest, signal_instrument="BASE",
             base_prices=base, base_manifest=manifest, base_instrument="BASE",
             leveraged_prices=lev, leveraged_manifest=lev_manifest, leveraged_instrument="LEV",
@@ -1469,7 +1471,7 @@ def test_r02b_runner_three_way_periods_gap_and_future_perturbation_invariance(tm
 
     out_a = tmp_path / "run_a"
     out_b = tmp_path / "run_b"
-    comp_a = runner.run_regime_allocation_study(
+    comp_a = runner.run_regime_allocation_study(calendar_mode="observed_union", 
         signal_prices=base_csv_a,
         signal_manifest=base_man_a,
         signal_instrument="BASE",
@@ -1491,7 +1493,7 @@ def test_r02b_runner_three_way_periods_gap_and_future_perturbation_invariance(tm
         timezone="UTC",
         output_dir=out_a,
     )
-    comp_b = runner.run_regime_allocation_study(
+    comp_b = runner.run_regime_allocation_study(calendar_mode="observed_union", 
         signal_prices=base_csv_b,
         signal_manifest=base_man_b,
         signal_instrument="BASE",
@@ -1560,7 +1562,7 @@ def test_r02b_runner_three_way_periods_gap_and_future_perturbation_invariance(tm
 
     # Single-period fixed-parameter backtest remains backward compatible
     out_single = tmp_path / "run_single"
-    comp_single = runner.run_regime_allocation_study(
+    comp_single = runner.run_regime_allocation_study(calendar_mode="observed_union", 
         signal_prices=base_csv_a,
         signal_manifest=base_man_a,
         signal_instrument="BASE",
@@ -1697,9 +1699,9 @@ def test_r02a_research_availability_cutoff(
     }
     if expected == "reject":
         with pytest.raises(ContractValidationError, match="availability|cutoff"):
-            runner.run_regime_allocation_study(**kwargs)
+            runner.run_regime_allocation_study(calendar_mode="observed_union", **kwargs)
         return
-    result = runner.run_regime_allocation_study(**kwargs)
+    result = runner.run_regime_allocation_study(calendar_mode="observed_union", **kwargs)
     metadata = json.loads((kwargs["output_dir"] / "run.json").read_text())
     assert result["freeze_verification"]["temporal_consistency"] == expected
     assert metadata["freeze_verification"] == result["freeze_verification"]
