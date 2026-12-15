@@ -58,6 +58,7 @@ class RegimeDetectorConfig:
     signal_instrument: str
     rules: tuple[SmaBandRule, ...]
     missing_data_policy: str = "carry_prior"
+    split_mode: str = "legacy"
 
     def __post_init__(self) -> None:
         if (
@@ -80,6 +81,8 @@ class RegimeDetectorConfig:
             raise ContractValidationError(
                 "missing_data_policy must be 'carry_prior' or 'reject'"
             )
+        if self.split_mode not in ("legacy", "raw_split_aware"):
+            raise ContractValidationError("invalid split_mode")
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +151,11 @@ class MarketRegimeDetector:
                 f"market_data.instrument {market_data.instrument!r} does not match "
                 f"configured signal_instrument {self.config.signal_instrument!r}"
             )
+        if (
+            self.config.split_mode == "raw_split_aware"
+            and market_data.adjustment_semantics != "unadjusted_close"
+        ):
+            raise ContractValidationError("raw split-aware signals require declared unadjusted_close prices")
 
         obs_by_date: dict[date, MarketObservation] = {
             obs.session_date: obs for obs in market_data.observations
@@ -223,6 +231,12 @@ class MarketRegimeDetector:
                 continue
 
             price = obs.price
+            if self.config.split_mode == "raw_split_aware" and obs.split_ratio != 1.0:
+                for rule in self.config.rules:
+                    buffers[rule.name] = deque(
+                        (value / obs.split_ratio for value in buffers[rule.name]),
+                        maxlen=rule.window,
+                    )
             current_rules: dict[str, SmaRuleObservation] = {}
             for rule in self.config.rules:
                 buf = buffers[rule.name]
