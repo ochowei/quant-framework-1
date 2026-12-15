@@ -499,6 +499,18 @@ def test_split_accounting_rejects_already_adjusted_prices(semantics):
         strategy.run(pmd, window)
 
 
+@pytest.mark.requirement("SP-055")
+def test_corporate_action_accounting_rejects_unknown_price_semantics():
+    from dataclasses import replace
+    days = (date(2025, 1, 2), date(2025, 1, 3))
+    md = replace(_md("ETF", ((days[0], 100, 0, 1), (days[1], 25, 1, 4))), adjustment_semantics=None)
+    pmd = PortfolioMarketData("unknown", {"ETF": md}, days, "syn", "UTC", "USD")
+    window = CommonEvaluationWindow(days[0], days[-1], {"ETF": date(2025, 1, 1)})
+    strategy = ps_mod.MultiAssetBuyAndHoldStrategy(initial_capital=1000, execution_config=ps_mod.ExecutionConfig(apply_splits=True, dividend_mode="cash"))
+    with pytest.raises(ContractValidationError, match="semantics"):
+        strategy.run(pmd, window)
+
+
 @pytest.mark.requirement("SP-056")
 def test_differentiated_sell_tax_and_per_instrument_costs():
     mod = _require_regime_strategy()
