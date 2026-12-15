@@ -1,22 +1,26 @@
 id: market-data-daily
-version: '1.2'
+version: '1.3'
 description: Daily historical OHLCV for selected equity indices, ETFs, stocks, and crypto spot pairs.
 frequency: 1d
 timezone: >-
-  Exchange-local session dates for Yahoo Finance, Asia/Seoul for the KRX cache,
-  UTC for Binance Spot, and unknown for the user-supplied VOO file.
+  Exchange-local session dates for Yahoo Finance, Asia/Taipei for TWSE,
+  Asia/Seoul for the KRX cache, UTC for Binance Spot, and unknown for the
+  user-supplied VOO file.
 format: CSV, one file per instrument
 price_adjustment: >-
   Yahoo Finance OHLC follows Yahoo's historical split-adjustment conventions with
   yfinance auto_adjust=False. Adj Close is Yahoo's separately adjusted series.
+  TWSE OHLC is unadjusted official exchange trading prices in TWD; Dividends
+  records TWSE ex-dividend cash distribution per unit and Stock Splits records
+  post-split resumption ratios on the first trading session after a split halt.
   Binance Spot OHLCV is unadjusted and prices are quoted in USDT.
   The KRX cache supplies KOSPI 200 index levels. Its adjustment convention is unknown.
   The user-supplied VOO file includes Adj Close, with an unknown adjustment convention.
 availability:
   timestamp: >-
-    Date is the exchange session date for Yahoo Finance and the KRX cache, and
-    the UTC candle opening date for Binance Spot. VOO uses the supplied Date
-    field, with an unverified session convention.
+    Date is the exchange session date for Yahoo Finance, TWSE (Asia/Taipei),
+    and the KRX cache, and the UTC candle opening date for Binance Spot. VOO
+    uses the supplied Date field, with an unverified session convention.
   known_at: unknown
 schema:
   fields:
@@ -25,10 +29,10 @@ schema:
     High: Decimal high price or index level, nullable in the KRX cache
     Low: Decimal low price or index level, nullable in the KRX cache
     Close: Decimal closing price or index level
-    Volume: Yahoo Finance and VOO reported volume, Binance Spot base asset quantity, or nullable KRX cache volume
-    Adj Close: Reported adjusted closing price in Yahoo Finance and VOO files
-    Dividends: Reported dividend amount in Yahoo Finance and VOO files
-    Stock Splits: Reported split value in Yahoo Finance and VOO files
+    Volume: Yahoo Finance, TWSE (shares), and VOO reported volume, Binance Spot base asset quantity, or nullable KRX cache volume
+    Adj Close: Reported adjusted closing price in Yahoo Finance and VOO files only
+    Dividends: Reported dividend amount in Yahoo Finance, TWSE (ex-dividend cash distribution per unit), and VOO files
+    Stock Splits: Reported split value in Yahoo Finance, TWSE (post-split resumption ratio), and VOO files
     Amount: Nullable source-reported trading amount, KRX cache only
     MarCap: Nullable source-reported market capitalization, KRX cache only
     UpDown: Nullable source-reported movement code, KRX cache only
@@ -37,6 +41,8 @@ schema:
 sources:
   - id: yahoo-finance
     provider: Yahoo Finance via yfinance
+  - id: twse
+    provider: Taiwan Stock Exchange official daily trading and ex-right/ex-dividend announcements
   - id: binance-spot
     provider: Binance Spot API daily klines
   - id: finance-data-krx

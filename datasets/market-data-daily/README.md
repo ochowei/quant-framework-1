@@ -1,8 +1,9 @@
 # Market Data Daily
 
-The registered snapshots cover 26 instruments. The original 22 instruments
+The registered snapshots cover 28 instruments. The original 22 instruments
 have coverage through 2026-12-07; the leveraged ETFs in the newer Yahoo Finance
-snapshot have coverage through 2026-12-10. The
+snapshot have coverage through 2026-12-10; the Taiwan ETFs in the TWSE snapshot
+have coverage through 2026-12-15. The
 [dataset definition](dataset.yaml) describes dates, adjustments, and columns by
 source. The original 20 files are covered by the
 [Yahoo Finance](snapshots/yahoo-finance-20261208.yaml) and
@@ -18,11 +19,25 @@ to `files/<snapshot-id>/`.
 | [KOSPI 200](snapshots/finance-data-krx-20261208.yaml) | [`files/finance-data-krx-20261208/indices/KOSPI200.KS.csv`](files/finance-data-krx-20261208/indices/KOSPI200.KS.csv) |
 | [VOO](snapshots/user-supplied-voo-20261208.yaml) | [`files/user-supplied-voo-20261208/etfs/VOO.csv`](files/user-supplied-voo-20261208/etfs/VOO.csv) |
 | [Leveraged ETFs](snapshots/yahoo-finance-leveraged-etfs-20261211.yaml) | [`files/yahoo-finance-leveraged-etfs-20261211/etfs/`](files/yahoo-finance-leveraged-etfs-20261211/etfs/) |
+| [Taiwan ETFs (TWSE)](snapshots/twse-taiwan-etfs-20261215.yaml) | [`files/twse-taiwan-etfs-20261215/etfs/`](files/twse-taiwan-etfs-20261215/etfs/) |
 
 The earlier Git-tracked copies were migrated from the uploads after public
 redistribution was confirmed. Their 22 files match the SHA-256 values in their
-snapshots. Each of the four new ETF files matches its member SHA-256 in the new
-Yahoo Finance snapshot.
+snapshots. Each of the four leveraged ETF files matches its member SHA-256 in
+the leveraged ETFs Yahoo Finance snapshot, and each of the two Taiwan ETF files
+matches its member SHA-256 in the TWSE snapshot.
+
+The Taiwan ETF snapshot contains 7,102 rows from TWSE (`STOCK_DAY` and `TWT49U`):
+`0050.TW` covers 4,149 sessions from 2010-01-04 (TWSE `STOCK_DAY` earliest
+history; 2003-06-30 to 2009-12-31 is outside `STOCK_DAY` coverage) through
+2026-12-15 with 27 cash dividends and a 4:1 split on 2025-06-18 (after the
+2025-06-11–2025-06-17 split halt); `00631L.TW` covers 2,953 sessions from its
+listing date 2014-10-31 through 2026-12-15 with 0 dividends and a 22:1 split on
+2026-03-31 (after the 2026-03-25–2026-03-30 split halt). Prices are unadjusted
+official TWD trading prices (Yahoo Finance was avoided due to upstream
+`Open=0`, partial un-split cliffs, and `00632R` contamination in `00631L.TW`
+across late 2014 to mid-2015). Calendar checks found zero unexplained missing
+TWSE sessions. Point-in-time availability is unverified.
 
 The VOO snapshot covers 4,086 rows from 2010-09-09 through 2026-12-07. The
 upstream provider and adjustment methodology are unverified.
