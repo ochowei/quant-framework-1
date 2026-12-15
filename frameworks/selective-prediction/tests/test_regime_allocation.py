@@ -751,11 +751,25 @@ def test_corporate_action_accounting_rejects_unknown_price_semantics():
 
 @pytest.mark.requirement("SP-027", "SP-055")
 @pytest.mark.parametrize("strategy_kind", ["buy_hold", "regime"])
-def test_accounting_rejects_action_observation_available_after_session(strategy_kind):
+@pytest.mark.parametrize("action_kind", ["split", "dividend"])
+def test_accounting_rejects_action_observation_available_after_session(
+    strategy_kind, action_kind
+):
     from dataclasses import replace
 
     days = (date(2025, 1, 2), date(2025, 1, 3))
-    md = _md("ETF", ((days[0], 100, 0, 1), (days[1], 25, 0.2, 4)))
+    md = _md(
+        "ETF",
+        (
+            (days[0], 100, 0, 1),
+            (
+                days[1],
+                25,
+                0.2 if action_kind == "dividend" else 0,
+                4 if action_kind == "split" else 1,
+            ),
+        ),
+    )
     md = replace(
         md,
         observations=(
