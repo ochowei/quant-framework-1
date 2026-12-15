@@ -350,8 +350,7 @@ When non-overlapping `research_start`/`research_end` and out-of-sample `[start, 
 - SP-046: Method: pytest — Validate signal_available_at ordering and unknown handling, all five SelectionStatus semantics including not_applicable and not_a_candidate, and non-defaulting of rejected/missing signals to sell.
 - SP-047: Method: pytest — Verify public method adapters for all four methods plus Always-Up, decision_times validation, dataset_id preservation, Two-Stage output isolation, training_cutoff and decision-only recent windows.
 - SP-048: Method: gherkin — Align multi-asset series with different calendars and missing sessions, and verify future perturbations cannot change earlier aligned states.
-- SP-048: Method: pytest — Validate CommonEvaluationWindow cutoffs, duplicate/stale/expired signal handling, non-tradable distinction and preserved unknown availability.
-- SP-048: Method: pytest — Verify explicit complete sessions with asynchronous and simultaneous missing observations, stale valuation and missing execution prices without fabricated trades.
+- SP-048: Method: pytest — Validate CommonEvaluationWindow cutoffs, duplicate/stale/expired signal handling, non-tradable distinction and preserved unknown availability; verify explicit sessions with asynchronous and simultaneous missing observations, stale valuation and missing execution prices without fabricated trades.
 - SP-049: Method: gherkin — Represent signed long-short portfolio states and exposure bounds while preserving single-instrument V1 StrategyResult validation.
 - SP-049: Method: pytest — Reject exceeded gross exposure, invalid portfolio identifiers, non-finite values and verify multi-asset prediction collection provenance and isolation.
 - SP-050: Method: gherkin — Verify Multi-Asset Buy and Hold 60/40 no-rebalance equity and signal-driven allocation with deterministic competition and reversal exit without immediate flip.
@@ -361,11 +360,9 @@ When non-overlapping `research_start`/`research_end` and out-of-sample `[start, 
 - SP-052: Method: gherkin — Evaluate multi-asset portfolio equity and baseline excess return with explicit calendar annualization and end-to-end verified Snapshot integration.
 - SP-052: Method: pytest — Independently verify equity (252) vs crypto (365) annualization, zero-trade/undefined nulls, strategy_id/portfolio_id attribution, fee accounting and baseline mismatch rejection.
 - SP-053: Method: gherkin — Detect three-state market regimes using two configurable SMAs, a 2% hysteresis buffer band, warmup handling, and an external signal instrument without lookahead.
-- SP-053: Method: pytest — Verify exact band boundary equality, independent per-SMA hysteresis state, missing signal-session handling, and future-perturbation causality.
-- SP-053: Method: pytest — Verify causal split-aware SMA on raw prices, no double adjustment of adjusted series, preservation of hysteresis and warmup, and future split perturbation invariance.
+- SP-053: Method: pytest — Verify exact band boundary equality, independent per-SMA hysteresis, missing signal sessions and future-perturbation causality; verify split-aware raw-price SMA, no double adjustment, warmup and future split perturbation invariance.
 - SP-054: Method: gherkin — Allocate and rotate between two assets and 100% cash across three regimes with sell-before-buy next-session execution and no unnecessary rotation trades when regime is unchanged.
-- SP-054: Method: pytest — Verify partial buy/sell target-weight execution, cost-aware cash sizing, non-tradable deferral, zero unauthorized leverage, and prediction-based strategy compatibility.
-- SP-054: Method: pytest — Verify pending-target decision identity, replacement, cash constraints and resumption across missing observations and contributions.
+- SP-054: Method: pytest — Verify partial buy/sell target-weight execution, cost-aware cash sizing, non-tradable deferral, zero unauthorized leverage, prediction-based strategy compatibility, and pending-target decision identity and replacement across missing observations and contributions.
 - SP-055: Method: gherkin — Execute monthly DCA contributions with non-trading-day deferral, cash dividends, dividend reinvestment, and stock splits under target-weight allocation.
 - SP-055: Method: pytest — Verify external cash flow isolation from investment return, cumulative invested capital tracking, and rejection of dividends on total_return_proxy series.
 - SP-056: Method: pytest — Verify differentiated buy/sell fees, minimum fee, per-instrument cost overrides, sell transaction tax, and slippage deduction in cash and trade records.
