@@ -502,6 +502,9 @@ class MultiAssetBuyAndHoldStrategy:
             fee_bps=self.fee_bps,
             slippage_bps=self.slippage_bps,
         )
+        for inst, asset_md in market_data.assets.items():
+            if asset_md.adjustment_semantics not in ("unadjusted_close", "split_adjusted", "total_return_proxy") and any((exec_cfg.apply_splits and obs.split_ratio != 1) or (exec_cfg.dividend_mode != "none" and obs.dividend > 0) for obs in asset_md.observations):
+                raise ContractValidationError(f"unknown price semantics for corporate actions on {inst!r}")
         if exec_cfg.apply_splits:
             for inst, asset_md in market_data.assets.items():
                 if asset_md.adjustment_semantics in ("split_adjusted", "total_return_proxy") and any(obs.split_ratio != 1 for obs in asset_md.observations):
@@ -1298,6 +1301,9 @@ class RegimeAllocationStrategy:
             )
 
         exec_cfg = self.execution_config
+        for inst, asset_md in market_data.assets.items():
+            if asset_md.adjustment_semantics not in ("unadjusted_close", "split_adjusted", "total_return_proxy") and any((exec_cfg.apply_splits and obs.split_ratio != 1) or (exec_cfg.dividend_mode != "none" and obs.dividend > 0) for obs in asset_md.observations):
+                raise ContractValidationError(f"unknown price semantics for corporate actions on {inst!r}")
         if exec_cfg.apply_splits:
             for inst, asset_md in market_data.assets.items():
                 if asset_md.adjustment_semantics in ("split_adjusted", "total_return_proxy") and any(obs.split_ratio != 1 for obs in asset_md.observations):
