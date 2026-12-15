@@ -90,6 +90,26 @@ def test_split_mode_rejects_unknown_or_adjusted_semantics_and_future_is_causal()
     assert detector.detect(changed)[:-1] == baseline[:-1]
 
 
+@pytest.mark.requirement("SP-053")
+def test_multiple_splits_warmup_missing_and_real_downturn():
+    mod = _regime_module()
+    md = _make_md("SIGNAL_ETF", [100, 55, 60, 15, 10])
+    events = (1, 2, 1, 4, 1)
+    md = replace(md, observations=tuple(replace(o, split_ratio=s) for o, s in zip(md.observations, events, strict=True)))
+    detector = mod.MarketRegimeDetector(mod.RegimeDetectorConfig(
+        "SIGNAL_ETF", (mod.SmaBandRule("sma3", 3, .02),), split_mode="raw_split_aware"))
+    dates = tuple(o.session_date for o in md.observations)
+    missing = dates[-1] + timedelta(days=1)
+    result = detector.detect(md, sessions=dates + (missing,))
+    assert result[1].is_warmup
+    assert result[2].regime_id == "all_above"
+    assert result[3].regime_id == "all_above"
+    assert result[3].rule_states["sma3"].sma == pytest.approx((13.75 + 15 + 15) / 3)
+    assert result[4].regime_id == "all_below"
+    assert result[5].signal_available is False
+    assert result[5].regime_id == "all_below"
+
+
 @scenario(
     FEATURE,
     "Detect three-state market regimes using two configurable SMAs and a 2% hysteresis buffer band",
