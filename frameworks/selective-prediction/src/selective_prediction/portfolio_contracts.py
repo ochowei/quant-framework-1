@@ -49,6 +49,8 @@ class PortfolioMarketData:
     currency: str
     execution_prices: Mapping[str, MarketData] | None = None
     periods_per_year: int = 252
+    confirmed_suspensions: Mapping[str, tuple[date, ...]] | None = None
+    suspension_source: str | None = None
 
     def __post_init__(self) -> None:
         for field_name in ("portfolio_id", "calendar_id", "timezone", "currency"):
@@ -74,6 +76,11 @@ class PortfolioMarketData:
             raise ContractValidationError("calendar entries must be date values")
         if list(self.calendar) != sorted(set(self.calendar)):
             raise ContractValidationError("calendar dates must be unique and ascending")
+        if self.confirmed_suspensions:
+            _ident(self.suspension_source, "suspension_source")
+            for instrument, dates in self.confirmed_suspensions.items():
+                if instrument not in self.assets or list(dates) != sorted(set(dates)) or any(d not in self.calendar for d in dates):
+                    raise ContractValidationError("invalid confirmed suspension instrument or session")
         if (
             isinstance(self.periods_per_year, bool)
             or not isinstance(self.periods_per_year, int)
@@ -272,6 +279,9 @@ def align_portfolio_sessions(
                 if instrument in exec_by_asset
                 else obs
             )
+            suspended = session in (market_data.confirmed_suspensions or {}).get(instrument, ())
+            if suspended and (obs is not None or exec_obs is not None):
+                raise ContractValidationError("suspension conflicts with instrument observation")
             if obs is not None:
                 last_price[instrument] = obs.price
                 last_date[instrument] = session
@@ -282,6 +292,8 @@ def align_portfolio_sessions(
                     )
                 tradable = False
                 status = "missing_data"
+                if suspended:
+                    status = "suspended"
                 exec_price = None
                 val_price = last_price[instrument]
             else:
