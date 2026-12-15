@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .contracts import (
     ContractValidationError,
@@ -35,6 +36,18 @@ def _finite(value: float | None, field: str, *, optional: bool = False) -> None:
 
 def _session_date(value: date | datetime) -> date:
     return value.date() if isinstance(value, datetime) else value
+
+
+def _known_late(obs: MarketObservation, session: date, timezone: str) -> bool:
+    available = obs.available_at
+    if isinstance(available, datetime):
+        try:
+            available = available.astimezone(ZoneInfo(timezone)).date()
+        except ZoneInfoNotFoundError as exc:
+            raise ContractValidationError(
+                "invalid timezone for observation availability"
+            ) from exc
+    return available is not None and available > session
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,17 +279,15 @@ def align_portfolio_sessions(
     last_date: dict[str, date | None] = {}
     for instrument, series in market_data.assets.items():
         prior = [
-            obs.price for obs in series.observations if obs.session_date < window.start
+            obs
+            for obs in series.observations
+            if obs.session_date < window.start
+            and not _known_late(
+                obs, window.start - timedelta(days=1), market_data.timezone
+            )
         ]
-        last_price[instrument] = prior[-1] if prior else None
-        last_date[instrument] = next(
-            (
-                obs.session_date
-                for obs in reversed(series.observations)
-                if obs.session_date < window.start
-            ),
-            None,
-        )
+        last_price[instrument] = prior[-1].price if prior else None
+        last_date[instrument] = prior[-1].session_date if prior else None
 
     last_signal: dict[str, tuple[date, Prediction, Selection] | None] = {
         instrument: None for instrument in market_data.assets
@@ -299,16 +310,24 @@ def align_portfolio_sessions(
                 raise ContractValidationError(
                     "suspension conflicts with instrument observation"
                 )
-            if obs is not None:
+            late_obs = obs is not None and _known_late(
+                obs, session, market_data.timezone
+            )
+            late_exec = exec_obs is not None and _known_late(
+                exec_obs, session, market_data.timezone
+            )
+            if obs is not None and not late_obs:
                 last_price[instrument] = obs.price
                 last_date[instrument] = session
-            if obs is None or exec_obs is None:
+            if obs is None or exec_obs is None or late_obs or late_exec:
                 if missing_data_policy == "reject":
                     raise ContractValidationError(
                         f"missing market observation for {instrument!r} on {session.isoformat()}"
                     )
                 tradable = False
                 status = "missing_data"
+                if late_obs or late_exec:
+                    status = "unavailable_data"
                 if suspended:
                     status = "suspended"
                 exec_price = None
