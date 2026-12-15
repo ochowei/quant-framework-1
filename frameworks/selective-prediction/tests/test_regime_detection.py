@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 
 import pytest
 from pytest_bdd import given, scenario, then, when
@@ -211,7 +211,7 @@ def test_timestamped_split_requires_a_defined_decision_cutoff():
     event = replace(
         md.observations[-1],
         split_ratio=4,
-        available_at=datetime(2025, 1, 7, 23, 0, tzinfo=timezone.utc),
+        available_at=datetime(2025, 1, 7, 23, 0, tzinfo=UTC),
     )
     md = replace(md, observations=md.observations[:-1] + (event,))
     detector = mod.MarketRegimeDetector(
