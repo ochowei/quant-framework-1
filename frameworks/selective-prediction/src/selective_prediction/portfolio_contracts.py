@@ -161,6 +161,8 @@ class AlignedAssetState:
     selection: Selection | None
     signal_status: str
     signal_age_days: int | None = None
+    valuation_stale: bool = False
+    valuation_date: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,11 +250,13 @@ def align_portfolio_sessions(
 
     # Pre-seed causal prior valuation price strictly from sessions < window.start.
     last_price: dict[str, float | None] = {}
+    last_date: dict[str, date | None] = {}
     for instrument, series in market_data.assets.items():
         prior = [
             obs.price for obs in series.observations if obs.session_date < window.start
         ]
         last_price[instrument] = prior[-1] if prior else None
+        last_date[instrument] = next((obs.session_date for obs in reversed(series.observations) if obs.session_date < window.start), None)
 
     last_signal: dict[str, tuple[date, Prediction, Selection] | None] = {
         instrument: None for instrument in market_data.assets
@@ -268,6 +272,9 @@ def align_portfolio_sessions(
                 if instrument in exec_by_asset
                 else obs
             )
+            if obs is not None:
+                last_price[instrument] = obs.price
+                last_date[instrument] = session
             if obs is None or exec_obs is None:
                 if missing_data_policy == "reject":
                     raise ContractValidationError(
@@ -328,6 +335,8 @@ def align_portfolio_sessions(
                 selection=signal_sel,
                 signal_status=signal_status,
                 signal_age_days=signal_age,
+                valuation_stale=last_date[instrument] is not None and last_date[instrument] != session,
+                valuation_date=last_date[instrument],
             )
         aligned.append(
             AlignedPortfolioSession(session_date=session, assets=asset_states)
