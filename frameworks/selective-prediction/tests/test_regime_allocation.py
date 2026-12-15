@@ -110,6 +110,33 @@ def test_buy_and_hold_preserves_unavailable_asset_contribution():
     assert all(t.decision_date == days[0] for t in buys)
 
 
+@pytest.mark.requirement("SP-053", "SP-054", "SP-055", "SP-057")
+def test_split_signal_suspension_contribution_and_resumption_integration():
+    from datetime import timedelta
+    from selective_prediction.portfolio_evaluation import PortfolioEvaluator
+    days = tuple(date(2025, 2, 3) + timedelta(days=i) for i in range(7))
+    signal = _md("SIG", tuple((d, p, 0, 4 if i == 6 else 1) for i, (d, p) in enumerate(zip(days, (100, 110, 110, 90, 90, 90, 22.5), strict=True))))
+    asset = _md("ETF", tuple((d, 25 if i == 6 else 100, .5 if i == 6 else 0, 4 if i == 6 else 1) for i, d in enumerate(days) if i not in (4, 5)))
+    pmd = PortfolioMarketData("integration", {"SIG": signal, "ETF": asset}, days, "synthetic", "UTC", "USD")
+    window = CommonEvaluationWindow(days[0], days[-1], {"SIG": date(2025, 2, 2), "ETF": date(2025, 2, 2)})
+    detector = RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),), split_mode="raw_split_aware")
+    allocation = ps_mod.RegimeAllocationConfig(detector_config=detector, regime_weights={"all_above": {"ETF": 1}, "all_below": {}, "warmup": {}})
+    schedule = ps_mod.CashFlowScheduleConfig(contribution_amount=100, frequency="monthly", day_of_month=7, non_trading_day_rule="next_trading_day")
+    strategy = ps_mod.RegimeAllocationStrategy(initial_capital=1000, allocation_config=allocation, execution_config=ps_mod.ExecutionConfig(apply_splits=True, dividend_mode="cash"), cash_flow_schedule=schedule)
+    result = strategy.run(pmd, window)
+    sales = [t for t in result.trades if t.side == "sell"]
+    assert len(sales) == 1 and sales[0].execution_date == days[6]
+    assert sales[0].quantity_delta == pytest.approx(-40)
+    assert sales[0].execution_price == 25
+    assert result.snapshots[4].external_cash_flow == 100
+    assert result.snapshots[4].diagnostics["valuation"]["ETF"]["stale"] is True
+    assert result.snapshots[-1].dividend_income == pytest.approx(20)
+    assert result.snapshots[-1].cash == pytest.approx(1120)
+    assert result.snapshots[-1].diagnostics["regime_id"] == "all_below"
+    metrics = {m.name: m.value for m in PortfolioEvaluator().evaluate(result).items}
+    assert metrics["twr"] == pytest.approx(20 / 1100)
+
+
 def _require_regime_strategy():
     for attr in (
         "InstrumentCostConfig",
