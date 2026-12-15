@@ -374,6 +374,18 @@ def test_reject_dividends_on_total_return_proxy():
         strat.run(pmd, window)
 
 
+@pytest.mark.requirement("SP-055")
+@pytest.mark.parametrize("semantics", ["split_adjusted", "total_return_proxy"])
+def test_split_accounting_rejects_already_adjusted_prices(semantics):
+    days = (date(2025, 1, 2), date(2025, 1, 3))
+    md = _md("ETF", ((days[0], 100, 0, 1), (days[1], 100, 0, 4)), adjustment_semantics=semantics)
+    pmd = PortfolioMarketData("adjusted", {"ETF": md}, days, "syn", "UTC", "USD")
+    window = CommonEvaluationWindow(days[0], days[-1], {"ETF": date(2025, 1, 1)})
+    strategy = ps_mod.MultiAssetBuyAndHoldStrategy(initial_capital=1000, execution_config=ps_mod.ExecutionConfig(apply_splits=True))
+    with pytest.raises(ContractValidationError, match="split"):
+        strategy.run(pmd, window)
+
+
 @pytest.mark.requirement("SP-056")
 def test_differentiated_sell_tax_and_per_instrument_costs():
     mod = _require_regime_strategy()
