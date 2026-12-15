@@ -1612,6 +1612,11 @@ class RegimeAllocationStrategy:
                     for inst in instruments
                 )
                 reason_code = f"regime:{reg_obs.regime_id}:transition"
+                if not needs_rebalance:
+                    pending_targets = None
+                    pending_decision_date = None
+                    pending_reason = ""
+                    active_target_weights = dict(target_weights)
             elif cash_deployed and any(w > 1e-9 for w in target_weights.values()):
                 needs_rebalance = True
                 reason_code = f"regime:{reg_obs.regime_id}:cash_inflow"
