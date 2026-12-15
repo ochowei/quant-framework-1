@@ -1127,6 +1127,13 @@ def test_calendar_identity_changes_parameter_hash():
     assert a != b
 
 
+@pytest.mark.requirement("SP-058")
+def test_regime_cli_accepts_exchange_timezone():
+    from selective_prediction.cli import parser
+    args = parser().parse_args(["regime-allocation", "--output", "unused", "--timezone", "Asia/Taipei"])
+    assert args.timezone == "Asia/Taipei"
+
+
 @pytest.mark.requirement("SP-057")
 def test_r02b_period_evaluation_flat_oos_dca_and_rebased_mdd():
     """R02-B Criteria 1, 2, 3: Flat OOS zero return, OOS-only DCA zero TWR, and rebased OOS MDD."""
