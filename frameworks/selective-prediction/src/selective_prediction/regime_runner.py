@@ -17,6 +17,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .contracts import ContractValidationError, MarketData
+from .baseline import _sessions
 from .data import SnapshotDataInput
 from .portfolio_contracts import (
     CommonEvaluationWindow,
@@ -246,6 +247,9 @@ def run_regime_allocation_study(
     command: Sequence[str] | None = None,
     signal_split_mode: str = "legacy",
     adjustment_semantics: str | None = None,
+    calendar: Path | None = None,
+    calendar_sha256: str | None = None,
+    calendar_mode: str | None = None,
 ) -> dict[str, Any]:
     """Run 3-way comparison: base B&H, leveraged B&H, and 3-state regime with verifiable freeze."""
     if start > end:
@@ -506,20 +510,37 @@ def run_regime_allocation_study(
             else "research_input_availability_incomplete"
         )
 
-    # Common trading calendar over [sim_start, end] from intersection of traded assets
     sim_start = research_start if research_start is not None else start
     state_continuity = (
         "continuous_carryover"
         if research_start is not None
         else "warmup_only_fresh_capital"
     )
-    traded_dates = set.intersection(
-        *(
-            {obs.session_date for obs in assets[inst].observations}
-            for inst in (base_instrument, leveraged_instrument)
-        )
-    )
-    calendar = tuple(sorted(d for d in traded_dates if sim_start <= d <= end))
+    if calendar is not None:
+        if calendar_mode not in (None, "explicit") or calendar_sha256 is None:
+            raise ContractValidationError("explicit calendar requires its SHA-256")
+        raw_calendar = calendar.read_bytes()
+        digest = hashlib.sha256(raw_calendar).hexdigest()
+        if digest != calendar_sha256:
+            raise ContractValidationError("calendar SHA-256 mismatch")
+        document = json.loads(raw_calendar)
+        sessions, coverage_start, coverage_end = _sessions(document)
+        if not isinstance(document.get("source"), str) or not document["source"].strip():
+            raise ContractValidationError("calendar source is required")
+        if document.get("timezone") != timezone:
+            raise ContractValidationError("calendar timezone mismatch")
+        if not coverage_start <= sim_start <= end <= coverage_end:
+            raise ContractValidationError("requested dates outside calendar coverage")
+        calendar_info = {"id": document["id"], "version": document["version"], "source": document["source"], "timezone": timezone, "coverage_start": str(coverage_start), "coverage_end": str(coverage_end), "sha256": digest, "mode": "explicit"}
+        calendar_id = document["id"]
+        calendar = tuple(d for d in sessions if sim_start <= d <= end)
+    elif calendar_mode == "observed_union" and calendar_sha256 is None:
+        observed = {obs.session_date for series in assets.values() for obs in series.observations}
+        calendar = tuple(sorted(d for d in observed if sim_start <= d <= end))
+        calendar_info = {"id": "observed-union", "version": "unversioned", "source": "instrument observations", "timezone": timezone, "coverage_start": str(sim_start), "coverage_end": str(end), "sha256": None, "mode": "observed_union", "limitation": "exploratory union cannot prove complete market sessions"}
+        calendar_id = "observed-union"
+    else:
+        raise ContractValidationError("supply an explicit calendar or select observed_union for exploration")
     if not calendar:
         raise ContractValidationError(
             "no common trading sessions fall within [start, end]"
@@ -807,6 +828,7 @@ def run_regime_allocation_study(
         "apply_splits": apply_splits,
         "signal_split_mode": signal_split_mode,
         "signal_action_availability": "session_assumed_unverified" if signal_split_mode == "raw_split_aware" else "unverified",
+        "calendar": calendar_info,
         "provenance": {
             inst: {
                 "snapshot_id": md.snapshot_id,
@@ -876,6 +898,9 @@ def run_from_cli_args(
         apply_splits=args.apply_splits,
         signal_split_mode=args.signal_split_mode,
         adjustment_semantics=args.adjustment_semantics,
+        calendar=args.calendar,
+        calendar_sha256=args.calendar_sha256,
+        calendar_mode=args.calendar_mode,
         currency=args.currency,
         risk_free_rate=args.risk_free_rate,
         dataset_id=args.dataset_id or "market-data-daily",

@@ -41,6 +41,7 @@ def parser():
     cli.add_argument("--dataset-id")
     cli.add_argument("--calendar", type=Path)
     cli.add_argument("--calendar-sha256")
+    cli.add_argument("--calendar-mode", choices=["explicit", "observed_union"])
     cli.add_argument("--price-unit")
     cli.add_argument("--adjustment-semantics")
     cli.add_argument("--signal-split-mode", choices=["legacy", "raw_split_aware"], default="legacy")
