@@ -529,8 +529,7 @@ class MultiAssetBuyAndHoldStrategy:
         cumulative_invested = self.initial_capital
         positions: dict[str, _OpenPosition] = {}
         entered: set[str] = set()
-        pending_cash_deploy = False
-        pending_decision_date: date | None = None
+        pending_contributions: dict[str, list[tuple[date, float]]] = {inst: [] for inst in instruments}
         decisions: list[PortfolioDecision] = []
         trades: list[PortfolioTrade] = []
         snapshots: list[PortfolioSnapshot] = []
@@ -617,22 +616,16 @@ class MultiAssetBuyAndHoldStrategy:
                 session_cost += fee + tax + slip
 
             # Invest scheduled cash inflows / reinvested dividends on the next tradable session.
-            if (
-                pending_cash_deploy
-                and cash > 1e-9
-                and pending_decision_date is not None
-            ):
-                invested_any = False
-                cash_pool = cash
+            if cash > 1e-9:
                 for inst in instruments:
-                    weight = target_weights[inst]
-                    if weight <= 0:
-                        continue
                     state = session.assets[inst]
                     if not state.tradable or state.execution_price is None:
                         continue
+                    if not pending_contributions[inst]:
+                        continue
+                    pending_decision_date, pending_budget = pending_contributions[inst][0]
                     cost_cfg = exec_cfg.cost_for(inst)
-                    budget = min(cash_pool * weight, cash)
+                    budget = min(pending_budget, cash)
                     notional = cost_cfg.max_affordable_buy_notional(budget)
                     if notional <= 1e-9:
                         continue
@@ -678,10 +671,11 @@ class MultiAssetBuyAndHoldStrategy:
                     )
                     session_turnover_notional += notional
                     session_cost += fee + tax + slip
-                    invested_any = True
-                if invested_any:
-                    pending_cash_deploy = False
-                    pending_decision_date = None
+                    remaining = pending_budget - (notional + fee + tax + slip)
+                    if remaining <= 1e-7:
+                        pending_contributions[inst].pop(0)
+                    else:
+                        pending_contributions[inst][0] = (pending_decision_date, remaining)
 
             if session_idx > 0:
                 for inst, pos in positions.items():
@@ -729,8 +723,10 @@ class MultiAssetBuyAndHoldStrategy:
                     or self.cash_flow_schedule.invest_on_contribution
                 )
             ) or (session_div > 0.0 and exec_cfg.dividend_mode == "reinvest"):
-                pending_cash_deploy = True
-                pending_decision_date = day
+                deploy_amount = (session_cf if self.cash_flow_schedule is None or self.cash_flow_schedule.invest_on_contribution else 0.0) + (session_div if exec_cfg.dividend_mode == "reinvest" else 0.0)
+                for inst, weight in target_weights.items():
+                    if weight > 0:
+                        pending_contributions[inst].append((day, deploy_amount * weight))
 
             decisions.append(
                 PortfolioDecision(
