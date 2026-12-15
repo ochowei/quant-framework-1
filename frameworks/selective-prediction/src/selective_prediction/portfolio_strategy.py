@@ -1507,14 +1507,14 @@ class RegimeAllocationStrategy:
                         for _ in range(60):
                             candidate = (low + high) / 2
                             fee_candidate, tax_candidate, slip_candidate = cost_cfg.compute_trade_costs(candidate, "buy")
-                            if gross_before + candidate <= gross_limit * (eq_before - fee_candidate - tax_candidate - slip_candidate) + 1e-9:
+                            if gross_before + candidate <= gross_limit * (eq_before - fee_candidate - tax_candidate - slip_candidate):
                                 low = candidate
                             else:
                                 high = candidate
                         if low + 1e-7 < buy_notional:
                             deferred = True
                         buy_notional = low
-                        if buy_notional <= 1e-9:
+                        if buy_notional <= 1e-7:
                             continue
                         fee, tax, slip = cost_cfg.compute_trade_costs(
                             buy_notional, "buy"
