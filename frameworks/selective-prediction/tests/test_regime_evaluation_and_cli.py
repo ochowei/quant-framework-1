@@ -1116,6 +1116,15 @@ def test_runner_calendar_preserves_session_missing_from_both_instruments(tmp_pat
         assert [r["session"] for r in csv.DictReader(f)] == ["2025-01-02", "2025-01-03", "2025-01-06"]
 
 
+@pytest.mark.requirement("SP-058")
+def test_calendar_identity_changes_parameter_hash():
+    runner = _regime_runner()
+    params = dict(signal_instrument="S", base_instrument="B", leveraged_instrument="L", sma_windows=(2, 3), buffer_pct=.02, regime_weights={"all_above": {"L": 1}}, initial_capital=1000, contribution_amount=0, contribution_day=1, non_trading_day_rule="next_trading_day", buy_fee_bps=0, sell_fee_bps=0, min_fee=0, sell_tax_bps=0, slippage_bps=0, dividend_mode="none", apply_splits=False, price_column="Close", execution_price_column="Open")
+    a = runner.compute_regime_parameter_hash(**params, calendar_mode="explicit", calendar_sha256="a" * 64)
+    b = runner.compute_regime_parameter_hash(**params, calendar_mode="explicit", calendar_sha256="b" * 64)
+    assert a != b
+
+
 @pytest.mark.requirement("SP-057")
 def test_r02b_period_evaluation_flat_oos_dca_and_rebased_mdd():
     """R02-B Criteria 1, 2, 3: Flat OOS zero return, OOS-only DCA zero TWR, and rebased OOS MDD."""
