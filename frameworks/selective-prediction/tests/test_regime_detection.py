@@ -181,6 +181,27 @@ def test_action_without_price_cannot_be_represented_as_market_observation():
         MarketObservation(session_date=date(2025, 1, 3), price=None, split_ratio=4)
 
 
+@pytest.mark.requirement("SP-027", "SP-053")
+def test_split_event_known_to_be_late_is_not_used_on_its_effective_date():
+    mod = _regime_module()
+    md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5])
+    split = replace(
+        md.observations[-1],
+        split_ratio=4,
+        available_at=md.observations[-1].session_date + timedelta(days=1),
+    )
+    md = replace(md, observations=md.observations[:-1] + (split,))
+    detector = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig(
+            "SIGNAL_ETF",
+            (mod.SmaBandRule("sma3", 3, 0.02),),
+            split_mode="raw_split_aware",
+        )
+    )
+    with pytest.raises(ContractValidationError, match="availability"):
+        detector.detect(md)
+
+
 @scenario(
     FEATURE,
     "Detect three-state market regimes using two configurable SMAs and a 2% hysteresis buffer band",
