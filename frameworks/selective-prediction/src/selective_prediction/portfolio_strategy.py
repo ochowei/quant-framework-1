@@ -1616,7 +1616,6 @@ class RegimeAllocationStrategy:
                 needs_rebalance = True
                 reason_code = f"regime:{reg_obs.regime_id}:cash_inflow"
             elif deferred:
-                needs_rebalance = True
                 reason_code = f"regime:{reg_obs.regime_id}:deferred_retry"
 
             if needs_rebalance:
