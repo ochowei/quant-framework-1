@@ -759,8 +759,11 @@ def run_regime_allocation_study(
 
     output_dir.mkdir(parents=True, exist_ok=False)
     for name, res in results.items():
+        curve = evaluator.equity_curve(res)
+        for row, snapshot in zip(curve, res.snapshots, strict=True):
+            row["valuation"] = json.dumps((snapshot.diagnostics or {}).get("valuation", {}), sort_keys=True)
         _write_equity_csv(
-            output_dir / f"{name}_equity.csv", evaluator.equity_curve(res)
+            output_dir / f"{name}_equity.csv", curve
         )
         _write_trades_csv(output_dir / f"{name}_trades.csv", res)
 
