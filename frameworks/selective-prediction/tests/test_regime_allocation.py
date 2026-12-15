@@ -784,6 +784,30 @@ def test_accounting_rejects_action_observation_available_after_session(strategy_
         strategy.run(pmd, window)
 
 
+@pytest.mark.requirement("SP-055")
+def test_future_late_action_does_not_change_prior_accounting():
+    from dataclasses import replace
+
+    days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6))
+    raw = _md("ETF", tuple((d, 100, 0, 1) for d in days))
+    future = replace(
+        raw.observations[-1], price=25, split_ratio=4, available_at=date(2025, 1, 7)
+    )
+    changed = replace(raw, observations=raw.observations[:-1] + (future,))
+    window = CommonEvaluationWindow(days[0], days[1], {"ETF": date(2025, 1, 1)})
+    strategy = ps_mod.MultiAssetBuyAndHoldStrategy(
+        initial_capital=1000, execution_config=ps_mod.ExecutionConfig(apply_splits=True)
+    )
+
+    def run(md):
+        return strategy.run(
+            PortfolioMarketData("future", {"ETF": md}, days, "syn", "UTC", "USD"),
+            window,
+        )
+
+    assert run(raw).snapshots == run(changed).snapshots
+
+
 @pytest.mark.requirement("SP-056")
 def test_differentiated_sell_tax_and_per_instrument_costs():
     mod = _require_regime_strategy()
