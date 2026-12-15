@@ -121,6 +121,7 @@ def compute_regime_parameter_hash(
     adjustment_semantics: str | None = None,
     calendar_mode: str | None = None,
     calendar_sha256: str | None = None,
+    timezone: str = "America/New_York",
 ) -> str:
     """Compute canonical SHA-256 digest of all regime-allocation strategy parameters."""
     payload = {
@@ -156,6 +157,7 @@ def compute_regime_parameter_hash(
     if calendar_mode is not None:
         payload["calendar_mode"] = calendar_mode
         payload["calendar_sha256"] = calendar_sha256
+        payload["timezone"] = timezone
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -308,6 +310,7 @@ def run_regime_allocation_study(
         adjustment_semantics=adjustment_semantics,
         calendar_mode="explicit" if calendar is not None else calendar_mode,
         calendar_sha256=calendar_sha256,
+        timezone=timezone,
     )
 
     try:
