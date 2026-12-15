@@ -207,6 +207,19 @@ class MarketRegimeDetector:
         for day in all_dates:
             obs = obs_by_date.get(day)
             in_target = day in target_set
+            if obs is not None and self.config.split_mode == "raw_split_aware":
+                # A timestamp cannot be compared without an intraday cutoff and
+                # exchange timezone. A later date is definitely unavailable.
+                if isinstance(obs.available_at, datetime):
+                    raise ContractValidationError(
+                        "signal observation availability needs an explicit decision cutoff"
+                    )
+                if obs.available_at is not None and obs.available_at > day:
+                    if obs.split_ratio != 1.0:
+                        raise ContractValidationError(
+                            "split observation availability follows its effective session"
+                        )
+                    obs = None
             if obs is None:
                 if in_target and self.config.missing_data_policy == "reject":
                     raise ContractValidationError(
@@ -234,15 +247,6 @@ class MarketRegimeDetector:
 
             price = obs.price
             if self.config.split_mode == "raw_split_aware" and obs.split_ratio != 1.0:
-                # This detector has no intraday decision cutoff or timezone.
-                # Explicit timestamps cannot be compared safely, and a later
-                # date is known not to be available for this session.
-                if isinstance(obs.available_at, datetime) or (
-                    obs.available_at is not None and obs.available_at > day
-                ):
-                    raise ContractValidationError(
-                        "split observation availability cannot be established at the decision cutoff"
-                    )
                 for rule in self.config.rules:
                     buffers[rule.name] = deque(
                         (value / obs.split_ratio for value in buffers[rule.name]),
