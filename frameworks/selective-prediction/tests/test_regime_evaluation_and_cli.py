@@ -581,7 +581,7 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
         )
 
     # 2. Valid freeze record
-    param_hash = runner.compute_regime_parameter_hash(
+    param_hash = runner.compute_regime_parameter_hash(calendar_mode="observed_union", 
         signal_instrument="SPY",
         base_instrument="SPY",
         leveraged_instrument="SSO",
@@ -683,7 +683,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
         "initial_capital": 10000.0,
         "contribution_amount": 1000.0,
     }
-    param_hash = runner.compute_regime_parameter_hash(
+    param_hash = runner.compute_regime_parameter_hash(calendar_mode="observed_union", 
         signal_instrument="SPY",
         base_instrument="SPY",
         leveraged_instrument="SSO",
@@ -889,7 +889,7 @@ def test_continuous_carryover_research_and_oos_bdd(tmp_path):
 )
 def carryover_oos_args(tmp_path):
     runner = _regime_runner()
-    param_hash = runner.compute_regime_parameter_hash(
+    param_hash = runner.compute_regime_parameter_hash(calendar_mode="observed_union", 
         signal_instrument="SPY",
         base_instrument="SPY",
         leveraged_instrument="SSO",
@@ -1658,7 +1658,7 @@ def test_r02a_research_availability_cutoff(
         "partial_above": {"BASE": 1.0},
         "all_below": {},
     }
-    parameter_hash = runner.compute_regime_parameter_hash(
+    parameter_hash = runner.compute_regime_parameter_hash(calendar_mode="observed_union", 
         signal_instrument="BASE",
         base_instrument="BASE",
         leveraged_instrument="LEV",
