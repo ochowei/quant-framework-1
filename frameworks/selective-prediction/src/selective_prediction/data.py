@@ -131,6 +131,7 @@ class SnapshotDataInput:
         price_unit: str | None = None,
         adjustment_semantics: str | None = None,
         require_split_actions: bool = False,
+        require_dividend_actions: bool = False,
     ):
         close, provenance = load_prices(
             reference, self.manifest_path, price_field, member
@@ -162,6 +163,8 @@ class SnapshotDataInput:
         raw_frame = pd.read_csv(reference, dtype={"Date": str})
         if require_split_actions and "Stock Splits" not in raw_frame.columns:
             raise ValueError("Stock Splits column required for split-aware signals")
+        if require_dividend_actions and "Dividends" not in raw_frame.columns:
+            raise ValueError("Dividends column required for dividend accounting")
         div_col = (
             pd.to_numeric(raw_frame["Dividends"], errors="raise").to_numpy(dtype=float)
             if "Dividends" in raw_frame.columns

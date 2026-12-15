@@ -441,8 +441,8 @@ def run_regime_allocation_study(
             include_actions=include_actions,
             price_unit=currency,
             adjustment_semantics=adj_sem,
-            require_split_actions=signal_split_mode == "raw_split_aware"
-            and inst == signal_instrument,
+            require_split_actions=apply_splits or (signal_split_mode == "raw_split_aware" and inst == signal_instrument),
+            require_dividend_actions=dividend_mode != "none",
         )
         if execution_price_column:
             exec_assets[inst] = loader.load(
