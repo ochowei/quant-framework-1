@@ -76,7 +76,9 @@ def check_split_result(split_result):
 
 
 @pytest.mark.requirement("SP-053")
-def test_split_mode_rejects_unknown_or_adjusted_semantics_and_future_is_causal(split_series):
+def test_split_mode_rejects_unknown_or_adjusted_semantics_and_future_is_causal():
+    split_series = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5])
+    split_series = replace(split_series, observations=split_series.observations[:-1] + (replace(split_series.observations[-1], split_ratio=4),))
     mod = _regime_module()
     cfg = mod.RegimeDetectorConfig(signal_instrument="SIGNAL_ETF", rules=(mod.SmaBandRule("sma3", 3, 0.02),), split_mode="raw_split_aware")
     detector = mod.MarketRegimeDetector(cfg)
