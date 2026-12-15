@@ -749,6 +749,41 @@ def test_corporate_action_accounting_rejects_unknown_price_semantics():
         strategy.run(pmd, window)
 
 
+@pytest.mark.requirement("SP-027", "SP-055")
+@pytest.mark.parametrize("strategy_kind", ["buy_hold", "regime"])
+def test_accounting_rejects_action_observation_available_after_session(strategy_kind):
+    from dataclasses import replace
+
+    days = (date(2025, 1, 2), date(2025, 1, 3))
+    md = _md("ETF", ((days[0], 100, 0, 1), (days[1], 25, 0.2, 4)))
+    md = replace(
+        md,
+        observations=(
+            md.observations[0],
+            replace(md.observations[1], available_at=date(2025, 1, 6)),
+        ),
+    )
+    pmd = PortfolioMarketData("late-action", {"ETF": md}, days, "syn", "UTC", "USD")
+    window = CommonEvaluationWindow(days[0], days[-1], {"ETF": date(2025, 1, 1)})
+    execution = ps_mod.ExecutionConfig(apply_splits=True, dividend_mode="cash")
+    if strategy_kind == "buy_hold":
+        strategy = ps_mod.MultiAssetBuyAndHoldStrategy(
+            initial_capital=1000, execution_config=execution
+        )
+    else:
+        allocation = ps_mod.RegimeAllocationConfig(
+            detector_config=RegimeDetectorConfig("ETF", (SmaBandRule("sma1", 1),)),
+            regime_weights={"warmup": {}},
+        )
+        strategy = ps_mod.RegimeAllocationStrategy(
+            initial_capital=1000,
+            execution_config=execution,
+            allocation_config=allocation,
+        )
+    with pytest.raises(ContractValidationError, match="availability"):
+        strategy.run(pmd, window)
+
+
 @pytest.mark.requirement("SP-056")
 def test_differentiated_sell_tax_and_per_instrument_costs():
     mod = _require_regime_strategy()
