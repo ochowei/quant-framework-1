@@ -101,6 +101,23 @@ def test_confirmed_suspension_requires_source_and_differs_from_unknown_gap():
     assert not states[1].assets["A"].tradable and not states[2].assets["A"].tradable
 
 
+@pytest.mark.requirement("SP-027", "SP-048", "SP-051")
+def test_known_late_observation_cannot_be_execution_or_valuation_price():
+    from dataclasses import replace
+
+    mod = _portfolio_contracts()
+    days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6))
+    md = _series("A", ((days[0], 100), (days[1], 200), (days[2], 110)))
+    late = replace(md.observations[1], available_at=days[2])
+    md = replace(md, observations=(md.observations[0], late, md.observations[2]))
+    pmd = mod.PortfolioMarketData("late", {"A": md}, days, "market", "UTC", "USD")
+    window = mod.CommonEvaluationWindow(days[0], days[-1], {"A": date(2025, 1, 1)})
+    state = mod.align_portfolio_sessions(pmd, window)[1].assets["A"]
+    assert state.tradable is False and state.execution_price is None
+    assert state.valuation_price == 100 and state.valuation_stale is True
+    assert state.valuation_date == days[0]
+
+
 @scenario(
     FEATURE,
     "Multi-asset alignment distinguishes missing sessions and ignores future perturbations",
