@@ -322,7 +322,6 @@ def run_regime_allocation_study(
         loaded_freeze = freeze_record
 
     frozen_dt: datetime | None = None
-    research_cutoff_boundary: datetime | None = None
     oos_start_boundary: datetime | None = None
     if loaded_freeze is not None:
         if research_start is None or research_end is None:
@@ -342,17 +341,9 @@ def run_regime_allocation_study(
                 f"got {param_hash}"
             )
         frozen_dt = loaded_freeze.parsed_frozen_at()
-        research_cutoff_boundary = datetime(
-            research_end.year, research_end.month, research_end.day, 0, 0, 0, tzinfo=tz
-        )
         oos_start_boundary = datetime(
             start.year, start.month, start.day, 0, 0, 0, tzinfo=tz
         )
-        if frozen_dt < research_cutoff_boundary:
-            raise ContractValidationError(
-                f"frozen_at {loaded_freeze.frozen_at} precedes research data cutoff "
-                f"boundary {research_cutoff_boundary.isoformat()}"
-            )
         if frozen_dt >= oos_start_boundary:
             raise ContractValidationError(
                 f"frozen_at {loaded_freeze.frozen_at} must strictly precede "
@@ -364,7 +355,7 @@ def run_regime_allocation_study(
         freeze_verification: dict[str, Any] = {
             "record_provided": True,
             "parameter_consistency": "consistent",
-            "temporal_consistency": "consistent",
+            "temporal_consistency": "unverified",
             "prior_freeze_verification": "unverified",
             "independent_evidence_verified": False,
             "reason": "no_independent_timestamp_evidence_verifier",
@@ -375,7 +366,7 @@ def run_regime_allocation_study(
             "freeze_source": loaded_freeze.freeze_source,
             "research_start": loaded_freeze.research_start.isoformat(),
             "research_end": loaded_freeze.research_end.isoformat(),
-            "research_cutoff_boundary": research_cutoff_boundary.isoformat(),
+            "research_cutoff_boundary": None,
             "oos_start_boundary": oos_start_boundary.isoformat(),
             "evidence_note": (
                 "Self-declared frozen_at and freeze_source are consistency metadata only "
@@ -440,25 +431,75 @@ def run_regime_allocation_study(
         loaded_freeze is not None
         and frozen_dt is not None
         and research_end is not None
-        and research_cutoff_boundary is not None
     ):
-        for asset_md in assets.values():
+        # Availability evidence must cover all research inputs, not just signal
+        # prices. A session date alone does not prove when a price was available.
+        latest_known: datetime | None = None
+        latest_session: date | None = None
+        complete = True
+        for asset_md in (*assets.values(), *exec_assets.values()):
             for obs in asset_md.observations:
+                if obs.session_date > research_end:
+                    continue
+                if latest_session is None or obs.session_date > latest_session:
+                    latest_session = obs.session_date
+                available_at = obs.available_at
                 if (
-                    obs.session_date <= research_end
-                    and obs.available_at is not None
-                    and obs.available_at.tzinfo is not None
+                    not isinstance(available_at, datetime)
+                    or available_at.tzinfo is None
+                    or available_at.utcoffset() is None
                 ):
-                    avail_local = obs.available_at.astimezone(tz)
-                    research_cutoff_boundary = max(
-                        research_cutoff_boundary, avail_local
-                    )
-        if frozen_dt < research_cutoff_boundary:
+                    complete = False
+                    continue
+                available_local = available_at.astimezone(tz)
+                if latest_known is None or available_local > latest_known:
+                    latest_known = available_local
+
+        # A known timestamp is a necessary lower bound even with partial evidence.
+        if latest_known is not None and frozen_dt < latest_known:
             raise ContractValidationError(
                 f"frozen_at {loaded_freeze.frozen_at} precedes research data availability "
-                f"cutoff {research_cutoff_boundary.isoformat()}"
+                f"cutoff {latest_known.isoformat()}"
             )
-        freeze_basis["research_cutoff_boundary"] = research_cutoff_boundary.isoformat()
+
+        availability_complete = complete and latest_known is not None
+        date_floor = (
+            datetime(
+                latest_session.year,
+                latest_session.month,
+                latest_session.day,
+                tzinfo=tz,
+            )
+            if latest_session is not None
+            else None
+        )
+        if (
+            not availability_complete
+            and date_floor is not None
+            and frozen_dt < date_floor
+        ):
+            raise ContractValidationError(
+                f"frozen_at {loaded_freeze.frozen_at} precedes the latest research "
+                f"session date boundary {date_floor.isoformat()}"
+            )
+
+        freeze_basis["research_session_date_boundary"] = (
+            date_floor.isoformat() if date_floor is not None else None
+        )
+        freeze_basis["latest_known_available_at"] = (
+            latest_known.isoformat() if latest_known is not None else None
+        )
+        freeze_basis["research_cutoff_boundary"] = (
+            latest_known.isoformat() if availability_complete else None
+        )
+        freeze_verification["temporal_consistency"] = (
+            "consistent" if availability_complete else "unverified"
+        )
+        freeze_verification["temporal_consistency_reason"] = (
+            "research_input_availability_consistent"
+            if availability_complete
+            else "research_input_availability_incomplete"
+        )
 
     # Common trading calendar over [sim_start, end] from intersection of traded assets
     sim_start = research_start if research_start is not None else start
