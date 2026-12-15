@@ -1047,6 +1047,28 @@ def _write_verified_csv_snapshot(
     return csv_path, manifest_path
 
 
+@pytest.mark.requirement("SP-058")
+def test_split_signal_configuration_is_recorded_independently_of_portfolio_splits(tmp_path):
+    runner = _regime_runner()
+    rows = [(f"2025-01-0{i}", float(100 + i), float(100 + i)) for i in range(1, 7)]
+    base, manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
+    lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    out = tmp_path / "result"
+    runner.run_regime_allocation_study(
+        signal_prices=base, signal_manifest=manifest, signal_instrument="BASE",
+        base_prices=base, base_manifest=manifest, base_instrument="BASE",
+        leveraged_prices=lev, leveraged_manifest=lev_manifest, leveraged_instrument="LEV",
+        start=date(2025, 1, 1), end=date(2025, 1, 6), output_dir=out,
+        sma_windows=(2, 3), signal_split_mode="raw_split_aware",
+        adjustment_semantics="unadjusted_close", apply_splits=False,
+    )
+    run = json.loads((out / "run.json").read_text())
+    assert run["signal_split_mode"] == "raw_split_aware"
+    assert run["signal_action_availability"] == "session_assumed_unverified"
+    assert run["provenance"]["BASE"]["adjustment_semantics"] == "unadjusted_close"
+    assert run["apply_splits"] is False
+
+
 @pytest.mark.requirement("SP-057")
 def test_r02b_period_evaluation_flat_oos_dca_and_rebased_mdd():
     """R02-B Criteria 1, 2, 3: Flat OOS zero return, OOS-only DCA zero TWR, and rebased OOS MDD."""
