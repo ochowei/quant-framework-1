@@ -146,6 +146,41 @@ def test_multiple_splits_warmup_missing_and_real_downturn():
     assert result[5].regime_id == "all_below"
 
 
+@pytest.mark.requirement("SP-053")
+def test_reverse_split_preserves_signal_and_adjusted_prices_are_not_retransformed():
+    mod = _regime_module()
+    raw = _make_md("SIGNAL_ETF", [100, 110, 110, 220, 180])
+    raw = replace(
+        raw,
+        observations=raw.observations[:3]
+        + (replace(raw.observations[3], split_ratio=0.5), raw.observations[4]),
+    )
+    adjusted = replace(
+        raw,
+        adjustment_semantics="split_adjusted",
+        observations=tuple(
+            replace(o, price=o.price * 2 if i < 3 else o.price)
+            for i, o in enumerate(raw.observations)
+        ),
+    )
+    rule = (mod.SmaBandRule("sma3", 3, 0.02),)
+    causal = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig("SIGNAL_ETF", rule, split_mode="raw_split_aware")
+    ).detect(raw)
+    preadjusted = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig("SIGNAL_ETF", rule)
+    ).detect(adjusted)
+    assert causal[3].rule_states["sma3"].sma == pytest.approx(220)
+    assert causal[3].regime_id == preadjusted[3].regime_id == "all_above"
+    assert causal[4].regime_id == preadjusted[4].regime_id == "all_below"
+
+
+@pytest.mark.requirement("SP-027", "SP-053", "SP-055")
+def test_action_without_price_cannot_be_represented_as_market_observation():
+    with pytest.raises(ContractValidationError):
+        MarketObservation(session_date=date(2025, 1, 3), price=None, split_ratio=4)
+
+
 @scenario(
     FEATURE,
     "Detect three-state market regimes using two configurable SMAs and a 2% hysteresis buffer band",
