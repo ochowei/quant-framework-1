@@ -75,6 +75,19 @@ def test_new_regime_cancels_pending_exit_before_resumption():
     assert result.snapshots[-1].positions["ETF"].quantity == pytest.approx(10)
 
 
+@pytest.mark.requirement("SP-054")
+def test_unavailable_sale_does_not_allow_gross_exposure_above_limit():
+    pmd, window, _, days = deferred_context()
+    from dataclasses import replace
+    other = _md("OTHER", tuple((d, 100, 0, 1) for d in days))
+    pmd = replace(pmd, assets={**pmd.assets, "OTHER": other})
+    window = replace(window, training_cutoffs={**window.training_cutoffs, "OTHER": date(2025, 1, 1)})
+    cfg = ps_mod.RegimeAllocationConfig(detector_config=RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),)), regime_weights={"all_above": {"ETF": .7}, "all_below": {"OTHER": .7}, "warmup": {}}, max_gross_exposure=.7)
+    result = ps_mod.RegimeAllocationStrategy(initial_capital=1000, allocation_config=cfg).run(pmd, window)
+    assert all(s.gross_exposure <= .7 + 1e-9 for s in result.snapshots)
+    assert not [t for t in result.trades if t.instrument == "OTHER" and t.execution_date in days[4:6]]
+
+
 def _require_regime_strategy():
     for attr in (
         "InstrumentCostConfig",
