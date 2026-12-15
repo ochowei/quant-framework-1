@@ -1811,6 +1811,7 @@ def test_r02a_research_availability_cutoff(
     }
     parameter_hash = runner.compute_regime_parameter_hash(
         calendar_mode="observed_union",
+        timezone="UTC",
         signal_instrument="BASE",
         base_instrument="BASE",
         leveraged_instrument="LEV",
