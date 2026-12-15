@@ -55,20 +55,33 @@ def test_split_aware_regime_scenario():
     pass
 
 
-@given("a raw signal series with a four-for-one split at an unchanged economic price", target_fixture="split_series")
+@given(
+    "a raw signal series with a four-for-one split at an unchanged economic price",
+    target_fixture="split_series",
+)
 def split_series():
     md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5])
-    return replace(md, observations=md.observations[:-1] + (replace(md.observations[-1], split_ratio=4),))
+    return replace(
+        md,
+        observations=md.observations[:-1]
+        + (replace(md.observations[-1], split_ratio=4),),
+    )
 
 
 @when("split-aware regime detection runs on the series", target_fixture="split_result")
 def run_split_detector(split_series):
     mod = _regime_module()
-    cfg = mod.RegimeDetectorConfig(signal_instrument="SIGNAL_ETF", rules=(mod.SmaBandRule("sma3", 3, 0.02),), split_mode="raw_split_aware")
+    cfg = mod.RegimeDetectorConfig(
+        signal_instrument="SIGNAL_ETF",
+        rules=(mod.SmaBandRule("sma3", 3, 0.02),),
+        split_mode="raw_split_aware",
+    )
     return mod.MarketRegimeDetector(cfg).detect(split_series)
 
 
-@then("the split session retains the preceding regime without a false break below its SMA")
+@then(
+    "the split session retains the preceding regime without a false break below its SMA"
+)
 def check_split_result(split_result):
     assert split_result[-2].regime_id == "all_above"
     assert split_result[-1].regime_id == "all_above"
@@ -78,15 +91,27 @@ def check_split_result(split_result):
 @pytest.mark.requirement("SP-053")
 def test_split_mode_rejects_unknown_or_adjusted_semantics_and_future_is_causal():
     split_series = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5])
-    split_series = replace(split_series, observations=split_series.observations[:-1] + (replace(split_series.observations[-1], split_ratio=4),))
+    split_series = replace(
+        split_series,
+        observations=split_series.observations[:-1]
+        + (replace(split_series.observations[-1], split_ratio=4),),
+    )
     mod = _regime_module()
-    cfg = mod.RegimeDetectorConfig(signal_instrument="SIGNAL_ETF", rules=(mod.SmaBandRule("sma3", 3, 0.02),), split_mode="raw_split_aware")
+    cfg = mod.RegimeDetectorConfig(
+        signal_instrument="SIGNAL_ETF",
+        rules=(mod.SmaBandRule("sma3", 3, 0.02),),
+        split_mode="raw_split_aware",
+    )
     detector = mod.MarketRegimeDetector(cfg)
     for semantics in (None, "split_adjusted", "total_return_proxy"):
         with pytest.raises(ContractValidationError):
             detector.detect(replace(split_series, adjustment_semantics=semantics))
     baseline = detector.detect(split_series)
-    changed = replace(split_series, observations=split_series.observations[:-1] + (replace(split_series.observations[-1], split_ratio=10, price=11),))
+    changed = replace(
+        split_series,
+        observations=split_series.observations[:-1]
+        + (replace(split_series.observations[-1], split_ratio=10, price=11),),
+    )
     assert detector.detect(changed)[:-1] == baseline[:-1]
 
 
@@ -95,9 +120,20 @@ def test_multiple_splits_warmup_missing_and_real_downturn():
     mod = _regime_module()
     md = _make_md("SIGNAL_ETF", [100, 55, 60, 15, 10])
     events = (1, 2, 1, 4, 1)
-    md = replace(md, observations=tuple(replace(o, split_ratio=s) for o, s in zip(md.observations, events, strict=True)))
-    detector = mod.MarketRegimeDetector(mod.RegimeDetectorConfig(
-        "SIGNAL_ETF", (mod.SmaBandRule("sma3", 3, .02),), split_mode="raw_split_aware"))
+    md = replace(
+        md,
+        observations=tuple(
+            replace(o, split_ratio=s)
+            for o, s in zip(md.observations, events, strict=True)
+        ),
+    )
+    detector = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig(
+            "SIGNAL_ETF",
+            (mod.SmaBandRule("sma3", 3, 0.02),),
+            split_mode="raw_split_aware",
+        )
+    )
     dates = tuple(o.session_date for o in md.observations)
     missing = dates[-1] + timedelta(days=1)
     result = detector.detect(md, sessions=dates + (missing,))

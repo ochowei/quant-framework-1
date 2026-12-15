@@ -55,7 +55,9 @@ def test_stale_valuation_is_distinct_from_missing_execution_price():
     days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6))
     close = _series("A", ((days[0], 100), (days[2], 110)))
     execution = _series("A", ((days[0], 100),))
-    pmd = mod.PortfolioMarketData("p", {"A": close}, days, "market", "UTC", "USD", {"A": execution})
+    pmd = mod.PortfolioMarketData(
+        "p", {"A": close}, days, "market", "UTC", "USD", {"A": execution}
+    )
     window = mod.CommonEvaluationWindow(days[0], days[-1], {"A": date(2025, 1, 1)})
     result = mod.align_portfolio_sessions(pmd, window)
     missing = result[1].assets["A"]
@@ -73,8 +75,25 @@ def test_confirmed_suspension_requires_source_and_differs_from_unknown_gap():
     days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6), date(2025, 1, 7))
     md = _series("A", ((days[0], 100), (days[3], 100)))
     with pytest.raises(ContractValidationError, match="source"):
-        mod.PortfolioMarketData("p", {"A": md}, days, "market", "UTC", "USD", confirmed_suspensions={"A": (days[1],)})
-    pmd = mod.PortfolioMarketData("p", {"A": md}, days, "market", "UTC", "USD", confirmed_suspensions={"A": (days[1],)}, suspension_source="exchange:notice-1")
+        mod.PortfolioMarketData(
+            "p",
+            {"A": md},
+            days,
+            "market",
+            "UTC",
+            "USD",
+            confirmed_suspensions={"A": (days[1],)},
+        )
+    pmd = mod.PortfolioMarketData(
+        "p",
+        {"A": md},
+        days,
+        "market",
+        "UTC",
+        "USD",
+        confirmed_suspensions={"A": (days[1],)},
+        suspension_source="exchange:notice-1",
+    )
     window = mod.CommonEvaluationWindow(days[0], days[-1], {"A": date(2025, 1, 1)})
     states = mod.align_portfolio_sessions(pmd, window)
     assert states[1].assets["A"].status == "suspended"

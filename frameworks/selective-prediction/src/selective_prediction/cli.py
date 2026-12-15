@@ -45,7 +45,9 @@ def parser():
     cli.add_argument("--timezone", default="America/New_York")
     cli.add_argument("--price-unit")
     cli.add_argument("--adjustment-semantics")
-    cli.add_argument("--signal-split-mode", choices=["legacy", "raw_split_aware"], default="legacy")
+    cli.add_argument(
+        "--signal-split-mode", choices=["legacy", "raw_split_aware"], default="legacy"
+    )
     cli.add_argument("--initial-capital", type=float, default=100000)
     cli.add_argument("--currency", default="USD")
     cli.add_argument("--fee-bps", type=float, default=0)

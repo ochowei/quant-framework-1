@@ -155,7 +155,9 @@ class MarketRegimeDetector:
             self.config.split_mode == "raw_split_aware"
             and market_data.adjustment_semantics != "unadjusted_close"
         ):
-            raise ContractValidationError("raw split-aware signals require declared unadjusted_close prices")
+            raise ContractValidationError(
+                "raw split-aware signals require declared unadjusted_close prices"
+            )
 
         obs_by_date: dict[date, MarketObservation] = {
             obs.session_date: obs for obs in market_data.observations

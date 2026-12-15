@@ -174,7 +174,9 @@ class SnapshotDataInput:
             if "Stock Splits" in raw_frame.columns
             else np.ones(len(raw_frame), dtype=float)
         )
-        if require_split_actions and (not np.isfinite(split_col).all() or (split_col < 0).any()):
+        if require_split_actions and (
+            not np.isfinite(split_col).all() or (split_col < 0).any()
+        ):
             raise ValueError("Stock Splits must contain finite nonnegative ratios")
         observations = tuple(
             MarketObservation(

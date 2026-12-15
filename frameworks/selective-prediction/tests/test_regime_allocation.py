@@ -24,21 +24,44 @@ from selective_prediction.regime import (
 FEATURE = "../features/regime-allocation.feature"
 
 
-@scenario(FEATURE, "A suspended holding defers a rotation without inventing sale proceeds")
+@scenario(
+    FEATURE, "A suspended holding defers a rotation without inventing sale proceeds"
+)
 @pytest.mark.requirement("SP-054")
 def test_deferred_rotation_scenario():
     pass
 
 
-@given("a regime rotation with a temporarily unavailable held instrument", target_fixture="deferred_context")
+@given(
+    "a regime rotation with a temporarily unavailable held instrument",
+    target_fixture="deferred_context",
+)
 def deferred_context():
     days = tuple(date(2025, 1, i) for i in range(2, 9))
-    signal = _md("SIG", tuple((d, p, 0, 1) for d, p in zip(days, (100, 110, 110, 90, 90, 90, 90), strict=True)))
+    signal = _md(
+        "SIG",
+        tuple(
+            (d, p, 0, 1)
+            for d, p in zip(days, (100, 110, 110, 90, 90, 90, 90), strict=True)
+        ),
+    )
     asset = _md("ETF", tuple((d, 100, 0, 1) for d in days if d not in days[4:6]))
-    pmd = PortfolioMarketData("defer", {"SIG": signal, "ETF": asset}, days, "calendar", "UTC", "USD")
-    window = CommonEvaluationWindow(days[0], days[-1], {"SIG": date(2025, 1, 1), "ETF": date(2025, 1, 1)})
-    config = ps_mod.RegimeAllocationConfig(detector_config=RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),)), regime_weights={"all_above": {"ETF": 1}, "all_below": {}, "warmup": {}})
-    return pmd, window, ps_mod.RegimeAllocationStrategy(initial_capital=1000, allocation_config=config), days
+    pmd = PortfolioMarketData(
+        "defer", {"SIG": signal, "ETF": asset}, days, "calendar", "UTC", "USD"
+    )
+    window = CommonEvaluationWindow(
+        days[0], days[-1], {"SIG": date(2025, 1, 1), "ETF": date(2025, 1, 1)}
+    )
+    config = ps_mod.RegimeAllocationConfig(
+        detector_config=RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),)),
+        regime_weights={"all_above": {"ETF": 1}, "all_below": {}, "warmup": {}},
+    )
+    return (
+        pmd,
+        window,
+        ps_mod.RegimeAllocationStrategy(initial_capital=1000, allocation_config=config),
+        days,
+    )
 
 
 @when("the rotation is simulated through resumption", target_fixture="deferred_result")
@@ -68,7 +91,11 @@ def test_new_regime_cancels_pending_exit_before_resumption():
     pmd, window, strategy, days = deferred_context()
     signal = pmd.assets["SIG"]
     from dataclasses import replace
-    obs = tuple(replace(o, price=120 if o.session_date >= days[4] else o.price) for o in signal.observations)
+
+    obs = tuple(
+        replace(o, price=120 if o.session_date >= days[4] else o.price)
+        for o in signal.observations
+    )
     pmd = replace(pmd, assets={**pmd.assets, "SIG": replace(signal, observations=obs)})
     result = strategy.run(pmd, window)
     assert not [t for t in result.trades if t.side == "sell"]
@@ -79,13 +106,30 @@ def test_new_regime_cancels_pending_exit_before_resumption():
 def test_unavailable_sale_does_not_allow_gross_exposure_above_limit():
     pmd, window, _, days = deferred_context()
     from dataclasses import replace
+
     other = _md("OTHER", tuple((d, 100, 0, 1) for d in days))
     pmd = replace(pmd, assets={**pmd.assets, "OTHER": other})
-    window = replace(window, training_cutoffs={**window.training_cutoffs, "OTHER": date(2025, 1, 1)})
-    cfg = ps_mod.RegimeAllocationConfig(detector_config=RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),)), regime_weights={"all_above": {"ETF": .7}, "all_below": {"OTHER": .7}, "warmup": {}}, max_gross_exposure=.7)
-    result = ps_mod.RegimeAllocationStrategy(initial_capital=1000, allocation_config=cfg).run(pmd, window)
-    assert all(s.gross_exposure <= .7 + 1e-9 for s in result.snapshots)
-    assert not [t for t in result.trades if t.instrument == "OTHER" and t.execution_date in days[4:6]]
+    window = replace(
+        window, training_cutoffs={**window.training_cutoffs, "OTHER": date(2025, 1, 1)}
+    )
+    cfg = ps_mod.RegimeAllocationConfig(
+        detector_config=RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),)),
+        regime_weights={
+            "all_above": {"ETF": 0.7},
+            "all_below": {"OTHER": 0.7},
+            "warmup": {},
+        },
+        max_gross_exposure=0.7,
+    )
+    result = ps_mod.RegimeAllocationStrategy(
+        initial_capital=1000, allocation_config=cfg
+    ).run(pmd, window)
+    assert all(s.gross_exposure <= 0.7 + 1e-9 for s in result.snapshots)
+    assert not [
+        t
+        for t in result.trades
+        if t.instrument == "OTHER" and t.execution_date in days[4:6]
+    ]
 
 
 @pytest.mark.requirement("SP-048", "SP-054")
@@ -93,7 +137,11 @@ def test_snapshot_marks_carried_valuation_as_stale():
     pmd, window, strategy, days = deferred_context()
     result = strategy.run(pmd, window)
     diagnostic = result.snapshots[4].diagnostics["valuation"]["ETF"]
-    assert diagnostic == {"stale": True, "date": days[3].isoformat(), "status": "missing_data"}
+    assert diagnostic == {
+        "stale": True,
+        "date": days[3].isoformat(),
+        "status": "missing_data",
+    }
 
 
 @pytest.mark.requirement("SP-050", "SP-055")
@@ -102,27 +150,77 @@ def test_buy_and_hold_preserves_unavailable_asset_contribution():
     a = _md("A", tuple((d, 100, 0, 1) for d in days))
     b = _md("B", ((days[0], 100, 0, 1), (days[2], 100, 0, 1)))
     pmd = PortfolioMarketData("dca", {"A": a, "B": b}, days, "test", "UTC", "USD")
-    window = CommonEvaluationWindow(days[0], days[-1], {"A": date(2025, 2, 2), "B": date(2025, 2, 2)})
-    schedule = ps_mod.CashFlowScheduleConfig(contribution_amount=200, frequency="monthly", day_of_month=3, non_trading_day_rule="next_trading_day")
-    result = ps_mod.MultiAssetBuyAndHoldStrategy(initial_capital=1000, weights={"A": .5, "B": .5}, cash_flow_schedule=schedule).run(pmd, window)
+    window = CommonEvaluationWindow(
+        days[0], days[-1], {"A": date(2025, 2, 2), "B": date(2025, 2, 2)}
+    )
+    schedule = ps_mod.CashFlowScheduleConfig(
+        contribution_amount=200,
+        frequency="monthly",
+        day_of_month=3,
+        non_trading_day_rule="next_trading_day",
+    )
+    result = ps_mod.MultiAssetBuyAndHoldStrategy(
+        initial_capital=1000, weights={"A": 0.5, "B": 0.5}, cash_flow_schedule=schedule
+    ).run(pmd, window)
     buys = [t for t in result.trades if t.reason == "cash_flow_buy_and_hold"]
-    assert [(t.instrument, t.execution_date, t.notional) for t in buys] == [("A", days[1], 100), ("B", days[2], 100)]
+    assert [(t.instrument, t.execution_date, t.notional) for t in buys] == [
+        ("A", days[1], 100),
+        ("B", days[2], 100),
+    ]
     assert all(t.decision_date == days[0] for t in buys)
 
 
 @pytest.mark.requirement("SP-053", "SP-054", "SP-055", "SP-057")
 def test_split_signal_suspension_contribution_and_resumption_integration():
     from datetime import timedelta
+
     from selective_prediction.portfolio_evaluation import PortfolioEvaluator
+
     days = tuple(date(2025, 2, 3) + timedelta(days=i) for i in range(7))
-    signal = _md("SIG", tuple((d, p, 0, 4 if i == 6 else 1) for i, (d, p) in enumerate(zip(days, (100, 110, 110, 90, 90, 90, 22.5), strict=True))))
-    asset = _md("ETF", tuple((d, 25 if i == 6 else 100, .5 if i == 6 else 0, 4 if i == 6 else 1) for i, d in enumerate(days) if i not in (4, 5)))
-    pmd = PortfolioMarketData("integration", {"SIG": signal, "ETF": asset}, days, "synthetic", "UTC", "USD")
-    window = CommonEvaluationWindow(days[0], days[-1], {"SIG": date(2025, 2, 2), "ETF": date(2025, 2, 2)})
-    detector = RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),), split_mode="raw_split_aware")
-    allocation = ps_mod.RegimeAllocationConfig(detector_config=detector, regime_weights={"all_above": {"ETF": 1}, "all_below": {}, "warmup": {}})
-    schedule = ps_mod.CashFlowScheduleConfig(contribution_amount=100, frequency="monthly", day_of_month=7, non_trading_day_rule="next_trading_day")
-    strategy = ps_mod.RegimeAllocationStrategy(initial_capital=1000, allocation_config=allocation, execution_config=ps_mod.ExecutionConfig(apply_splits=True, dividend_mode="cash"), cash_flow_schedule=schedule)
+    signal = _md(
+        "SIG",
+        tuple(
+            (d, p, 0, 4 if i == 6 else 1)
+            for i, (d, p) in enumerate(
+                zip(days, (100, 110, 110, 90, 90, 90, 22.5), strict=True)
+            )
+        ),
+    )
+    asset = _md(
+        "ETF",
+        tuple(
+            (d, 25 if i == 6 else 100, 0.5 if i == 6 else 0, 4 if i == 6 else 1)
+            for i, d in enumerate(days)
+            if i not in (4, 5)
+        ),
+    )
+    pmd = PortfolioMarketData(
+        "integration", {"SIG": signal, "ETF": asset}, days, "synthetic", "UTC", "USD"
+    )
+    window = CommonEvaluationWindow(
+        days[0], days[-1], {"SIG": date(2025, 2, 2), "ETF": date(2025, 2, 2)}
+    )
+    detector = RegimeDetectorConfig(
+        "SIG", (SmaBandRule("sma2", 2),), split_mode="raw_split_aware"
+    )
+    allocation = ps_mod.RegimeAllocationConfig(
+        detector_config=detector,
+        regime_weights={"all_above": {"ETF": 1}, "all_below": {}, "warmup": {}},
+    )
+    schedule = ps_mod.CashFlowScheduleConfig(
+        contribution_amount=100,
+        frequency="monthly",
+        day_of_month=7,
+        non_trading_day_rule="next_trading_day",
+    )
+    strategy = ps_mod.RegimeAllocationStrategy(
+        initial_capital=1000,
+        allocation_config=allocation,
+        execution_config=ps_mod.ExecutionConfig(
+            apply_splits=True, dividend_mode="cash"
+        ),
+        cash_flow_schedule=schedule,
+    )
     result = strategy.run(pmd, window)
     sales = [t for t in result.trades if t.side == "sell"]
     assert len(sales) == 1 and sales[0].execution_date == days[6]
@@ -491,10 +589,16 @@ def test_reject_dividends_on_total_return_proxy():
 @pytest.mark.parametrize("semantics", ["split_adjusted", "total_return_proxy"])
 def test_split_accounting_rejects_already_adjusted_prices(semantics):
     days = (date(2025, 1, 2), date(2025, 1, 3))
-    md = _md("ETF", ((days[0], 100, 0, 1), (days[1], 100, 0, 4)), adjustment_semantics=semantics)
+    md = _md(
+        "ETF",
+        ((days[0], 100, 0, 1), (days[1], 100, 0, 4)),
+        adjustment_semantics=semantics,
+    )
     pmd = PortfolioMarketData("adjusted", {"ETF": md}, days, "syn", "UTC", "USD")
     window = CommonEvaluationWindow(days[0], days[-1], {"ETF": date(2025, 1, 1)})
-    strategy = ps_mod.MultiAssetBuyAndHoldStrategy(initial_capital=1000, execution_config=ps_mod.ExecutionConfig(apply_splits=True))
+    strategy = ps_mod.MultiAssetBuyAndHoldStrategy(
+        initial_capital=1000, execution_config=ps_mod.ExecutionConfig(apply_splits=True)
+    )
     with pytest.raises(ContractValidationError, match="split"):
         strategy.run(pmd, window)
 
@@ -502,11 +606,20 @@ def test_split_accounting_rejects_already_adjusted_prices(semantics):
 @pytest.mark.requirement("SP-055")
 def test_corporate_action_accounting_rejects_unknown_price_semantics():
     from dataclasses import replace
+
     days = (date(2025, 1, 2), date(2025, 1, 3))
-    md = replace(_md("ETF", ((days[0], 100, 0, 1), (days[1], 25, 1, 4))), adjustment_semantics=None)
+    md = replace(
+        _md("ETF", ((days[0], 100, 0, 1), (days[1], 25, 1, 4))),
+        adjustment_semantics=None,
+    )
     pmd = PortfolioMarketData("unknown", {"ETF": md}, days, "syn", "UTC", "USD")
     window = CommonEvaluationWindow(days[0], days[-1], {"ETF": date(2025, 1, 1)})
-    strategy = ps_mod.MultiAssetBuyAndHoldStrategy(initial_capital=1000, execution_config=ps_mod.ExecutionConfig(apply_splits=True, dividend_mode="cash"))
+    strategy = ps_mod.MultiAssetBuyAndHoldStrategy(
+        initial_capital=1000,
+        execution_config=ps_mod.ExecutionConfig(
+            apply_splits=True, dividend_mode="cash"
+        ),
+    )
     with pytest.raises(ContractValidationError, match="semantics"):
         strategy.run(pmd, window)
 

@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .contracts import ContractValidationError, MarketData
 from .baseline import _sessions
+from .contracts import ContractValidationError, MarketData
 from .data import SnapshotDataInput
 from .portfolio_contracts import (
     CommonEvaluationWindow,
@@ -412,7 +412,11 @@ def run_regime_allocation_study(
         }
         freeze_basis = {"reason": "no_external_pre_oos_freeze_record"}
 
-    include_actions = dividend_mode != "none" or apply_splits or signal_split_mode == "raw_split_aware"
+    include_actions = (
+        dividend_mode != "none"
+        or apply_splits
+        or signal_split_mode == "raw_split_aware"
+    )
     adj_sem = adjustment_semantics
 
     specs = [
@@ -434,7 +438,8 @@ def run_regime_allocation_study(
             include_actions=include_actions,
             price_unit=currency,
             adjustment_semantics=adj_sem,
-            require_split_actions=signal_split_mode == "raw_split_aware" and inst == signal_instrument,
+            require_split_actions=signal_split_mode == "raw_split_aware"
+            and inst == signal_instrument,
         )
         if execution_price_column:
             exec_assets[inst] = loader.load(
@@ -532,22 +537,50 @@ def run_regime_allocation_study(
             raise ContractValidationError("calendar SHA-256 mismatch")
         document = json.loads(raw_calendar)
         sessions, coverage_start, coverage_end = _sessions(document)
-        if not isinstance(document.get("source"), str) or not document["source"].strip():
+        if (
+            not isinstance(document.get("source"), str)
+            or not document["source"].strip()
+        ):
             raise ContractValidationError("calendar source is required")
         if document.get("timezone") != timezone:
             raise ContractValidationError("calendar timezone mismatch")
         if not coverage_start <= sim_start <= end <= coverage_end:
             raise ContractValidationError("requested dates outside calendar coverage")
-        calendar_info = {"id": document["id"], "version": document["version"], "source": document["source"], "timezone": timezone, "coverage_start": str(coverage_start), "coverage_end": str(coverage_end), "sha256": digest, "mode": "explicit"}
+        calendar_info = {
+            "id": document["id"],
+            "version": document["version"],
+            "source": document["source"],
+            "timezone": timezone,
+            "coverage_start": str(coverage_start),
+            "coverage_end": str(coverage_end),
+            "sha256": digest,
+            "mode": "explicit",
+        }
         calendar_id = document["id"]
         calendar = tuple(d for d in sessions if sim_start <= d <= end)
     elif calendar_mode == "observed_union" and calendar_sha256 is None:
-        observed = {obs.session_date for series in assets.values() for obs in series.observations}
+        observed = {
+            obs.session_date
+            for series in assets.values()
+            for obs in series.observations
+        }
         calendar = tuple(sorted(d for d in observed if sim_start <= d <= end))
-        calendar_info = {"id": "observed-union", "version": "unversioned", "source": "instrument observations", "timezone": timezone, "coverage_start": str(sim_start), "coverage_end": str(end), "sha256": None, "mode": "observed_union", "limitation": "exploratory union cannot prove complete market sessions"}
+        calendar_info = {
+            "id": "observed-union",
+            "version": "unversioned",
+            "source": "instrument observations",
+            "timezone": timezone,
+            "coverage_start": str(sim_start),
+            "coverage_end": str(end),
+            "sha256": None,
+            "mode": "observed_union",
+            "limitation": "exploratory union cannot prove complete market sessions",
+        }
         calendar_id = "observed-union"
     else:
-        raise ContractValidationError("supply an explicit calendar or select observed_union for exploration")
+        raise ContractValidationError(
+            "supply an explicit calendar or select observed_union for exploration"
+        )
     if not calendar:
         raise ContractValidationError(
             "no common trading sessions fall within [start, end]"
@@ -761,10 +794,10 @@ def run_regime_allocation_study(
     for name, res in results.items():
         curve = evaluator.equity_curve(res)
         for row, snapshot in zip(curve, res.snapshots, strict=True):
-            row["valuation"] = json.dumps((snapshot.diagnostics or {}).get("valuation", {}), sort_keys=True)
-        _write_equity_csv(
-            output_dir / f"{name}_equity.csv", curve
-        )
+            row["valuation"] = json.dumps(
+                (snapshot.diagnostics or {}).get("valuation", {}), sort_keys=True
+            )
+        _write_equity_csv(output_dir / f"{name}_equity.csv", curve)
         _write_trades_csv(output_dir / f"{name}_trades.csv", res)
 
     comparison_payload: dict[str, Any] = {
@@ -837,7 +870,9 @@ def run_regime_allocation_study(
         "dividend_mode": dividend_mode,
         "apply_splits": apply_splits,
         "signal_split_mode": signal_split_mode,
-        "signal_action_availability": "session_assumed_unverified" if signal_split_mode == "raw_split_aware" else "unverified",
+        "signal_action_availability": "session_assumed_unverified"
+        if signal_split_mode == "raw_split_aware"
+        else "unverified",
         "calendar": calendar_info,
         "provenance": {
             inst: {

@@ -79,8 +79,14 @@ class PortfolioMarketData:
         if self.confirmed_suspensions:
             _ident(self.suspension_source, "suspension_source")
             for instrument, dates in self.confirmed_suspensions.items():
-                if instrument not in self.assets or list(dates) != sorted(set(dates)) or any(d not in self.calendar for d in dates):
-                    raise ContractValidationError("invalid confirmed suspension instrument or session")
+                if (
+                    instrument not in self.assets
+                    or list(dates) != sorted(set(dates))
+                    or any(d not in self.calendar for d in dates)
+                ):
+                    raise ContractValidationError(
+                        "invalid confirmed suspension instrument or session"
+                    )
         if (
             isinstance(self.periods_per_year, bool)
             or not isinstance(self.periods_per_year, int)
@@ -263,7 +269,14 @@ def align_portfolio_sessions(
             obs.price for obs in series.observations if obs.session_date < window.start
         ]
         last_price[instrument] = prior[-1] if prior else None
-        last_date[instrument] = next((obs.session_date for obs in reversed(series.observations) if obs.session_date < window.start), None)
+        last_date[instrument] = next(
+            (
+                obs.session_date
+                for obs in reversed(series.observations)
+                if obs.session_date < window.start
+            ),
+            None,
+        )
 
     last_signal: dict[str, tuple[date, Prediction, Selection] | None] = {
         instrument: None for instrument in market_data.assets
@@ -279,9 +292,13 @@ def align_portfolio_sessions(
                 if instrument in exec_by_asset
                 else obs
             )
-            suspended = session in (market_data.confirmed_suspensions or {}).get(instrument, ())
+            suspended = session in (market_data.confirmed_suspensions or {}).get(
+                instrument, ()
+            )
             if suspended and (obs is not None or exec_obs is not None):
-                raise ContractValidationError("suspension conflicts with instrument observation")
+                raise ContractValidationError(
+                    "suspension conflicts with instrument observation"
+                )
             if obs is not None:
                 last_price[instrument] = obs.price
                 last_date[instrument] = session
@@ -347,7 +364,8 @@ def align_portfolio_sessions(
                 selection=signal_sel,
                 signal_status=signal_status,
                 signal_age_days=signal_age,
-                valuation_stale=last_date[instrument] is not None and last_date[instrument] != session,
+                valuation_stale=last_date[instrument] is not None
+                and last_date[instrument] != session,
                 valuation_date=last_date[instrument],
             )
         aligned.append(
