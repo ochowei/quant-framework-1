@@ -502,6 +502,10 @@ class MultiAssetBuyAndHoldStrategy:
             fee_bps=self.fee_bps,
             slippage_bps=self.slippage_bps,
         )
+        if exec_cfg.apply_splits:
+            for inst, asset_md in market_data.assets.items():
+                if asset_md.adjustment_semantics in ("split_adjusted", "total_return_proxy") and any(obs.split_ratio != 1 for obs in asset_md.observations):
+                    raise ContractValidationError(f"cannot apply split accounting to adjusted series {inst!r}")
         if exec_cfg.dividend_mode != "none":
             for inst, asset_md in market_data.assets.items():
                 if asset_md.adjustment_semantics == "total_return_proxy" and any(
@@ -1295,6 +1299,10 @@ class RegimeAllocationStrategy:
             )
 
         exec_cfg = self.execution_config
+        if exec_cfg.apply_splits:
+            for inst, asset_md in market_data.assets.items():
+                if asset_md.adjustment_semantics in ("split_adjusted", "total_return_proxy") and any(obs.split_ratio != 1 for obs in asset_md.observations):
+                    raise ContractValidationError(f"cannot apply split accounting to adjusted series {inst!r}")
         if exec_cfg.dividend_mode != "none":
             for inst, asset_md in market_data.assets.items():
                 if asset_md.adjustment_semantics == "total_return_proxy" and any(
