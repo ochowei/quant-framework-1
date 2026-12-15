@@ -170,6 +170,91 @@ def test_buy_and_hold_preserves_unavailable_asset_contribution():
     assert all(t.decision_date == days[0] for t in buys)
 
 
+@pytest.mark.requirement("SP-050", "SP-055", "SP-057")
+def test_buy_and_hold_multiple_contributions_survive_suspension_and_oos():
+    from selective_prediction.portfolio_evaluation import PortfolioEvaluator
+
+    days = tuple(date(2025, 2, d) for d in (3, 4, 5, 6, 7, 10))
+    a = _md("A", tuple((d, 100, 0, 1) for d in days))
+    b = _md("B", tuple((d, 100, 0, 1) for d in (days[0], days[4], days[5])))
+    pmd = PortfolioMarketData("dca-oos", {"A": a, "B": b}, days, "test", "UTC", "USD")
+    window = CommonEvaluationWindow(
+        days[0], days[-1], {"A": date(2025, 2, 2), "B": date(2025, 2, 2)}
+    )
+    schedule = ps_mod.CashFlowScheduleConfig(
+        contribution_amount=200,
+        frequency="custom_dates",
+        custom_dates=(days[0], days[1]),
+    )
+    result = ps_mod.MultiAssetBuyAndHoldStrategy(
+        initial_capital=1000, weights={"A": 0.5, "B": 0.5}, cash_flow_schedule=schedule
+    ).run(pmd, window)
+    buys_b = [
+        t
+        for t in result.trades
+        if t.instrument == "B" and t.reason == "cash_flow_buy_and_hold"
+    ]
+    assert [(t.decision_date, t.execution_date, t.notional) for t in buys_b] == [
+        (days[0], days[4], 100),
+        (days[1], days[5], 100),
+    ]
+    assert all(s.cash >= 0 for s in result.snapshots)
+    assert result.snapshots[-1].total_equity == pytest.approx(1400)
+    metrics = {
+        m.name: m.value
+        for m in PortfolioEvaluator()
+        .evaluate(result, period_start=days[2], period_end=days[-1])
+        .items
+    }
+    assert metrics["twr"] == pytest.approx(0)
+
+
+@pytest.mark.requirement("SP-054", "SP-055", "SP-057")
+def test_partial_rotation_across_consecutive_inflows_and_resumption():
+    from dataclasses import replace
+
+    from selective_prediction.portfolio_evaluation import PortfolioEvaluator
+
+    pmd, window, _, days = deferred_context()
+    other = _md("OTHER", tuple((d, 100, 0, 1) for d in days))
+    pmd = replace(pmd, assets={**pmd.assets, "OTHER": other})
+    window = replace(
+        window, training_cutoffs={**window.training_cutoffs, "OTHER": date(2025, 1, 1)}
+    )
+    config = ps_mod.RegimeAllocationConfig(
+        detector_config=RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),)),
+        regime_weights={
+            "all_above": {"ETF": 0.7},
+            "all_below": {"OTHER": 0.7},
+            "warmup": {},
+        },
+        max_gross_exposure=0.7,
+    )
+    schedule = ps_mod.CashFlowScheduleConfig(
+        contribution_amount=100,
+        frequency="custom_dates",
+        custom_dates=(days[4], days[5]),
+    )
+    result = ps_mod.RegimeAllocationStrategy(
+        initial_capital=1000, allocation_config=config, cash_flow_schedule=schedule
+    ).run(pmd, window)
+    sales = [t for t in result.trades if t.instrument == "ETF" and t.side == "sell"]
+    buys = [t for t in result.trades if t.instrument == "OTHER" and t.side == "buy"]
+    assert len(sales) == 1 and sales[0].execution_date == days[6]
+    assert any(t.execution_date in days[4:6] for t in buys)
+    assert sales[0].decision_date == days[5]
+    assert all(s.cash >= 0 and s.gross_exposure <= 0.7 + 1e-9 for s in result.snapshots)
+    assert result.snapshots[-1].positions["OTHER"].actual_weight == pytest.approx(0.7)
+    assert result.snapshots[-1].total_equity == pytest.approx(1200)
+    metrics = {
+        m.name: m.value
+        for m in PortfolioEvaluator()
+        .evaluate(result, period_start=days[4], period_end=days[-1])
+        .items
+    }
+    assert metrics["twr"] == pytest.approx(0)
+
+
 @pytest.mark.requirement("SP-053", "SP-054", "SP-055", "SP-057")
 def test_split_signal_suspension_contribution_and_resumption_integration():
     from datetime import timedelta
