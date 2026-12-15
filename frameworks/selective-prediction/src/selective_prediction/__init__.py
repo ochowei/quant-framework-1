@@ -63,9 +63,21 @@ from .portfolio_contracts import (
 from .portfolio_evaluation import PortfolioEvaluator
 from .portfolio_strategy import (
     AllocationPolicyConfig,
+    CashFlowScheduleConfig,
     ExecutionConfig,
+    InstrumentCostConfig,
     MultiAssetBuyAndHoldStrategy,
     MultiAssetPortfolioStrategy,
+    RegimeAllocationConfig,
+    RegimeAllocationStrategy,
+)
+from .regime import (
+    MarketRegimeDetector,
+    RegimeBandState,
+    RegimeDetectorConfig,
+    RegimeObservation,
+    SmaBandRule,
+    SmaRuleObservation,
 )
 
 __all__ = [
@@ -73,6 +85,7 @@ __all__ = [
     "AlignedPortfolioSession",
     "AllocationPolicyConfig",
     "AlwaysUpMethod",
+    "CashFlowScheduleConfig",
     "CommonEvaluationWindow",
     "CompatibleSignalStrategy",
     "ComposedStrategyRun",
@@ -81,8 +94,10 @@ __all__ = [
     "DataInput",
     "ExecutionConfig",
     "FeaturePreparation",
+    "InstrumentCostConfig",
     "MarketData",
     "MarketObservation",
+    "MarketRegimeDetector",
     "Metric",
     "Metrics",
     "MultiAssetBuyAndHoldStrategy",
@@ -101,6 +116,11 @@ __all__ = [
     "PredictionEvaluator",
     "PredictionRequest",
     "Predictor",
+    "RegimeAllocationConfig",
+    "RegimeAllocationStrategy",
+    "RegimeBandState",
+    "RegimeDetectorConfig",
+    "RegimeObservation",
     "ReliabilityEstimate",
     "ReliabilityEstimator",
     "Selection",
@@ -109,6 +129,8 @@ __all__ = [
     "Selector",
     "ShmmMethod",
     "SignalCompatibility",
+    "SmaBandRule",
+    "SmaRuleObservation",
     "SnapshotDataInput",
     "Strategy",
     "StrategyEvaluator",

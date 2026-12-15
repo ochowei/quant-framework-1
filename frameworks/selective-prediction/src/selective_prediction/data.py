@@ -119,16 +119,88 @@ class SnapshotDataInput:
         self.manifest_path = manifest_path
         self.dataset_id = dataset_id
 
-    def load(self, reference, *, instrument, price_field, member=None, dataset_id=None):
+    def load(
+        self,
+        reference,
+        *,
+        instrument,
+        price_field,
+        member=None,
+        dataset_id=None,
+        include_actions: bool = False,
+        price_unit: str | None = None,
+        adjustment_semantics: str | None = None,
+    ):
         close, provenance = load_prices(
             reference, self.manifest_path, price_field, member
         )
-        return market_data_from_verified_prices(
-            close,
-            provenance,
-            instrument,
-            price_field,
-            dataset_id=dataset_id or self.dataset_id,
+        if not include_actions:
+            md = market_data_from_verified_prices(
+                close,
+                provenance,
+                instrument,
+                price_field,
+                dataset_id=dataset_id or self.dataset_id,
+            )
+            if price_unit is None and adjustment_semantics is None:
+                return md
+            return MarketData(
+                instrument=md.instrument,
+                observations=md.observations,
+                source_id=md.source_id,
+                dataset_id=md.dataset_id,
+                snapshot_id=md.snapshot_id,
+                member=md.member,
+                input_sha256=md.input_sha256,
+                price_field=md.price_field,
+                frequency=md.frequency,
+                price_unit=price_unit,
+                adjustment_semantics=adjustment_semantics,
+            )
+
+        raw_frame = pd.read_csv(reference, dtype={"Date": str})
+        div_col = (
+            pd.to_numeric(raw_frame["Dividends"], errors="raise").to_numpy(dtype=float)
+            if "Dividends" in raw_frame.columns
+            else np.zeros(len(raw_frame), dtype=float)
+        )
+        split_col = (
+            pd.to_numeric(raw_frame["Stock Splits"], errors="raise").to_numpy(
+                dtype=float
+            )
+            if "Stock Splits" in raw_frame.columns
+            else np.ones(len(raw_frame), dtype=float)
+        )
+        observations = tuple(
+            MarketObservation(
+                session_date=timestamp.date(),
+                price=float(price),
+                dividend=float(div_val),
+                split_ratio=float(split_val) if split_val > 0.0 else 1.0,
+            )
+            for (timestamp, price), div_val, split_val in zip(
+                close.items(), div_col, split_col, strict=True
+            )
+        )
+        resolved_dataset_id = (
+            dataset_id
+            or self.dataset_id
+            or provenance.get("dataset_id")
+            or provenance.get("dataset_version")
+            or provenance["snapshot"]
+        )
+        return MarketData(
+            instrument=instrument,
+            observations=observations,
+            source_id=provenance["source"] or provenance["snapshot"],
+            dataset_id=resolved_dataset_id,
+            snapshot_id=provenance["snapshot"],
+            member=provenance.get("member"),
+            input_sha256=provenance["input_digest"],
+            price_field=price_field,
+            frequency="daily",
+            price_unit=price_unit,
+            adjustment_semantics=adjustment_semantics,
         )
 
 

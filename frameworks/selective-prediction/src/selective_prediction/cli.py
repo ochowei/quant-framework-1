@@ -22,13 +22,22 @@ from .vard import VardSettings, vard
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument(
-        "method", choices=["confidence", "vard", "shmm", "two-stage", "always-up"]
+        "method",
+        choices=[
+            "confidence",
+            "vard",
+            "shmm",
+            "two-stage",
+            "always-up",
+            "regime-allocation",
+        ],
     )
-    cli.add_argument("--prices", type=Path, required=True)
-    cli.add_argument("--manifest", type=Path, required=True)
+    cli.add_argument("--prices", type=Path)
+    cli.add_argument("--manifest", type=Path)
     cli.add_argument("--member")
-    cli.add_argument("--instrument", required=True)
+    cli.add_argument("--instrument")
     cli.add_argument("--price-column", default="Close")
+    cli.add_argument("--execution-price-column", default="Open")
     cli.add_argument("--dataset-id")
     cli.add_argument("--calendar", type=Path)
     cli.add_argument("--calendar-sha256")
@@ -37,10 +46,46 @@ def parser():
     cli.add_argument("--initial-capital", type=float, default=100000)
     cli.add_argument("--currency", default="USD")
     cli.add_argument("--fee-bps", type=float, default=0)
+    cli.add_argument("--buy-fee-bps", type=float)
+    cli.add_argument("--sell-fee-bps", type=float)
+    cli.add_argument("--min-fee", type=float, default=0.0)
+    cli.add_argument("--sell-tax-bps", type=float, default=0.0)
+    cli.add_argument("--slippage-bps", type=float, default=0.0)
     cli.add_argument("--risk-free-rate", type=float, default=0)
     cli.add_argument("--start", type=date.fromisoformat)
     cli.add_argument("--end", type=date.fromisoformat)
+    cli.add_argument("--research-start", type=date.fromisoformat)
+    cli.add_argument("--research-end", type=date.fromisoformat)
+    cli.add_argument("--freeze-record", type=Path)
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--signal-prices", type=Path)
+    cli.add_argument("--signal-manifest", type=Path)
+    cli.add_argument("--signal-member")
+    cli.add_argument("--signal-instrument")
+    cli.add_argument("--base-prices", type=Path)
+    cli.add_argument("--base-manifest", type=Path)
+    cli.add_argument("--base-member")
+    cli.add_argument("--base-instrument")
+    cli.add_argument("--leveraged-prices", type=Path)
+    cli.add_argument("--leveraged-manifest", type=Path)
+    cli.add_argument("--leveraged-member")
+    cli.add_argument("--leveraged-instrument")
+    cli.add_argument("--sma-windows", type=int, nargs="+", default=[10, 250])
+    cli.add_argument("--buffer-pct", type=float, default=0.02)
+    cli.add_argument("--regime-weights-json")
+    cli.add_argument("--contribution-amount", type=float, default=0.0)
+    cli.add_argument("--contribution-day", type=int, default=1)
+    cli.add_argument(
+        "--non-trading-day-rule",
+        choices=["next_trading_day", "previous_trading_day", "skip"],
+        default="next_trading_day",
+    )
+    cli.add_argument(
+        "--dividend-mode",
+        choices=["none", "cash", "reinvest"],
+        default="none",
+    )
+    cli.add_argument("--apply-splits", action="store_true")
     cli.add_argument(
         "--config",
         type=Path,
@@ -86,6 +131,38 @@ def parser():
 def main():
     cli = parser()
     args = cli.parse_args()
+    if args.method == "regime-allocation":
+        required_regime = (
+            "signal_prices",
+            "signal_manifest",
+            "signal_instrument",
+            "base_prices",
+            "base_manifest",
+            "base_instrument",
+            "leveraged_prices",
+            "leveraged_manifest",
+            "leveraged_instrument",
+            "start",
+            "end",
+        )
+        missing = [
+            f"--{name.replace('_', '-')}"
+            for name in required_regime
+            if getattr(args, name) is None
+        ]
+        if missing:
+            cli.error(f"regime-allocation requires: {', '.join(missing)}")
+        from .regime_runner import run_from_cli_args
+
+        try:
+            summary = run_from_cli_args(args, command=sys.argv)
+        except (KeyError, TypeError, ValueError, OSError, OverflowError) as error:
+            cli.error(str(error))
+        print(json.dumps(summary, indent=2, allow_nan=False))
+        return
+    for req_name in ("prices", "manifest", "instrument"):
+        if getattr(args, req_name) is None:
+            cli.error(f"--{req_name} is required for {args.method}")
     if not args.instrument.strip():
         cli.error("Require a nonempty instrument")
     if args.method == "two-stage":

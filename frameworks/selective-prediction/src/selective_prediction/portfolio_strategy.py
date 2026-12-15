@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar as std_calendar
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from .portfolio_contracts import (
     PositionState,
     align_portfolio_sessions,
 )
+from .regime import MarketRegimeDetector, RegimeDetectorConfig
 
 
 def _finite(value: float, field: str) -> float:
@@ -33,6 +35,193 @@ def _finite(value: float, field: str) -> float:
     if not math.isfinite(result):
         raise ContractValidationError(f"{field} must be finite")
     return result
+
+
+@dataclass(frozen=True, slots=True)
+class InstrumentCostConfig:
+    """Differentiated per-instrument transaction cost parameters."""
+
+    buy_fee_bps: float = 0.0
+    sell_fee_bps: float = 0.0
+    min_fee: float = 0.0
+    sell_tax_bps: float = 0.0
+    slippage_bps: float = 0.0
+
+    def __post_init__(self) -> None:
+        buy_fee = _finite(self.buy_fee_bps, "buy_fee_bps")
+        sell_fee = _finite(self.sell_fee_bps, "sell_fee_bps")
+        min_fee = _finite(self.min_fee, "min_fee")
+        sell_tax = _finite(self.sell_tax_bps, "sell_tax_bps")
+        slip = _finite(self.slippage_bps, "slippage_bps")
+        if buy_fee < 0 or sell_fee < 0 or min_fee < 0 or sell_tax < 0 or slip < 0:
+            raise ContractValidationError("all cost parameters must be nonnegative")
+        if (buy_fee + slip) >= 10000 or (sell_fee + sell_tax + slip) >= 10000:
+            raise ContractValidationError("total bps cost rate must be < 10000")
+        object.__setattr__(self, "buy_fee_bps", buy_fee)
+        object.__setattr__(self, "sell_fee_bps", sell_fee)
+        object.__setattr__(self, "min_fee", min_fee)
+        object.__setattr__(self, "sell_tax_bps", sell_tax)
+        object.__setattr__(self, "slippage_bps", slip)
+
+    def compute_trade_costs(
+        self, notional: float, side: str
+    ) -> tuple[float, float, float]:
+        """Return (fee_amount, tax_amount, slippage_amount) for a trade notional."""
+        if notional <= 0.0:
+            return 0.0, 0.0, 0.0
+        slip = notional * (self.slippage_bps / 10000.0)
+        if side in ("buy", "cover"):
+            prop_fee = notional * (self.buy_fee_bps / 10000.0)
+            fee = max(prop_fee, self.min_fee)
+            return fee, 0.0, slip
+        if side in ("sell", "short"):
+            prop_fee = notional * (self.sell_fee_bps / 10000.0)
+            fee = max(prop_fee, self.min_fee)
+            tax = notional * (self.sell_tax_bps / 10000.0)
+            return fee, tax, slip
+        raise ContractValidationError(f"unsupported trade side {side!r}")
+
+    def max_affordable_buy_notional(self, available_cash: float) -> float:
+        """Compute maximum buy notional such that notional + fee + slippage <= available_cash."""
+        if available_cash <= 0.0:
+            return 0.0
+        buy_rate = self.buy_fee_bps / 10000.0
+        slip_rate = self.slippage_bps / 10000.0
+        n_prop = available_cash / (1.0 + buy_rate + slip_rate)
+        if n_prop * buy_rate >= self.min_fee:
+            return n_prop
+        if available_cash <= self.min_fee:
+            return 0.0
+        return max(0.0, (available_cash - self.min_fee) / (1.0 + slip_rate))
+
+
+@dataclass(frozen=True, slots=True)
+class CashFlowScheduleConfig:
+    """Periodic external cash contribution schedule and non-trading-day rule."""
+
+    contribution_amount: float = 0.0
+    frequency: str = "monthly"
+    day_of_month: int = 1
+    non_trading_day_rule: str = "next_trading_day"
+    custom_dates: tuple[date, ...] = ()
+    invest_on_contribution: bool = True
+
+    def __post_init__(self) -> None:
+        amt = _finite(self.contribution_amount, "contribution_amount")
+        if amt < 0.0:
+            raise ContractValidationError("contribution_amount must be nonnegative")
+        if self.frequency not in ("monthly", "custom_dates"):
+            raise ContractValidationError(
+                "frequency must be 'monthly' or 'custom_dates'"
+            )
+        if (
+            isinstance(self.day_of_month, bool)
+            or not isinstance(self.day_of_month, int)
+            or not (1 <= self.day_of_month <= 31)
+        ):
+            raise ContractValidationError("day_of_month must be between 1 and 31")
+        if self.non_trading_day_rule not in (
+            "next_trading_day",
+            "previous_trading_day",
+            "skip",
+        ):
+            raise ContractValidationError(
+                "non_trading_day_rule must be 'next_trading_day', 'previous_trading_day', or 'skip'"
+            )
+        object.__setattr__(self, "contribution_amount", amt)
+
+
+def _resolve_contribution_dates(
+    sessions: tuple[date, ...], schedule: CashFlowScheduleConfig | None
+) -> set[date]:
+    """Resolve scheduled contribution dates onto trading sessions without lookahead."""
+    if schedule is None or schedule.contribution_amount <= 0.0 or not sessions:
+        return set()
+    session_set = set(sessions)
+    selected: set[date] = set()
+
+    if schedule.frequency == "custom_dates":
+        target_dates = sorted(set(schedule.custom_dates))
+    else:
+        # Generate monthly target calendar dates within [sessions[0], sessions[-1]]
+        start_ym = (sessions[0].year, sessions[0].month)
+        end_ym = (sessions[-1].year, sessions[-1].month)
+        target_dates = []
+        y, m = start_ym
+        while (y, m) <= end_ym:
+            last_dom = std_calendar.monthrange(y, m)[1]
+            target_dates.append(date(y, m, min(schedule.day_of_month, last_dom)))
+            if m == 12:
+                y, m = y + 1, 1
+            else:
+                m += 1
+
+    for target in target_dates:
+        if target in session_set:
+            selected.add(target)
+        elif schedule.non_trading_day_rule == "next_trading_day":
+            for s in sessions:
+                if s >= target:
+                    selected.add(s)
+                    break
+        elif schedule.non_trading_day_rule == "previous_trading_day":
+            for s in reversed(sessions):
+                if s <= target:
+                    selected.add(s)
+                    break
+        # "skip": do nothing if target is not a trading session
+    return selected
+
+
+@dataclass(frozen=True, slots=True)
+class RegimeAllocationConfig:
+    """Mapping from market regime states to target portfolio weights."""
+
+    detector_config: RegimeDetectorConfig
+    regime_weights: Mapping[str, Mapping[str, float]]
+    max_gross_exposure: float = 1.0
+    rebalance_tolerance: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.detector_config, RegimeDetectorConfig):
+            raise ContractValidationError(
+                "detector_config must be a RegimeDetectorConfig"
+            )
+        mg = _finite(self.max_gross_exposure, "max_gross_exposure")
+        tol = _finite(self.rebalance_tolerance, "rebalance_tolerance")
+        if mg <= 0.0:
+            raise ContractValidationError("max_gross_exposure must be positive")
+        if tol < 0.0:
+            raise ContractValidationError("rebalance_tolerance must be nonnegative")
+        if not isinstance(self.regime_weights, Mapping) or not self.regime_weights:
+            raise ContractValidationError("regime_weights must be a non-empty mapping")
+        for regime_id, weights in self.regime_weights.items():
+            if not isinstance(regime_id, str) or not regime_id.strip():
+                raise ContractValidationError(
+                    "regime_weights keys must be non-empty strings"
+                )
+            if not isinstance(weights, Mapping):
+                raise ContractValidationError(
+                    f"regime_weights[{regime_id!r}] must be a mapping"
+                )
+            total_w = 0.0
+            for inst, w in weights.items():
+                if not isinstance(inst, str) or not inst.strip():
+                    raise ContractValidationError(
+                        "instrument key must be a non-empty string"
+                    )
+                w_val = _finite(w, f"regime_weights[{regime_id!r}][{inst!r}]")
+                if w_val < 0.0:
+                    raise ContractValidationError(
+                        f"regime_weights[{regime_id!r}][{inst!r}] must be nonnegative"
+                    )
+                total_w += w_val
+            if total_w > mg + 1e-9:
+                raise ContractValidationError(
+                    f"regime_weights[{regime_id!r}] sum {total_w} exceeds max_gross_exposure {mg}"
+                )
+        object.__setattr__(self, "max_gross_exposure", mg)
+        object.__setattr__(self, "rebalance_tolerance", tol)
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +269,13 @@ class ExecutionConfig:
     slippage_bps: float = 0.0
     execution_price_semantics: str = "next_session_close_proxy"
     intraday_ohlc_take_profit: bool = False
+    buy_fee_bps: float | None = None
+    sell_fee_bps: float | None = None
+    min_fee: float = 0.0
+    sell_tax_bps: float = 0.0
+    per_instrument_costs: Mapping[str, InstrumentCostConfig] | None = None
+    dividend_mode: str = "none"
+    apply_splits: bool = False
 
     def __post_init__(self) -> None:
         if self.take_profit_pct is not None:
@@ -98,14 +294,55 @@ class ExecutionConfig:
             )
         fee = _finite(self.fee_bps, "fee_bps")
         slip = _finite(self.slippage_bps, "slippage_bps")
-        if fee < 0 or slip < 0 or (fee + slip) >= 10000:
+        min_fee = _finite(self.min_fee, "min_fee")
+        sell_tax = _finite(self.sell_tax_bps, "sell_tax_bps")
+        buy_fee = (
+            fee
+            if self.buy_fee_bps is None
+            else _finite(self.buy_fee_bps, "buy_fee_bps")
+        )
+        sell_fee = (
+            fee
+            if self.sell_fee_bps is None
+            else _finite(self.sell_fee_bps, "sell_fee_bps")
+        )
+        if (
+            fee < 0
+            or slip < 0
+            or min_fee < 0
+            or sell_tax < 0
+            or buy_fee < 0
+            or sell_fee < 0
+        ):
             raise ContractValidationError(
-                "fee_bps and slippage_bps must be nonnegative and sum to < 10000"
+                "fee, tax, min_fee, and slippage must be nonnegative"
+            )
+        if (buy_fee + slip) >= 10000 or (sell_fee + sell_tax + slip) >= 10000:
+            raise ContractValidationError(
+                "fee_bps, sell_tax_bps, and slippage_bps must sum to < 10000"
+            )
+        if self.dividend_mode not in ("none", "cash", "reinvest"):
+            raise ContractValidationError(
+                "dividend_mode must be 'none', 'cash', or 'reinvest'"
             )
         if self.intraday_ohlc_take_profit:
             raise ContractValidationError(
                 "intraday OHLC take-profit requires separate gap/bar-ambiguity contract approval"
             )
+
+    def cost_for(self, instrument: str) -> InstrumentCostConfig:
+        """Return effective InstrumentCostConfig for the given instrument."""
+        if self.per_instrument_costs and instrument in self.per_instrument_costs:
+            return self.per_instrument_costs[instrument]
+        return InstrumentCostConfig(
+            buy_fee_bps=self.fee_bps if self.buy_fee_bps is None else self.buy_fee_bps,
+            sell_fee_bps=self.fee_bps
+            if self.sell_fee_bps is None
+            else self.sell_fee_bps,
+            min_fee=self.min_fee,
+            sell_tax_bps=self.sell_tax_bps,
+            slippage_bps=self.slippage_bps,
+        )
 
 
 @dataclass
@@ -203,6 +440,8 @@ class MultiAssetBuyAndHoldStrategy:
         max_gross_exposure: float = 1.0,
         fee_bps: float = 0.0,
         slippage_bps: float = 0.0,
+        cash_flow_schedule: CashFlowScheduleConfig | None = None,
+        execution_config: ExecutionConfig | None = None,
     ):
         if not strategy_id.strip():
             raise ContractValidationError("strategy_id must be nonempty")
@@ -221,6 +460,8 @@ class MultiAssetBuyAndHoldStrategy:
             or (self.fee_bps + self.slippage_bps) >= 10000
         ):
             raise ContractValidationError("invalid fee_bps or slippage_bps")
+        self.cash_flow_schedule = cash_flow_schedule
+        self.execution_config = execution_config
         self.weights: dict[str, float] | None = None
         if weights is not None:
             cleaned = {}
@@ -257,13 +498,35 @@ class MultiAssetBuyAndHoldStrategy:
             equal = self.max_gross_exposure / len(instruments)
             target_weights = {inst: equal for inst in instruments}
 
-        fee_rate = self.fee_bps / 10000.0
-        slip_rate = self.slippage_bps / 10000.0
-        cost_rate = fee_rate + slip_rate
+        exec_cfg = self.execution_config or ExecutionConfig(
+            fee_bps=self.fee_bps,
+            slippage_bps=self.slippage_bps,
+        )
+        if exec_cfg.dividend_mode != "none":
+            for inst, asset_md in market_data.assets.items():
+                if asset_md.adjustment_semantics == "total_return_proxy" and any(
+                    obs.dividend > 0 for obs in asset_md.observations
+                ):
+                    raise ContractValidationError(
+                        f"cannot credit dividends on total_return_proxy series {inst!r}"
+                    )
+
+        session_dates = tuple(s.session_date for s in aligned)
+        contribution_dates = _resolve_contribution_dates(
+            session_dates, self.cash_flow_schedule
+        )
+        contribution_amount = (
+            self.cash_flow_schedule.contribution_amount
+            if self.cash_flow_schedule is not None
+            else 0.0
+        )
 
         cash = self.initial_capital
+        cumulative_invested = self.initial_capital
         positions: dict[str, _OpenPosition] = {}
         entered: set[str] = set()
+        pending_cash_deploy = False
+        pending_decision_date: date | None = None
         decisions: list[PortfolioDecision] = []
         trades: list[PortfolioTrade] = []
         snapshots: list[PortfolioSnapshot] = []
@@ -273,6 +536,28 @@ class MultiAssetBuyAndHoldStrategy:
             day = session.session_date
             session_turnover_notional = 0.0
             session_cost = 0.0
+            session_cf = 0.0
+            session_div = 0.0
+
+            if day in contribution_dates and contribution_amount > 0.0:
+                session_cf = contribution_amount
+                cash += session_cf
+                cumulative_invested += session_cf
+
+            if exec_cfg.apply_splits:
+                for inst, pos in positions.items():
+                    obs = session.assets[inst].observation
+                    if obs is not None and obs.split_ratio != 1.0:
+                        pos.quantity *= obs.split_ratio
+                        pos.entry_price /= obs.split_ratio
+
+            if exec_cfg.dividend_mode != "none":
+                for inst, pos in positions.items():
+                    obs = session.assets[inst].observation
+                    if obs is not None and obs.dividend > 0.0:
+                        div_amt = pos.quantity * obs.dividend
+                        cash += div_amt
+                        session_div += div_amt
 
             # Precommitted initial entry on each instrument's first tradable session.
             for inst in instruments:
@@ -285,16 +570,15 @@ class MultiAssetBuyAndHoldStrategy:
                 state = session.assets[inst]
                 if not state.tradable or state.execution_price is None:
                     continue
+                cost_cfg = exec_cfg.cost_for(inst)
                 gross_budget = self.initial_capital * weight
-                notional = gross_budget / (1.0 + cost_rate)
-                fee = notional * fee_rate
-                slip = notional * slip_rate
-                if notional + fee + slip > cash + 1e-9:
-                    notional = cash / (1.0 + cost_rate)
-                    fee = notional * fee_rate
-                    slip = notional * slip_rate
+                notional = min(gross_budget, cost_cfg.max_affordable_buy_notional(cash))
+                if notional <= 1e-9:
+                    entered.add(inst)
+                    continue
+                fee, tax, slip = cost_cfg.compute_trade_costs(notional, "buy")
                 qty = notional / state.execution_price
-                cash -= notional + fee + slip
+                cash -= notional + fee + tax + slip
                 if abs(cash) < 1e-9:
                     cash = 0.0
                 positions[inst] = _OpenPosition(
@@ -321,11 +605,79 @@ class MultiAssetBuyAndHoldStrategy:
                         notional=notional,
                         fee_amount=fee,
                         slippage_amount=slip,
+                        tax_amount=tax,
                         reason="initial_buy_and_hold",
                     )
                 )
                 session_turnover_notional += notional
-                session_cost += fee + slip
+                session_cost += fee + tax + slip
+
+            # Invest scheduled cash inflows / reinvested dividends on the next tradable session.
+            if (
+                pending_cash_deploy
+                and cash > 1e-9
+                and pending_decision_date is not None
+            ):
+                invested_any = False
+                cash_pool = cash
+                for inst in instruments:
+                    weight = target_weights[inst]
+                    if weight <= 0:
+                        continue
+                    state = session.assets[inst]
+                    if not state.tradable or state.execution_price is None:
+                        continue
+                    cost_cfg = exec_cfg.cost_for(inst)
+                    budget = min(cash_pool * weight, cash)
+                    notional = cost_cfg.max_affordable_buy_notional(budget)
+                    if notional <= 1e-9:
+                        continue
+                    fee, tax, slip = cost_cfg.compute_trade_costs(notional, "buy")
+                    qty = notional / state.execution_price
+                    cash -= notional + fee + tax + slip
+                    if abs(cash) < 1e-9:
+                        cash = 0.0
+                    if inst in positions:
+                        pos = positions[inst]
+                        total_qty = pos.quantity + qty
+                        pos.entry_price = (
+                            pos.quantity * pos.entry_price + qty * state.execution_price
+                        ) / total_qty
+                        pos.quantity = total_qty
+                    else:
+                        positions[inst] = _OpenPosition(
+                            instrument=inst,
+                            quantity=qty,
+                            entry_price=state.execution_price,
+                            entry_date=day,
+                            collateral=0.0,
+                            holding_sessions=1,
+                        )
+                    trade_seq += 1
+                    trades.append(
+                        PortfolioTrade(
+                            trade_id=f"{self.strategy_id}:{trade_seq}:{inst}:{day.isoformat()}",
+                            portfolio_id=market_data.portfolio_id,
+                            strategy_id=self.strategy_id,
+                            instrument=inst,
+                            decision_date=pending_decision_date,
+                            execution_date=day,
+                            side="buy",
+                            quantity_delta=qty,
+                            execution_price=state.execution_price,
+                            notional=notional,
+                            fee_amount=fee,
+                            slippage_amount=slip,
+                            tax_amount=tax,
+                            reason="cash_flow_buy_and_hold",
+                        )
+                    )
+                    session_turnover_notional += notional
+                    session_cost += fee + tax + slip
+                    invested_any = True
+                if invested_any:
+                    pending_cash_deploy = False
+                    pending_decision_date = None
 
             if session_idx > 0:
                 for inst, pos in positions.items():
@@ -359,14 +711,22 @@ class MultiAssetBuyAndHoldStrategy:
                     instrument=inst,
                     quantity=pos.quantity if pos is not None else 0.0,
                     market_price=val_price,
-                    target_weight=target_weights[inst]
-                    if session_idx == 0
-                    else w_actual,
+                    target_weight=target_weights[inst],
                     actual_weight=w_actual,
                     entry_price=pos.entry_price if pos is not None else None,
                     entry_date=pos.entry_date if pos is not None else None,
                     holding_sessions=pos.holding_sessions if pos is not None else 0,
                 )
+
+            if (
+                session_cf > 0.0
+                and (
+                    self.cash_flow_schedule is None
+                    or self.cash_flow_schedule.invest_on_contribution
+                )
+            ) or (session_div > 0.0 and exec_cfg.dividend_mode == "reinvest"):
+                pending_cash_deploy = True
+                pending_decision_date = day
 
             decisions.append(
                 PortfolioDecision(
@@ -387,7 +747,11 @@ class MultiAssetBuyAndHoldStrategy:
                     },
                 )
             )
-            turnover = session_turnover_notional / self.initial_capital
+            turnover = (
+                session_turnover_notional / total_equity if total_equity > 0 else 0.0
+            )
+            if self.cash_flow_schedule is None and self.execution_config is None:
+                turnover = session_turnover_notional / self.initial_capital
             snapshots.append(
                 PortfolioSnapshot(
                     snapshot_id=f"{self.strategy_id}:{market_data.portfolio_id}:{day.isoformat()}",
@@ -405,6 +769,9 @@ class MultiAssetBuyAndHoldStrategy:
                     currency=market_data.currency,
                     max_gross_exposure=max(self.max_gross_exposure, gross_exp),
                     diagnostics={"rebalancing": "none"},
+                    external_cash_flow=session_cf,
+                    cumulative_invested_capital=cumulative_invested,
+                    dividend_income=session_div,
                 )
             )
 
@@ -420,11 +787,15 @@ class MultiAssetBuyAndHoldStrategy:
             assumptions={
                 "rebalancing": "none",
                 "initial_weights": target_weights,
-                "fee_bps": self.fee_bps,
-                "slippage_bps": self.slippage_bps,
+                "fee_bps": exec_cfg.fee_bps,
+                "slippage_bps": exec_cfg.slippage_bps,
                 "execution_assumption": "precommitted_initial_session_fill",
                 "tradability_verified": False,
-                "short_borrow_and_dividend_compensation": "not_applicable_long_only",
+                "short_borrow_and_dividend_compensation": (
+                    "not_applicable_long_only"
+                    if exec_cfg.dividend_mode == "none"
+                    else f"dividend_mode:{exec_cfg.dividend_mode}"
+                ),
             },
         )
 
@@ -491,6 +862,7 @@ class MultiAssetPortfolioStrategy:
         cash = self.initial_capital
         collateral_reserved = 0.0
         positions: dict[str, _OpenPosition] = {}
+        active_target_weights: dict[str, float] = {inst: 0.0 for inst in instruments}
         pending: dict[str, _PendingOrder] = {}
         decisions: list[PortfolioDecision] = []
         trades: list[PortfolioTrade] = []
@@ -645,6 +1017,7 @@ class MultiAssetPortfolioStrategy:
                     )
                     side = "short"
                     qty_delta = -abs_qty
+                active_target_weights[inst] = order.target_weight
                 current_gross_notional += notional
                 trade_seq += 1
                 trades.append(
@@ -685,13 +1058,19 @@ class MultiAssetPortfolioStrategy:
                     w_actual = signed_notional / total_equity
                 else:
                     w_actual = 0.0
+                if pos is None:
+                    active_target_weights[inst] = 0.0
+                if inst in pending:
+                    effective_target = pending[inst].target_weight
+                else:
+                    effective_target = active_target_weights[inst]
                 gross_exp += abs(w_actual)
                 net_exp += w_actual
                 pos_states[inst] = PositionState(
                     instrument=inst,
                     quantity=pos.quantity if pos is not None else 0.0,
                     market_price=val_price,
-                    target_weight=w_actual,
+                    target_weight=effective_target,
                     actual_weight=w_actual,
                     entry_price=pos.entry_price if pos is not None else None,
                     entry_date=pos.entry_date if pos is not None else None,
@@ -868,6 +1247,441 @@ class MultiAssetPortfolioStrategy:
                 "fee_bps": exec_cfg.fee_bps,
                 "slippage_bps": exec_cfg.slippage_bps,
                 "short_borrow_and_dividend_compensation": "not_modeled_simulation",
+                "tradability_verified": False,
+            },
+        )
+
+
+class RegimeAllocationStrategy:
+    """Regime-based multi-asset target-weight strategy with cash flows and cost accounting."""
+
+    def __init__(
+        self,
+        *,
+        strategy_id: str = "regime_allocation_strategy",
+        initial_capital: float = 100000.0,
+        allocation_config: RegimeAllocationConfig,
+        execution_config: ExecutionConfig | None = None,
+        cash_flow_schedule: CashFlowScheduleConfig | None = None,
+    ) -> None:
+        if not strategy_id.strip():
+            raise ContractValidationError("strategy_id must be nonempty")
+        self.strategy_id = strategy_id
+        self.initial_capital = _finite(initial_capital, "initial_capital")
+        if self.initial_capital <= 0:
+            raise ContractValidationError("initial_capital must be positive")
+        if not isinstance(allocation_config, RegimeAllocationConfig):
+            raise ContractValidationError(
+                "allocation_config must be a RegimeAllocationConfig"
+            )
+        self.allocation_config = allocation_config
+        self.execution_config = execution_config or ExecutionConfig()
+        self.cash_flow_schedule = cash_flow_schedule
+
+    def run(
+        self,
+        market_data: PortfolioMarketData,
+        window: CommonEvaluationWindow,
+        predictions: Mapping[str, PredictionBatch] | None = None,
+    ) -> PortfolioResultBatch:
+        if predictions:
+            raise ContractValidationError(
+                "RegimeAllocationStrategy does not consume PredictionBatch signals"
+            )
+        sig_inst = self.allocation_config.detector_config.signal_instrument
+        if sig_inst not in market_data.assets:
+            raise ContractValidationError(
+                f"signal_instrument {sig_inst!r} not found in PortfolioMarketData.assets"
+            )
+
+        exec_cfg = self.execution_config
+        if exec_cfg.dividend_mode != "none":
+            for inst, asset_md in market_data.assets.items():
+                if asset_md.adjustment_semantics == "total_return_proxy" and any(
+                    obs.dividend > 0 for obs in asset_md.observations
+                ):
+                    raise ContractValidationError(
+                        f"cannot credit dividends on total_return_proxy series {inst!r}"
+                    )
+
+        aligned = align_portfolio_sessions(market_data, window)
+        instruments = sorted(market_data.assets)
+        for regime_id, weights in self.allocation_config.regime_weights.items():
+            unknown = set(weights) - set(instruments)
+            if unknown:
+                raise ContractValidationError(
+                    f"regime_weights[{regime_id!r}] references unknown instruments: {sorted(unknown)}"
+                )
+
+        session_dates = tuple(s.session_date for s in aligned)
+        detector = MarketRegimeDetector(self.allocation_config.detector_config)
+        regime_series = detector.detect(
+            market_data.assets[sig_inst], sessions=session_dates
+        )
+        regime_by_date = {obs.session_date: obs for obs in regime_series}
+        contribution_dates = _resolve_contribution_dates(
+            session_dates, self.cash_flow_schedule
+        )
+        contribution_amount = (
+            self.cash_flow_schedule.contribution_amount
+            if self.cash_flow_schedule is not None
+            else 0.0
+        )
+
+        cash = self.initial_capital
+        cumulative_invested = self.initial_capital
+        positions: dict[str, _OpenPosition] = {}
+        active_target_weights: dict[str, float] = {inst: 0.0 for inst in instruments}
+        pending_targets: dict[str, float] | None = None
+        pending_decision_date: date | None = None
+        pending_reason: str = ""
+        prev_regime_id: str | None = None
+
+        decisions: list[PortfolioDecision] = []
+        trades: list[PortfolioTrade] = []
+        snapshots: list[PortfolioSnapshot] = []
+        trade_seq = 0
+
+        def _equity_now(
+            session_assets: Mapping[str, AlignedAssetState], *, use_exec: bool = False
+        ) -> float:
+            total = cash
+            for inst, pos in positions.items():
+                st = session_assets[inst]
+                price = (
+                    st.execution_price
+                    if use_exec and st.execution_price is not None
+                    else st.valuation_price
+                )
+                if price is None:
+                    price = pos.entry_price
+                total += pos.quantity * price
+            return total
+
+        for session_idx, session in enumerate(aligned):
+            day = session.session_date
+            session_turnover_notional = 0.0
+            session_cost = 0.0
+            session_cf = 0.0
+            session_div = 0.0
+
+            # 1. Start-of-session external cash flow
+            if day in contribution_dates and contribution_amount > 0.0:
+                session_cf = contribution_amount
+                cash += session_cf
+                cumulative_invested += session_cf
+
+            # 2. Corporate actions (splits & dividends)
+            if exec_cfg.apply_splits:
+                for inst, pos in positions.items():
+                    obs = session.assets[inst].observation
+                    if obs is not None and obs.split_ratio != 1.0:
+                        pos.quantity *= obs.split_ratio
+                        pos.entry_price /= obs.split_ratio
+
+            if exec_cfg.dividend_mode != "none":
+                for inst, pos in positions.items():
+                    obs = session.assets[inst].observation
+                    if obs is not None and obs.dividend > 0.0:
+                        div_amt = pos.quantity * obs.dividend
+                        cash += div_amt
+                        session_div += div_amt
+
+            # 3. Execute pending target-weight rebalance (sells before buys)
+            deferred = False
+            if pending_targets is not None and pending_decision_date is not None:
+                active_target_weights = {
+                    inst: float(pending_targets.get(inst, 0.0)) for inst in instruments
+                }
+                eq_exec = _equity_now(session.assets, use_exec=True)
+                deltas: dict[str, float] = {}
+                for inst in instruments:
+                    tgt_w = pending_targets.get(inst, 0.0)
+                    tgt_dollars = tgt_w * eq_exec
+                    pos = positions.get(inst)
+                    if pos is not None:
+                        st = session.assets[inst]
+                        px = (
+                            st.execution_price
+                            if st.execution_price is not None
+                            else (st.valuation_price or pos.entry_price)
+                        )
+                        cur_dollars = pos.quantity * px
+                    else:
+                        cur_dollars = 0.0
+                    deltas[inst] = tgt_dollars - cur_dollars
+
+                # Phase A: Sells first
+                for inst in instruments:
+                    delta = deltas[inst]
+                    if delta >= -1e-9 or inst not in positions:
+                        continue
+                    st = session.assets[inst]
+                    if not st.tradable or st.execution_price is None:
+                        deferred = True
+                        continue
+                    pos = positions[inst]
+                    fill_price = st.execution_price
+                    tgt_w = pending_targets.get(inst, 0.0)
+                    if tgt_w <= 1e-12:
+                        sell_qty = pos.quantity
+                        sell_notional = sell_qty * fill_price
+                    else:
+                        sell_notional = min(-delta, pos.quantity * fill_price)
+                        sell_qty = sell_notional / fill_price
+                    if sell_notional <= 1e-9:
+                        continue
+                    cost_cfg = exec_cfg.cost_for(inst)
+                    fee, tax, slip = cost_cfg.compute_trade_costs(sell_notional, "sell")
+                    net_proceeds = sell_notional - (fee + tax + slip)
+                    if cash + net_proceeds < -1e-9:
+                        deferred = True
+                        continue
+                    cash += net_proceeds
+                    if abs(cash) < 1e-9:
+                        cash = 0.0
+                    remaining_qty = pos.quantity - sell_qty
+                    if remaining_qty <= 1e-9 or tgt_w <= 1e-12:
+                        positions.pop(inst, None)
+                    else:
+                        pos.quantity = remaining_qty
+                    trade_seq += 1
+                    trades.append(
+                        PortfolioTrade(
+                            trade_id=f"{self.strategy_id}:{trade_seq}:{inst}:{day.isoformat()}",
+                            portfolio_id=market_data.portfolio_id,
+                            strategy_id=self.strategy_id,
+                            instrument=inst,
+                            decision_date=pending_decision_date,
+                            execution_date=day,
+                            side="sell",
+                            quantity_delta=-sell_qty,
+                            execution_price=fill_price,
+                            notional=sell_notional,
+                            fee_amount=fee,
+                            slippage_amount=slip,
+                            tax_amount=tax,
+                            reason=pending_reason,
+                        )
+                    )
+                    session_turnover_notional += sell_notional
+                    session_cost += fee + tax + slip
+
+                # Phase B: Buys second, sized strictly within available cash & exposure caps
+                buy_requests: list[tuple[str, float, float]] = []
+                for inst in instruments:
+                    delta = deltas[inst]
+                    if delta <= 1e-9:
+                        continue
+                    st = session.assets[inst]
+                    if not st.tradable or st.execution_price is None:
+                        deferred = True
+                        continue
+                    buy_requests.append((inst, delta, st.execution_price))
+
+                total_desired_buy = sum(req[1] for req in buy_requests)
+                if buy_requests and cash > 1e-9 and total_desired_buy > 1e-9:
+                    cash_pool = cash
+                    for inst, desired_notional, fill_price in buy_requests:
+                        if cash <= 1e-9:
+                            break
+                        cost_cfg = exec_cfg.cost_for(inst)
+                        share = desired_notional / total_desired_buy
+                        budget = min(desired_notional, cash_pool * share, cash)
+                        max_affordable = cost_cfg.max_affordable_buy_notional(cash)
+                        buy_notional = min(
+                            cost_cfg.max_affordable_buy_notional(budget), max_affordable
+                        )
+                        if buy_notional <= 1e-9:
+                            continue
+                        fee, tax, slip = cost_cfg.compute_trade_costs(
+                            buy_notional, "buy"
+                        )
+                        if buy_notional + fee + tax + slip > cash + 1e-9:
+                            continue
+                        buy_qty = buy_notional / fill_price
+                        cash -= buy_notional + fee + tax + slip
+                        if abs(cash) < 1e-9:
+                            cash = 0.0
+                        if inst in positions:
+                            pos = positions[inst]
+                            total_qty = pos.quantity + buy_qty
+                            pos.entry_price = (
+                                pos.quantity * pos.entry_price + buy_qty * fill_price
+                            ) / total_qty
+                            pos.quantity = total_qty
+                        else:
+                            positions[inst] = _OpenPosition(
+                                instrument=inst,
+                                quantity=buy_qty,
+                                entry_price=fill_price,
+                                entry_date=day,
+                                collateral=0.0,
+                                holding_sessions=0,
+                            )
+                        trade_seq += 1
+                        trades.append(
+                            PortfolioTrade(
+                                trade_id=f"{self.strategy_id}:{trade_seq}:{inst}:{day.isoformat()}",
+                                portfolio_id=market_data.portfolio_id,
+                                strategy_id=self.strategy_id,
+                                instrument=inst,
+                                decision_date=pending_decision_date,
+                                execution_date=day,
+                                side="buy",
+                                quantity_delta=buy_qty,
+                                execution_price=fill_price,
+                                notional=buy_notional,
+                                fee_amount=fee,
+                                slippage_amount=slip,
+                                tax_amount=tax,
+                                reason=pending_reason,
+                            )
+                        )
+                        session_turnover_notional += buy_notional
+                        session_cost += fee + tax + slip
+
+                if not deferred:
+                    pending_targets = None
+                    pending_decision_date = None
+                    pending_reason = ""
+
+            # 4. Update holding sessions
+            if session_idx > 0:
+                for inst, pos in positions.items():
+                    if session.assets[inst].tradable and pos.entry_date < day:
+                        pos.holding_sessions += 1
+
+            # 5. Mark to market at session close
+            total_equity = _equity_now(session.assets, use_exec=False)
+            pos_states: dict[str, PositionState] = {}
+            gross_exp = 0.0
+            net_exp = 0.0
+            for inst in instruments:
+                pos = positions.get(inst)
+                val_price = session.assets[inst].valuation_price
+                w_actual = (
+                    (pos.quantity * val_price) / total_equity
+                    if pos is not None and val_price is not None and total_equity > 0
+                    else 0.0
+                )
+                gross_exp += abs(w_actual)
+                net_exp += w_actual
+                pos_states[inst] = PositionState(
+                    instrument=inst,
+                    quantity=pos.quantity if pos is not None else 0.0,
+                    market_price=val_price,
+                    target_weight=active_target_weights[inst],
+                    actual_weight=w_actual,
+                    entry_price=pos.entry_price if pos is not None else None,
+                    entry_date=pos.entry_date if pos is not None else None,
+                    holding_sessions=pos.holding_sessions if pos is not None else 0,
+                )
+
+            # 6. Close-confirmed regime evaluation & next-session allocation decision
+            reg_obs = regime_by_date[day]
+            raw_targets = self.allocation_config.regime_weights.get(
+                reg_obs.regime_id, {}
+            )
+            target_weights = {
+                inst: float(raw_targets.get(inst, 0.0)) for inst in instruments
+            }
+
+            regime_changed = reg_obs.regime_id != prev_regime_id
+            cash_deployed = (
+                session_cf > 0.0
+                and (
+                    self.cash_flow_schedule is None
+                    or self.cash_flow_schedule.invest_on_contribution
+                )
+            ) or (session_div > 0.0 and exec_cfg.dividend_mode == "reinvest")
+
+            needs_rebalance = False
+            reason_code = f"regime:{reg_obs.regime_id}:hold"
+            if regime_changed:
+                needs_rebalance = any(
+                    abs(target_weights[inst] - pos_states[inst].actual_weight) > 1e-9
+                    for inst in instruments
+                )
+                reason_code = f"regime:{reg_obs.regime_id}:transition"
+            elif cash_deployed and any(w > 1e-9 for w in target_weights.values()):
+                needs_rebalance = True
+                reason_code = f"regime:{reg_obs.regime_id}:cash_inflow"
+            elif deferred:
+                needs_rebalance = True
+                reason_code = f"regime:{reg_obs.regime_id}:deferred_retry"
+
+            if needs_rebalance:
+                pending_targets = target_weights
+                pending_decision_date = day
+                pending_reason = reason_code
+            prev_regime_id = reg_obs.regime_id
+
+            decisions.append(
+                PortfolioDecision(
+                    decision_id=f"{self.strategy_id}:dec:{day.isoformat()}",
+                    portfolio_id=market_data.portfolio_id,
+                    strategy_id=self.strategy_id,
+                    decision_date=day,
+                    target_weights=target_weights,
+                    reasons={inst: reason_code for inst in instruments},
+                )
+            )
+            turnover = (
+                session_turnover_notional / total_equity if total_equity > 0 else 0.0
+            )
+            snapshots.append(
+                PortfolioSnapshot(
+                    snapshot_id=f"{self.strategy_id}:{market_data.portfolio_id}:{day.isoformat()}",
+                    portfolio_id=market_data.portfolio_id,
+                    strategy_id=self.strategy_id,
+                    session_date=day,
+                    cash=cash,
+                    collateral_reserved=0.0,
+                    positions=pos_states,
+                    gross_exposure=gross_exp,
+                    net_exposure=net_exp,
+                    total_equity=total_equity,
+                    turnover=turnover,
+                    transaction_cost=session_cost,
+                    currency=market_data.currency,
+                    max_gross_exposure=max(
+                        self.allocation_config.max_gross_exposure, gross_exp
+                    ),
+                    diagnostics={
+                        "regime_id": reg_obs.regime_id,
+                        "above_count": reg_obs.above_count,
+                        "is_warmup": reg_obs.is_warmup,
+                        "signal_available": reg_obs.signal_available,
+                    },
+                    external_cash_flow=session_cf,
+                    cumulative_invested_capital=cumulative_invested,
+                    dividend_income=session_div,
+                )
+            )
+
+        return PortfolioResultBatch(
+            portfolio_id=market_data.portfolio_id,
+            strategy_id=self.strategy_id,
+            initial_capital=self.initial_capital,
+            currency=market_data.currency,
+            periods_per_year=market_data.periods_per_year,
+            decisions=tuple(decisions),
+            trades=tuple(trades),
+            snapshots=tuple(snapshots),
+            assumptions={
+                "execution_timing": "close_confirmed_next_tradable_session",
+                "execution_price_semantics": exec_cfg.execution_price_semantics,
+                "signal_instrument": sig_inst,
+                "max_gross_exposure": self.allocation_config.max_gross_exposure,
+                "fee_bps": exec_cfg.fee_bps,
+                "buy_fee_bps": exec_cfg.buy_fee_bps,
+                "sell_fee_bps": exec_cfg.sell_fee_bps,
+                "min_fee": exec_cfg.min_fee,
+                "sell_tax_bps": exec_cfg.sell_tax_bps,
+                "slippage_bps": exec_cfg.slippage_bps,
+                "dividend_mode": exec_cfg.dividend_mode,
+                "apply_splits": exec_cfg.apply_splits,
                 "tradability_verified": False,
             },
         )
