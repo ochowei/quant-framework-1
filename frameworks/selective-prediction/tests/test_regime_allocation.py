@@ -96,6 +96,20 @@ def test_snapshot_marks_carried_valuation_as_stale():
     assert diagnostic == {"stale": True, "date": days[3].isoformat(), "status": "missing_data"}
 
 
+@pytest.mark.requirement("SP-050", "SP-055")
+def test_buy_and_hold_preserves_unavailable_asset_contribution():
+    days = (date(2025, 2, 3), date(2025, 2, 4), date(2025, 2, 5))
+    a = _md("A", tuple((d, 100, 0, 1) for d in days))
+    b = _md("B", ((days[0], 100, 0, 1), (days[2], 100, 0, 1)))
+    pmd = PortfolioMarketData("dca", {"A": a, "B": b}, days, "test", "UTC", "USD")
+    window = CommonEvaluationWindow(days[0], days[-1], {"A": date(2025, 2, 2), "B": date(2025, 2, 2)})
+    schedule = ps_mod.CashFlowScheduleConfig(contribution_amount=200, frequency="monthly", day_of_month=3, non_trading_day_rule="next_trading_day")
+    result = ps_mod.MultiAssetBuyAndHoldStrategy(initial_capital=1000, weights={"A": .5, "B": .5}, cash_flow_schedule=schedule).run(pmd, window)
+    buys = [t for t in result.trades if t.reason == "cash_flow_buy_and_hold"]
+    assert [(t.instrument, t.execution_date, t.notional) for t in buys] == [("A", days[1], 100), ("B", days[2], 100)]
+    assert all(t.decision_date == days[0] for t in buys)
+
+
 def _require_regime_strategy():
     for attr in (
         "InstrumentCostConfig",
