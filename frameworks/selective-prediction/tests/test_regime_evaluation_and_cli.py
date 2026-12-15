@@ -1221,6 +1221,9 @@ def test_calendar_identity_changes_parameter_hash():
         **params, calendar_mode="explicit", calendar_sha256="b" * 64
     )
     assert a != b
+    c = runner.compute_regime_parameter_hash(**params, calendar_mode="observed_union", timezone="Asia/Taipei")
+    d = runner.compute_regime_parameter_hash(**params, calendar_mode="observed_union", timezone="America/New_York")
+    assert c != d
 
 
 @pytest.mark.requirement("SP-058")
