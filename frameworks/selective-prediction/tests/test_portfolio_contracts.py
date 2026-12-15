@@ -49,6 +49,24 @@ def _series(instrument: str, rows: tuple[tuple[date, float], ...]) -> MarketData
     )
 
 
+@pytest.mark.requirement("SP-048")
+def test_stale_valuation_is_distinct_from_missing_execution_price():
+    mod = _portfolio_contracts()
+    days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6))
+    close = _series("A", ((days[0], 100), (days[2], 110)))
+    execution = _series("A", ((days[0], 100),))
+    pmd = mod.PortfolioMarketData("p", {"A": close}, days, "market", "UTC", "USD", {"A": execution})
+    window = mod.CommonEvaluationWindow(days[0], days[-1], {"A": date(2025, 1, 1)})
+    result = mod.align_portfolio_sessions(pmd, window)
+    missing = result[1].assets["A"]
+    assert missing.status == "missing_data" and not missing.tradable
+    assert missing.valuation_price == 100 and missing.valuation_stale is True
+    assert missing.valuation_date == days[0] and missing.execution_price is None
+    close_only = result[2].assets["A"]
+    assert close_only.valuation_price == 110 and close_only.valuation_stale is False
+    assert close_only.valuation_date == days[2] and not close_only.tradable
+
+
 @scenario(
     FEATURE,
     "Multi-asset alignment distinguishes missing sessions and ignores future perturbations",
