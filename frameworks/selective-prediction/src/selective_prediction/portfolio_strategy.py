@@ -6,7 +6,7 @@ import calendar as std_calendar
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from .composition import SignalCompatibility, validate_signal_compatibility
 from .contracts import (
@@ -428,6 +428,24 @@ def _resolve_competition(
     return allocated
 
 
+def _validate_action_availability(
+    assets: Mapping[str, AlignedAssetState], config: ExecutionConfig
+) -> None:
+    for instrument, state in assets.items():
+        obs = state.observation
+        if obs is None or not (
+            (config.apply_splits and obs.split_ratio != 1)
+            or (config.dividend_mode != "none" and obs.dividend > 0)
+        ):
+            continue
+        if isinstance(obs.available_at, datetime) or (
+            obs.available_at is not None and obs.available_at > state.session_date
+        ):
+            raise ContractValidationError(
+                f"corporate action observation availability is unsafe for {instrument!r}"
+            )
+
+
 class MultiAssetBuyAndHoldStrategy:
     """Multi-asset Buy and Hold: equal-weight default, configurable weights, no rebalancing."""
 
@@ -557,6 +575,7 @@ class MultiAssetBuyAndHoldStrategy:
 
         for session_idx, session in enumerate(aligned):
             day = session.session_date
+            _validate_action_availability(session.assets, exec_cfg)
             session_turnover_notional = 0.0
             session_cost = 0.0
             session_cf = 0.0
@@ -1426,6 +1445,7 @@ class RegimeAllocationStrategy:
 
         for session_idx, session in enumerate(aligned):
             day = session.session_date
+            _validate_action_availability(session.assets, exec_cfg)
             session_turnover_notional = 0.0
             session_cost = 0.0
             session_cf = 0.0
