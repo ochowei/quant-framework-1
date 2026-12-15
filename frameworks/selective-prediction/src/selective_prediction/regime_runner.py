@@ -116,6 +116,8 @@ def compute_regime_parameter_hash(
     apply_splits: bool,
     price_column: str,
     execution_price_column: str,
+    signal_split_mode: str = "legacy",
+    adjustment_semantics: str | None = None,
 ) -> str:
     """Compute canonical SHA-256 digest of all regime-allocation strategy parameters."""
     payload = {
@@ -144,6 +146,10 @@ def compute_regime_parameter_hash(
         "price_column": price_column,
         "execution_price_column": execution_price_column,
     }
+    if signal_split_mode != "legacy" or adjustment_semantics is not None:
+        payload["signal_split_mode"] = signal_split_mode
+        payload["adjustment_semantics"] = adjustment_semantics
+        payload["signal_action_availability"] = "session_assumed_unverified"
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -238,6 +244,8 @@ def run_regime_allocation_study(
     risk_free_rate: float = 0.0,
     dataset_id: str = "market-data-daily",
     command: Sequence[str] | None = None,
+    signal_split_mode: str = "legacy",
+    adjustment_semantics: str | None = None,
 ) -> dict[str, Any]:
     """Run 3-way comparison: base B&H, leveraged B&H, and 3-state regime with verifiable freeze."""
     if start > end:
@@ -287,6 +295,8 @@ def run_regime_allocation_study(
         apply_splits=apply_splits,
         price_column=price_column,
         execution_price_column=execution_price_column,
+        signal_split_mode=signal_split_mode,
+        adjustment_semantics=adjustment_semantics,
     )
 
     try:
@@ -391,10 +401,8 @@ def run_regime_allocation_study(
         }
         freeze_basis = {"reason": "no_external_pre_oos_freeze_record"}
 
-    include_actions = dividend_mode != "none" or apply_splits
-    adj_sem = (
-        "total_return_proxy" if price_column == "Adj Close" else "unadjusted_close"
-    )
+    include_actions = dividend_mode != "none" or apply_splits or signal_split_mode == "raw_split_aware"
+    adj_sem = adjustment_semantics
 
     specs = [
         (signal_instrument, signal_prices, signal_manifest, signal_member),
@@ -559,6 +567,7 @@ def run_regime_allocation_study(
     detector_cfg = RegimeDetectorConfig(
         signal_instrument=signal_instrument,
         rules=rules,
+        split_mode=signal_split_mode,
     )
     alloc_cfg = RegimeAllocationConfig(
         detector_config=detector_cfg,
@@ -795,11 +804,15 @@ def run_regime_allocation_study(
         },
         "dividend_mode": dividend_mode,
         "apply_splits": apply_splits,
+        "signal_split_mode": signal_split_mode,
+        "signal_action_availability": "session_assumed_unverified" if signal_split_mode == "raw_split_aware" else "unverified",
         "provenance": {
             inst: {
                 "snapshot_id": md.snapshot_id,
                 "member": md.member,
                 "input_sha256": md.input_sha256,
+                "source_id": md.source_id,
+                "adjustment_semantics": md.adjustment_semantics,
             }
             for inst, md in assets.items()
         },
@@ -860,6 +873,8 @@ def run_from_cli_args(
         slippage_bps=args.slippage_bps,
         dividend_mode=args.dividend_mode,
         apply_splits=args.apply_splits,
+        signal_split_mode=args.signal_split_mode,
+        adjustment_semantics=args.adjustment_semantics,
         currency=args.currency,
         risk_free_rate=args.risk_free_rate,
         dataset_id=args.dataset_id or "market-data-daily",
