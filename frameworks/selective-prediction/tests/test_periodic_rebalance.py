@@ -216,15 +216,28 @@ def check_initial_allocation(freq_result):
     ]
 
 
+def _expected_boundary_pairs(
+    days: tuple[date, ...], frequency: str
+) -> list[tuple[date, date]]:
+    key_fn = {
+        "monthly": lambda d: (d.year, d.month),
+        "quarterly": lambda d: (d.year, (d.month - 1) // 3 + 1),
+        "semiannual": lambda d: (d.year, (d.month - 1) // 6 + 1),
+        "annual": lambda d: (d.year,),
+    }[frequency]
+    return [
+        (days[i], days[i + 1])
+        for i in range(len(days) - 1)
+        if key_fn(days[i + 1]) != key_fn(days[i])
+    ]
+
+
 @then("non-rebalance sessions execute zero cross-asset rebalance trades")
 def check_non_rebalance_zero_trades(freq_result):
     result, frequency, days = freq_result
     expected_exec_dates = {
-        "monthly": {days[2], days[4], days[6], days[8]},
-        "quarterly": {days[4], days[6], days[8]},
-        "semiannual": {days[6], days[8]},
-        "annual": {days[8]},
-    }[frequency]
+        exec_day for _, exec_day in _expected_boundary_pairs(days, frequency)
+    }
     rebalance_trades = [
         t
         for t in result.trades
@@ -242,17 +255,7 @@ def check_non_rebalance_zero_trades(freq_result):
 )
 def check_sell_before_buy_by_frequency(freq_result, frequency):
     result, _, days = freq_result
-    expected_pairs = {
-        "monthly": [
-            (days[1], days[2]),
-            (days[3], days[4]),
-            (days[5], days[6]),
-            (days[7], days[8]),
-        ],
-        "quarterly": [(days[3], days[4]), (days[5], days[6]), (days[7], days[8])],
-        "semiannual": [(days[5], days[6]), (days[7], days[8])],
-        "annual": [(days[7], days[8])],
-    }[frequency]
+    expected_pairs = _expected_boundary_pairs(days, frequency)
     for dec_day, exec_day in expected_pairs:
         day_trades = [t for t in result.trades if t.execution_date == exec_day]
         assert len(day_trades) == 2
@@ -688,6 +691,7 @@ def test_periodic_rebalance_rejects_invalid_inputs():
         prediction_type="binary_direction",
         prediction_value=1,
         reliability=ReliabilityEstimate("score", 1.0, "unit"),
+        diagnostics={"class_labels": {"0": "non_up", "1": "up"}},
     )
     batch = PredictionBatch(
         predictions=(pred,),
@@ -969,6 +973,7 @@ def test_periodic_rebalance_cli_and_parameter_hash(tmp_path):
             ("2025-01-02", 100.0, 100.0, 0.0, 1.0),
             ("2025-01-31", 110.0, 110.0, 0.0, 1.0),
             ("2025-02-03", 110.0, 110.0, 0.0, 1.0),
+            ("2025-02-04", 110.0, 110.0, 0.0, 1.0),
         ],
     )
     lev_csv, lev_manifest = _write_verified_csv_snapshot(
@@ -978,6 +983,7 @@ def test_periodic_rebalance_cli_and_parameter_hash(tmp_path):
             ("2025-01-02", 100.0, 100.0, 0.0, 1.0),
             ("2025-01-31", 120.0, 120.0, 0.0, 1.0),
             ("2025-02-03", 120.0, 120.0, 0.0, 1.0),
+            ("2025-02-04", 120.0, 120.0, 0.0, 1.0),
         ],
     )
     out_dir = tmp_path / "cli_periodic"
@@ -1008,7 +1014,7 @@ def test_periodic_rebalance_cli_and_parameter_hash(tmp_path):
             "--start",
             "2025-01-02",
             "--end",
-            "2025-02-03",
+            "2025-02-04",
             "--timezone",
             "UTC",
             "--dividend-mode",
