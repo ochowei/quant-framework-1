@@ -21,3 +21,10 @@ Feature: Causal market regime detection with SMA buffer hysteresis
     Given a raw signal series with a four-for-one split at an unchanged economic price
     When split-aware regime detection runs on the series
     Then the split session retains the preceding regime without a false break below its SMA
+
+  @SP-053
+  Scenario: An independent split during a missing-price session preserves the causal regime
+    Given a raw signal series with a separately recorded split during a missing-price session
+    When split-aware regime detection includes the missing-price session
+    Then the split converts the carried SMA basis without creating a new signal
+    And the next observed price uses the converted history exactly once
