@@ -1142,9 +1142,7 @@ def test_action_only_split_and_dividend_preserve_suspended_equity():
     )
     asset = replace(asset, corporate_actions=events)
     pmd = PortfolioMarketData("actions", {"ETF": asset}, days, "test", "UTC", "USD")
-    window = CommonEvaluationWindow(
-        days[0], days[-1], {"ETF": date(2025, 1, 1)}
-    )
+    window = CommonEvaluationWindow(days[0], days[-1], {"ETF": date(2025, 1, 1)})
     result = ps_mod.MultiAssetBuyAndHoldStrategy(
         initial_capital=1000,
         weights={"ETF": 1.0},

@@ -433,9 +433,8 @@ def _validate_action_availability(
 ) -> None:
     for state in assets.values():
         for event in state.corporate_actions:
-            if (
-                (event.kind == "split" and config.apply_splits)
-                or (event.kind == "cash_dividend" and config.dividend_mode != "none")
+            if (event.kind == "split" and config.apply_splits) or (
+                event.kind == "cash_dividend" and config.dividend_mode != "none"
             ):
                 event.require_daily_availability()
 
@@ -462,7 +461,10 @@ def _validate_accounting_semantics(
                     raise ContractValidationError(
                         f"cannot credit dividends on total_return_proxy series {inst!r}"
                     )
-                if md.adjustment_semantics not in ("unadjusted_close", "split_adjusted"):
+                if md.adjustment_semantics not in (
+                    "unadjusted_close",
+                    "split_adjusted",
+                ):
                     raise ContractValidationError(
                         f"unknown price semantics for corporate actions on {inst!r}"
                     )

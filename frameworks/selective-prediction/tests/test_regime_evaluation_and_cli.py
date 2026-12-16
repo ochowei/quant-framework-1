@@ -1906,8 +1906,7 @@ def test_independent_action_runner_provenance_and_freeze_identity(tmp_path):
         lines = path.read_text().splitlines()
         path.write_text(
             "\n".join(
-                [lines[0] + ",Stock Splits"]
-                + [line + ",0" for line in lines[1:]]
+                [lines[0] + ",Stock Splits"] + [line + ",0" for line in lines[1:]]
             )
             + "\n"
         )
@@ -2012,7 +2011,9 @@ def test_independent_action_runner_provenance_and_freeze_identity(tmp_path):
     with pytest.raises(ContractValidationError, match="hash mismatch"):
         runner.run_regime_allocation_study(
             **common,
-            corporate_actions_sha256=hashlib.sha256(action_path.read_bytes()).hexdigest(),
+            corporate_actions_sha256=hashlib.sha256(
+                action_path.read_bytes()
+            ).hexdigest(),
             freeze_record=freeze,
             output_dir=tmp_path / "changed",
         )

@@ -187,7 +187,9 @@ def _load_corporate_actions(
         if not isinstance(document, dict) or not isinstance(
             document.get("events"), list
         ):
-            raise ContractValidationError("corporate actions must contain an events list")
+            raise ContractValidationError(
+                "corporate actions must contain an events list"
+            )
         grouped: dict[str, list[CorporateActionEvent]] = {}
         for record in document["events"]:
             if not isinstance(record, dict):
@@ -200,7 +202,9 @@ def _load_corporate_actions(
             availability = None
             if raw_availability is not None:
                 if not isinstance(raw_availability, str):
-                    raise ContractValidationError("invalid corporate action availability")
+                    raise ContractValidationError(
+                        "invalid corporate action availability"
+                    )
                 try:
                     availability = date.fromisoformat(raw_availability)
                 except ValueError:

@@ -136,8 +136,7 @@ class CorporateActionEvent:
     def require_daily_availability(self) -> None:
         """Reject timing that the current daily-only cutoff cannot safely use."""
         if isinstance(self.available_at, datetime) or (
-            self.available_at is not None
-            and self.available_at > self.effective_session
+            self.available_at is not None and self.available_at > self.effective_session
         ):
             raise ContractValidationError(
                 f"corporate action availability is unsafe for {self.event_id!r}"

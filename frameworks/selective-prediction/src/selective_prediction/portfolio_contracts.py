@@ -312,11 +312,7 @@ def align_portfolio_sessions(
         ]
         last_price[instrument] = prior[-1].price if prior else None
         last_date[instrument] = prior[-1].session_date if prior else None
-        if (
-            prior
-            and apply_splits
-            and series.adjustment_semantics == "unadjusted_close"
-        ):
+        if prior and apply_splits and series.adjustment_semantics == "unadjusted_close":
             for day, events in actions_by_asset[instrument].items():
                 if not prior[-1].session_date < day < window.start:
                     continue
