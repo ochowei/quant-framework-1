@@ -92,4 +92,6 @@ markers = [
   "SP-056: differentiated transaction cost model",
   "SP-057: cash-flow-aware portfolio evaluation",
   "SP-058: regime-based research execution and baseline comparison",
+  "SP-059: periodic fixed-target-weight rebalancing strategy",
+  "SP-060: periodic rebalancing baseline comparison execution",
 ]
