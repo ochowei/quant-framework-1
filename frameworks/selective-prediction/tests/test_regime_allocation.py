@@ -1165,3 +1165,125 @@ def test_action_only_split_and_dividend_preserve_suspended_equity():
         .items
     }
     assert metrics["twr"] == pytest.approx(0.01)
+
+
+@pytest.mark.requirement("SP-054", "SP-055", "SP-056", "SP-057")
+@pytest.mark.parametrize("strategy_kind", ["buy_hold", "regime"])
+def test_independent_actions_with_inflows_costs_and_oos(strategy_kind):
+    from dataclasses import replace
+    from datetime import timedelta
+
+    from selective_prediction.contracts import CorporateActionEvent
+    from selective_prediction.portfolio_evaluation import PortfolioEvaluator
+
+    days = tuple(date(2025, 2, 3) + timedelta(days=i) for i in range(9))
+    signal = _md("SIG", tuple((d, 100 + i, 0, 1) for i, d in enumerate(days)))
+    asset = _md(
+        "ETF",
+        tuple(
+            (d, 100 if i < 3 else 25, 0, 1)
+            for i, d in enumerate(days)
+            if i not in (3, 4, 5)
+        ),
+    )
+    actions = tuple(
+        CorporateActionEvent(
+            event_id=kind,
+            effective_session=days[index],
+            kind=kind,
+            value=value,
+            available_at=days[1],
+            source_id="synthetic",
+            source_version="1",
+            source_sha256="a" * 64,
+        )
+        for kind, index, value in (("split", 3, 4.0), ("cash_dividend", 4, 0.25))
+    )
+    asset = replace(asset, corporate_actions=actions)
+    pmd = PortfolioMarketData(
+        "action-oos", {"SIG": signal, "ETF": asset}, days, "synthetic", "UTC", "USD"
+    )
+    window = CommonEvaluationWindow(
+        days[0], days[-1], {"SIG": date(2025, 2, 2), "ETF": date(2025, 2, 2)}
+    )
+    schedule = ps_mod.CashFlowScheduleConfig(
+        contribution_amount=100,
+        frequency="custom_dates",
+        custom_dates=(days[3], days[4]),
+    )
+    execution = ps_mod.ExecutionConfig(
+        apply_splits=True, dividend_mode="cash", buy_fee_bps=100
+    )
+    if strategy_kind == "buy_hold":
+        strategy = ps_mod.MultiAssetBuyAndHoldStrategy(
+            initial_capital=1000,
+            weights={"ETF": 1},
+            cash_flow_schedule=schedule,
+            execution_config=execution,
+        )
+    else:
+        config = ps_mod.RegimeAllocationConfig(
+            detector_config=RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),)),
+            regime_weights={"warmup": {}, "all_above": {"ETF": 1}, "all_below": {}},
+        )
+        strategy = ps_mod.RegimeAllocationStrategy(
+            initial_capital=1000,
+            allocation_config=config,
+            cash_flow_schedule=schedule,
+            execution_config=execution,
+        )
+    result = strategy.run(pmd, window)
+    before, split, dividend, resumed = (result.snapshots[i] for i in (2, 3, 4, 6))
+    initial_shares = 1000 / 101
+    assert before.positions["ETF"].quantity == pytest.approx(initial_shares)
+    assert split.positions["ETF"].quantity == pytest.approx(4 * initial_shares)
+    assert split.positions["ETF"].market_price == pytest.approx(25)
+    assert split.total_equity == pytest.approx(1000 - initial_shares + 100)
+    assert dividend.dividend_income == pytest.approx(initial_shares)
+    assert dividend.total_equity == pytest.approx(1200)
+    assert not [
+        t
+        for t in result.trades
+        if t.instrument == "ETF" and t.execution_date in days[3:6]
+    ]
+    assert any(
+        t.instrument == "ETF" and t.execution_date == days[6] for t in result.trades
+    )
+    resumed_budget = 100 if strategy_kind == "buy_hold" else 200 + initial_shares
+    assert resumed.positions["ETF"].quantity == pytest.approx(
+        4 * initial_shares + resumed_budget / (25 * 1.01)
+    )
+    metrics = {
+        m.name: m.value
+        for m in PortfolioEvaluator()
+        .evaluate(result, period_start=days[3], period_end=days[-1])
+        .items
+    }
+    # Two deferred $100 contributions buy separately for B&H; the regime
+    # invests both contributions and the dividend together upon resumption.
+    expected_final = (
+        1200 - 2 * 100 / 101
+        if strategy_kind == "buy_hold"
+        else 1200 - (200 + initial_shares) / 101
+    )
+    assert result.snapshots[-1].total_equity == pytest.approx(expected_final)
+    expected_twr = expected_final / (1200 - initial_shares) - 1
+    assert metrics["twr"] == pytest.approx(expected_twr)
+    future = replace(
+        actions[0],
+        event_id="future",
+        effective_session=days[-1] + timedelta(days=1),
+        value=2,
+    )
+    extended_asset = replace(asset, corporate_actions=actions + (future,))
+    extended = strategy.run(
+        replace(pmd, assets={**pmd.assets, "ETF": extended_asset}), window
+    )
+    assert extended.snapshots == result.snapshots
+    assert extended.trades == result.trades
+    assert {
+        m.name: m.value
+        for m in PortfolioEvaluator()
+        .evaluate(extended, period_start=days[3], period_end=days[-1])
+        .items
+    } == metrics

@@ -2017,3 +2017,60 @@ def test_independent_action_runner_provenance_and_freeze_identity(tmp_path):
             freeze_record=freeze,
             output_dir=tmp_path / "changed",
         )
+
+    # Recompute the identity for each input: a post-freeze timestamp must be
+    # rejected even when other research observations have date-only availability.
+    for available_at, expected_error in (
+        ("2025-01-04T12:00:00+00:00", "precedes research data availability"),
+        ("2025-01-02T12:00:00+00:00", "availability is unsafe"),
+    ):
+        event["available_at"] = available_at
+        action_path.write_text(json.dumps({"events": [event]}))
+        digest = hashlib.sha256(action_path.read_bytes()).hexdigest()
+        parameter_hash = runner.compute_regime_parameter_hash(
+            signal_instrument="BASE",
+            base_instrument="BASE",
+            leveraged_instrument="LEV",
+            sma_windows=(1, 2),
+            buffer_pct=0.02,
+            regime_weights={
+                "warmup": {},
+                "all_above": {"LEV": 1.0},
+                "partial_above": {"BASE": 1.0},
+                "all_below": {},
+            },
+            initial_capital=1000,
+            contribution_amount=0,
+            contribution_day=1,
+            non_trading_day_rule="next_trading_day",
+            buy_fee_bps=0,
+            sell_fee_bps=0,
+            min_fee=0,
+            sell_tax_bps=0,
+            slippage_bps=0,
+            dividend_mode="none",
+            apply_splits=True,
+            price_column="Close",
+            execution_price_column="Open",
+            signal_split_mode="raw_split_aware",
+            adjustment_semantics="unadjusted_close",
+            calendar_mode="explicit",
+            calendar_sha256=common["calendar_sha256"],
+            timezone="UTC",
+            corporate_actions_sha256=digest,
+        )
+        timed_freeze = runner.ParameterFreezeRecord(
+            freeze_id="timed-actions",
+            parameter_hash=parameter_hash,
+            research_start=common["research_start"],
+            research_end=common["research_end"],
+            frozen_at="2025-01-04T00:00:00Z",
+            freeze_source="declared",
+        )
+        with pytest.raises(ContractValidationError, match=expected_error):
+            runner.run_regime_allocation_study(
+                **common,
+                corporate_actions_sha256=digest,
+                freeze_record=timed_freeze,
+                output_dir=tmp_path / ("timed-" + available_at[8:10]),
+            )
