@@ -1105,3 +1105,65 @@ def test_r04_target_weight_not_overwritten_by_actual_weight():
     assert s_jan10.positions["A"].actual_weight == pytest.approx(0.0)
     assert s_jan10.positions["B"].target_weight == pytest.approx(0.0)
     assert s_jan10.positions["B"].actual_weight == pytest.approx(0.0)
+
+
+@pytest.mark.requirement("SP-027", "SP-048", "SP-055")
+def test_action_only_split_and_dividend_preserve_suspended_equity():
+    from dataclasses import replace
+
+    from selective_prediction import contracts
+    from selective_prediction.portfolio_evaluation import PortfolioEvaluator
+
+    event_type = getattr(contracts, "CorporateActionEvent", None)
+    assert event_type is not None, "independent corporate action contract is missing"
+    days = tuple(date(2025, 1, i) for i in (2, 3, 6, 7, 8))
+    asset = _md("ETF", ((days[0], 100, 0, 1), (days[4], 25, 0, 1)))
+    events = (
+        event_type(
+            event_id="split-1",
+            effective_session=days[2],
+            kind="split",
+            value=4.0,
+            available_at=days[1],
+            source_id="synthetic-actions",
+            source_version="1",
+            source_sha256="a" * 64,
+        ),
+        event_type(
+            event_id="dividend-1",
+            effective_session=days[3],
+            kind="cash_dividend",
+            value=0.25,
+            available_at=days[1],
+            source_id="synthetic-actions",
+            source_version="1",
+            source_sha256="a" * 64,
+        ),
+    )
+    asset = replace(asset, corporate_actions=events)
+    pmd = PortfolioMarketData("actions", {"ETF": asset}, days, "test", "UTC", "USD")
+    window = CommonEvaluationWindow(
+        days[0], days[-1], {"ETF": date(2025, 1, 1)}
+    )
+    result = ps_mod.MultiAssetBuyAndHoldStrategy(
+        initial_capital=1000,
+        weights={"ETF": 1.0},
+        execution_config=ps_mod.ExecutionConfig(
+            apply_splits=True, dividend_mode="cash"
+        ),
+    ).run(pmd, window)
+    before, split, dividend, resumed = result.snapshots[1:]
+    assert before.positions["ETF"].quantity == pytest.approx(10)
+    assert split.positions["ETF"].quantity == pytest.approx(40)
+    assert split.positions["ETF"].market_price == pytest.approx(25)
+    assert split.total_equity == pytest.approx(1000)
+    assert dividend.dividend_income == pytest.approx(10)
+    assert resumed.total_equity == pytest.approx(1010)
+    assert not [t for t in result.trades if t.execution_date in days[1:4]]
+    metrics = {
+        m.name: m.value
+        for m in PortfolioEvaluator()
+        .evaluate(result, period_start=days[2], period_end=days[-1])
+        .items
+    }
+    assert metrics["twr"] == pytest.approx(0.01)

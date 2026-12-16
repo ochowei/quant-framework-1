@@ -491,3 +491,75 @@ def test_regime_config_validation_rejects_invalid_inputs():
                 mod.SmaBandRule(name="dup", window=20),
             ),
         )
+
+
+@scenario(
+    FEATURE,
+    "An independent split during a missing-price session preserves the causal regime",
+)
+@pytest.mark.requirement("SP-053")
+def test_action_only_split_scenario():
+    pass
+
+
+@given(
+    "a raw signal series with a separately recorded split during a missing-price session",
+    target_fixture="action_only_signal",
+)
+def action_only_signal():
+    from selective_prediction import contracts
+
+    event_type = getattr(contracts, "CorporateActionEvent", None)
+    assert event_type is not None, "independent corporate action contract is missing"
+    md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5, 27.5])
+    days = tuple(obs.session_date for obs in md.observations)
+    event = event_type(
+        event_id="split-1",
+        effective_session=days[3],
+        kind="split",
+        value=4.0,
+        available_at=days[2],
+        source_id="synthetic-actions",
+        source_version="1",
+        source_sha256="a" * 64,
+    )
+    md = replace(
+        md,
+        observations=md.observations[:3] + md.observations[4:],
+        corporate_actions=(event,),
+    )
+    return md, days
+
+
+@when(
+    "split-aware regime detection includes the missing-price session",
+    target_fixture="action_only_result",
+)
+def run_action_only_detector(action_only_signal):
+    md, days = action_only_signal
+    mod = _regime_module()
+    cfg = mod.RegimeDetectorConfig(
+        "SIGNAL_ETF",
+        (mod.SmaBandRule("sma3", 3, 0.02),),
+        split_mode="raw_split_aware",
+    )
+    return mod.MarketRegimeDetector(cfg).detect(md, sessions=days)
+
+
+@then("the split converts the carried SMA basis without creating a new signal")
+def check_action_only_carried_basis(action_only_result):
+    before, split = action_only_result[2:4]
+    assert split.signal_available is False
+    assert split.signal_price is None
+    assert split.regime_id == before.regime_id == "all_above"
+    assert split.rule_states["sma3"].sma == pytest.approx(
+        before.rule_states["sma3"].sma / 4
+    )
+
+
+@then("the next observed price uses the converted history exactly once")
+def check_action_only_resumption(action_only_result):
+    resumed = action_only_result[4]
+    assert resumed.signal_available is True
+    assert resumed.regime_id == "all_above"
+    assert resumed.rule_states["sma3"].sma == pytest.approx(27.5)
