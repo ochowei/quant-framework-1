@@ -61,7 +61,7 @@ Each run MUST record the readiness, pre-execution, post-execution and preservati
 ## Dependencies
 
 - Original [study](https://github.com/ochowei/quant-framework-1/blob/61a2b8803c1b574c7dec925b575aef751dbfb76e/docs/ip06b-study.md), [formal execution](https://github.com/ochowei/quant-framework-1/blob/3e5464c367fe27d8c33aecd580fec3cffba51473/docs/ip06b-formal-execution.md) and [independent reproduction](https://github.com/ochowei/quant-framework-1/blob/3e5464c367fe27d8c33aecd580fec3cffba51473/docs/ip06c-reproduction.md).
-- [Formal and independent execution evidence](https://github.com/ochowei/quant-framework-1/blob/3e5464c367fe27d8c33aecd580fec3cffba51473/docs/ip07f-experiment-evidence.md); [reproduction workflow](../../.github/workflows/treasury-reproduction.yml).
+- [Formal and independent execution evidence](https://github.com/ochowei/quant-framework-1/blob/3e5464c367fe27d8c33aecd580fec3cffba51473/docs/ip07f-experiment-evidence.md); [historical reproduction workflow (pinned)](https://github.com/ochowei/quant-framework-1/blob/0b10c948ff4ca5c2250f5493a08a572802cb0746/.github/workflows/treasury-reproduction.yml). The dedicated current workflow has been retired; its pinned definition and the fixed execution requirements above remain available for independent reproduction.
 - Repository experiment, dataset, Snapshot, result and verification contracts; run-experiment Skill.
 
 ## Non-goals
