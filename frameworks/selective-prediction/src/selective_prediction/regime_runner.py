@@ -21,6 +21,7 @@ from .contracts import ContractValidationError, CorporateActionEvent, MarketData
 from .data import SnapshotDataInput
 from .portfolio_contracts import (
     CommonEvaluationWindow,
+    PortfolioDecision,
     PortfolioMarketData,
     PortfolioResultBatch,
 )
@@ -96,6 +97,18 @@ class ParameterFreezeRecord:
         return _parse_aware_iso_timestamp(self.frozen_at, "frozen_at")
 
 
+def _static_weights(base: str, leveraged: str) -> dict[str, dict[str, float]]:
+    if base == leveraged:
+        raise ContractValidationError("static allocations require distinct instruments")
+    return {
+        f"static_{100 - pct}_{pct}_buy_and_hold": {
+            base: (100 - pct) / 100,
+            leveraged: pct / 100,
+        }
+        for pct in (25, 50, 75)
+    }
+
+
 def compute_regime_parameter_hash(
     *,
     signal_instrument: str,
@@ -123,6 +136,7 @@ def compute_regime_parameter_hash(
     calendar_sha256: str | None = None,
     timezone: str = "America/New_York",
     corporate_actions_sha256: str | None = None,
+    include_static_allocations: bool = False,
 ) -> str:
     """Compute canonical SHA-256 digest of all regime-allocation strategy parameters."""
     payload = {
@@ -163,6 +177,10 @@ def compute_regime_parameter_hash(
         if not re.fullmatch(r"[0-9a-fA-F]{64}", corporate_actions_sha256):
             raise ContractValidationError("invalid corporate actions SHA-256")
         payload["corporate_actions_sha256"] = corporate_actions_sha256.lower()
+    if include_static_allocations:
+        payload["static_allocations"] = _static_weights(
+            base_instrument, leveraged_instrument
+        )
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -278,6 +296,132 @@ def _write_trades_csv(path: Path, result: PortfolioResultBatch) -> None:
             )
 
 
+def _run_static_allocation(
+    strategy_id: str,
+    weights: Mapping[str, float],
+    market_data: PortfolioMarketData,
+    window: CommonEvaluationWindow,
+    initial_capital: float,
+    cash_flow_schedule: CashFlowScheduleConfig | None,
+    execution_config: ExecutionConfig,
+) -> PortfolioResultBatch:
+    """Compose independently funded B&H sleeves; never transfer cash between them."""
+    sleeves = {
+        inst: MultiAssetBuyAndHoldStrategy(
+            strategy_id=f"{strategy_id}:{inst}",
+            initial_capital=initial_capital * weight,
+            weights={inst: 1.0},
+            cash_flow_schedule=(
+                replace(
+                    cash_flow_schedule,
+                    contribution_amount=cash_flow_schedule.contribution_amount * weight,
+                )
+                if cash_flow_schedule is not None
+                else None
+            ),
+            execution_config=execution_config,
+        ).run(market_data, window)
+        for inst, weight in weights.items()
+    }
+    instruments = tuple(sleeves)
+    snapshots = []
+    decisions = []
+    for rows in zip(*(res.snapshots for res in sleeves.values()), strict=True):
+        day = rows[0].session_date
+        if any(row.session_date != day for row in rows):
+            raise ContractValidationError("static sleeve session mismatch")
+        equity = sum(row.total_equity for row in rows)
+        source_by_instrument = dict(zip(instruments, rows, strict=True))
+        positions = {}
+        for inst, empty in rows[0].positions.items():
+            pos = (
+                source_by_instrument[inst].positions[inst]
+                if inst in source_by_instrument
+                else empty
+            )
+            actual_weight = (
+                pos.quantity * pos.market_price / equity
+                if equity > 0 and pos.market_price is not None
+                else 0.0
+            )
+            positions[inst] = replace(
+                pos, target_weight=weights.get(inst, 0.0), actual_weight=actual_weight
+            )
+        exposure = sum(abs(pos.actual_weight) for pos in positions.values())
+        invested = sum(row.cumulative_invested_capital or 0.0 for row in rows)
+        snapshots.append(
+            replace(
+                rows[0],
+                snapshot_id=f"{strategy_id}:{market_data.portfolio_id}:{day}",
+                strategy_id=strategy_id,
+                cash=sum(row.cash for row in rows),
+                collateral_reserved=sum(row.collateral_reserved for row in rows),
+                positions=positions,
+                gross_exposure=exposure,
+                net_exposure=sum(pos.actual_weight for pos in positions.values()),
+                total_equity=equity,
+                turnover=(
+                    sum(row.turnover * row.total_equity for row in rows) / equity
+                    if equity > 0
+                    else 0.0
+                ),
+                transaction_cost=sum(row.transaction_cost for row in rows),
+                max_gross_exposure=max(1.0, exposure),
+                external_cash_flow=sum(row.external_cash_flow for row in rows),
+                cumulative_invested_capital=invested,
+                dividend_income=sum(row.dividend_income for row in rows),
+                diagnostics={
+                    "rebalancing": "none",
+                    "funding": "independent_sleeves",
+                    "valuation": rows[0].diagnostics.get("valuation", {}),
+                },
+            )
+        )
+        first = len(snapshots) == 1
+        decisions.append(
+            PortfolioDecision(
+                decision_id=f"{strategy_id}:dec:{day}",
+                portfolio_id=market_data.portfolio_id,
+                strategy_id=strategy_id,
+                decision_date=day,
+                target_weights={
+                    inst: weights.get(inst, 0.0) if first else pos.actual_weight
+                    for inst, pos in positions.items()
+                },
+                reasons={
+                    inst: "initial_allocation" if first else "hold_no_rebalance"
+                    for inst in positions
+                },
+            )
+        )
+    trades = tuple(
+        sorted(
+            (
+                replace(trade, strategy_id=strategy_id)
+                for result in sleeves.values()
+                for trade in result.trades
+            ),
+            key=lambda trade: (trade.execution_date, trade.instrument, trade.trade_id),
+        )
+    )
+    return PortfolioResultBatch(
+        portfolio_id=market_data.portfolio_id,
+        strategy_id=strategy_id,
+        initial_capital=initial_capital,
+        currency=market_data.currency,
+        periods_per_year=market_data.periods_per_year,
+        decisions=tuple(decisions),
+        trades=trades,
+        snapshots=tuple(snapshots),
+        assumptions={
+            "rebalancing": "none",
+            "funding": "independent_sleeves",
+            "initial_weights": dict(weights),
+            "contribution_weights": dict(weights),
+        },
+    )
+
+
 def run_regime_allocation_study(
     *,
     signal_prices: Path,
@@ -328,8 +472,9 @@ def run_regime_allocation_study(
     calendar_mode: str | None = None,
     corporate_actions: Path | None = None,
     corporate_actions_sha256: str | None = None,
+    include_static_allocations: bool = False,
 ) -> dict[str, Any]:
-    """Run 3-way comparison: base B&H, leveraged B&H, and 3-state regime with verifiable freeze."""
+    """Run regime comparison, optionally adding independently funded B&H baselines."""
     if start > end:
         raise ContractValidationError("start must not follow end")
     if (research_start is None) != (research_end is None):
@@ -362,6 +507,11 @@ def run_regime_allocation_study(
             "all_below": {},
         }
     )
+    static_allocations = (
+        _static_weights(base_instrument, leveraged_instrument)
+        if include_static_allocations
+        else {}
+    )
     param_hash = compute_regime_parameter_hash(
         signal_instrument=signal_instrument,
         base_instrument=base_instrument,
@@ -390,6 +540,7 @@ def run_regime_allocation_study(
         corporate_actions_sha256=(
             action_provenance["sha256"] if action_provenance is not None else None
         ),
+        include_static_allocations=include_static_allocations,
     )
 
     try:
@@ -802,6 +953,10 @@ def run_regime_allocation_study(
 
     evaluator = PortfolioEvaluator(risk_free_rate=risk_free_rate)
     results = {name: strat.run(pmd, window) for name, strat in strategies.items()}
+    for name, weights in static_allocations.items():
+        results[name] = _run_static_allocation(
+            name, weights, pmd, window, initial_capital, cf_cfg, exec_cfg
+        )
 
     def _build_period_block(
         *,
@@ -823,24 +978,20 @@ def run_regime_allocation_study(
             for name, res in results.items()
         }
         p_comparisons = {
-            "vs_base_buy_and_hold": {
+            f"vs_{name}": {
                 m.name: m.value
                 for m in evaluator.compare_baseline(
                     results["three_state_regime"],
-                    results["base_buy_and_hold"],
+                    results[name],
                     period_start=eval_start,
                     period_end=eval_end,
                 ).items
-            },
-            "vs_leveraged_buy_and_hold": {
-                m.name: m.value
-                for m in evaluator.compare_baseline(
-                    results["three_state_regime"],
-                    results["leveraged_buy_and_hold"],
-                    period_start=eval_start,
-                    period_end=eval_end,
-                ).items
-            },
+            }
+            for name in (
+                "base_buy_and_hold",
+                "leveraged_buy_and_hold",
+                *static_allocations,
+            )
         }
         return {
             "period_type": period_type,
@@ -927,6 +1078,8 @@ def run_regime_allocation_study(
         "periods": periods_out,
         "gap_window": gap_window,
     }
+    if static_allocations:
+        comparison_payload["static_allocations"] = static_allocations
     (output_dir / "comparison.json").write_text(
         json.dumps(comparison_payload, indent=2, allow_nan=False) + "\n"
     )
@@ -1007,6 +1160,9 @@ def run_regime_allocation_study(
         ),
         "command": list(command) if command is not None else None,
     }
+    if static_allocations:
+        run_payload["static_allocations"] = static_allocations
+        run_payload["static_allocation_funding"] = "independent_sleeves_no_rebalance"
     (output_dir / "run.json").write_text(
         json.dumps(run_payload, indent=2, allow_nan=False) + "\n"
     )
@@ -1064,6 +1220,7 @@ def run_from_cli_args(
         calendar_mode=args.calendar_mode,
         corporate_actions=getattr(args, "corporate_actions", None),
         corporate_actions_sha256=getattr(args, "corporate_actions_sha256", None),
+        include_static_allocations=getattr(args, "include_static_allocations", False),
         currency=args.currency,
         timezone=args.timezone,
         risk_free_rate=args.risk_free_rate,

@@ -206,14 +206,19 @@ jobs:
               ("annualized_twr", "Annualized TWR", ".2%"),
               ("xirr", "XIRR", ".2%"),
               ("mdd", "MDD", ".2%"),
+              ("annualized_volatility", "Annualized volatility", ".2%"),
               ("sharpe", "Sharpe", ".3f"),
               ("calmar", "Calmar", ".3f"),
               ("trade_count", "Trades", ",.0f"),
+              ("turnover", "Turnover (sum)", ",.3f"),
               ("total_transaction_cost", f"Transaction costs ({currency})", ",.2f"),
           ]
           strategies = {
-              "base_buy_and_hold": f"{run['base_instrument']} B&H",
-              "leveraged_buy_and_hold": f"{run['leveraged_instrument']} B&H",
+              "base_buy_and_hold": f"{run['base_instrument']} 100/0",
+              "static_75_25_buy_and_hold": "75/25 B&H",
+              "static_50_50_buy_and_hold": "50/50 B&H",
+              "static_25_75_buy_and_hold": "25/75 B&H",
+              "leveraged_buy_and_hold": f"{run['leveraged_instrument']} 0/100",
               "three_state_regime": "Three-state",
           }
           period_labels = {
@@ -238,6 +243,8 @@ jobs:
               f"- SMA: {run['sma_windows']}; buffer: {run['buffer_pct']}",
               f"- Initial capital: {run['initial_capital']}; contribution: {run['contribution_amount']}",
               f"- Freeze status: {run['freeze_status']}",
+              "- Static percentages are base/leveraged initial funding and each contribution; independent sleeves, no rebalancing or cash transfers.",
+              "- Portfolio risk and return metrics are evaluated on aggregate daily equity, not averaged sleeve metrics.",
               "",
           ]
           if os.environ["MODE"] == "exploratory_union":

@@ -23,3 +23,10 @@ Feature: Cash-flow-aware portfolio evaluation and regime research execution
     Then parameter consistency is verified while temporal consistency and prior freeze remain unverified for date-only Snapshot inputs
     And independent Research Period, Out-of-Sample Period, and Full Simulation Period metrics and baseline comparisons are reported for all three strategies
 
+
+  @SP-058
+  Scenario: Compare three-state timing against independent static funding allocations
+    Given fixed synthetic base and leveraged Snapshot inputs with unequal returns, contributions and costs
+    When the regime runner includes static funding allocations across research and evaluation periods
+    Then each static allocation matches independent funded sleeves without rebalancing
+    And all static portfolios have common external funding, continuous period metrics and comparison evidence

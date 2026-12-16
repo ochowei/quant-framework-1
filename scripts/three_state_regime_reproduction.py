@@ -17,6 +17,9 @@ assumption, not a claim of actual broker or tax costs. Override fees as needed.
 All profiles default to a 2015-01-05 start, with the US end capped at the
 common coverage date 2026-12-07. Use --research-start/--research-end/--start/
 --end to select dates; --fixed-period uses only start/end.
+Compare five static funding allocations (100/0, 75/25, 50/50, 25/75, 0/100)
+and three-state rotation. Initial funding and each contribution are allocated
+to independent Buy and Hold sleeves; no rebalancing or cash transfer.
 Results remain under outputs/local/three_state_regime_reproduction/<execution-id>/.
 Defaults are provisional reconstruction assumptions, not verified original article terms.
 The Framework labels its run as exploration; this wrapper does not certify PIT,
@@ -42,6 +45,9 @@ from uuid import uuid4
 ASSET = "three_state_regime_reproduction"
 DATASET = "market-data-daily"
 STRATEGIES = ("base_buy_and_hold", "leveraged_buy_and_hold", "three_state_regime")
+STATIC_STRATEGIES = tuple(
+    f"static_{100 - pct}_{pct}_buy_and_hold" for pct in (25, 50, 75)
+)
 
 
 @dataclass(frozen=True)
@@ -240,6 +246,7 @@ def build_command(args: argparse.Namespace) -> tuple[list[str], Path]:
         "--locked",
         "selective-prediction",
         "regime-allocation",
+        "--include-static-allocations",
     ]
     for role, instrument, snapshot in (
         ("signal", profile.base, profile.base_snapshot),
@@ -346,13 +353,22 @@ def build_command(args: argparse.Namespace) -> tuple[list[str], Path]:
     return cmd, output
 
 
-def write_metrics(output: Path) -> None:
+def write_metrics(output: Path, *, require_static: bool = False) -> None:
     """Flatten Framework metrics; do not recompute financial statistics."""
     document = json.loads((output / "comparison.json").read_text(encoding="utf-8"))
+    static = document.get("static_allocations", {})
+    if static or require_static:
+        if set(static) != set(STATIC_STRATEGIES):
+            raise ValueError("Missing or unexpected static allocation baselines")
+        strategies = (STRATEGIES[0], *STATIC_STRATEGIES, *STRATEGIES[1:])
+    else:
+        strategies = STRATEGIES
     rows = []
     columns = ["period", "strategy"]
     for period, block in document["periods"].items():
-        for strategy in STRATEGIES:
+        if set(block["metrics"]) != set(strategies):
+            raise ValueError("Unexpected Framework strategy metrics")
+        for strategy in strategies:
             values = block["metrics"][strategy]
             if not isinstance(values, dict) or {"period", "strategy"} & values.keys():
                 raise ValueError("Unexpected Framework metrics schema")
@@ -407,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
             ["git", "status", "--porcelain"], cwd=args.repo_root, text=True
         )
         subprocess.run(cmd, cwd=args.repo_root, check=True)
-        write_metrics(output)
+        write_metrics(output, require_static=True)
         # Additional wrapper provenance; preserve the Framework's run.json unchanged.
         with (output / "script_run.json").open("x", encoding="utf-8") as handle:
             json.dump(

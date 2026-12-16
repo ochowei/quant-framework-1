@@ -80,6 +80,11 @@ def parser():
     cli.add_argument("--sma-windows", type=int, nargs="+", default=[10, 250])
     cli.add_argument("--buffer-pct", type=float, default=0.02)
     cli.add_argument("--regime-weights-json")
+    cli.add_argument(
+        "--include-static-allocations",
+        action="store_true",
+        help="Add independently funded 75/25, 50/50 and 25/75 B&H baselines",
+    )
     cli.add_argument("--contribution-amount", type=float, default=0.0)
     cli.add_argument("--contribution-day", type=int, default=1)
     cli.add_argument(
