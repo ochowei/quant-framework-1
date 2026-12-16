@@ -686,6 +686,20 @@ def run_regime_allocation_study(
         raise ContractValidationError(
             "no common trading sessions fall within [start, end]"
         )
+    # Validate against the requested interval before narrowing the window to
+    # its first and last listed sessions. Otherwise a boundary event may vanish.
+    session_set = set(calendar)
+    for instrument, events in actions_by_instrument.items():
+        for event in events:
+            if (
+                sim_start <= event.effective_session <= end
+                and event.effective_session not in session_set
+            ):
+                raise ContractValidationError(
+                    f"corporate action session missing from calendar for {instrument!r}: "
+                    f"{event.effective_session.isoformat()}"
+                )
+
     research_sessions: tuple[date, ...] = ()
     oos_sessions: tuple[date, ...] = ()
     gap_sessions: tuple[date, ...] = ()
