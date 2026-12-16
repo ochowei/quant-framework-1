@@ -143,24 +143,34 @@ jobs:
           run = json.loads((output / "run.json").read_text(encoding="utf-8"))
           with (output / "metrics.csv").open(encoding="utf-8", newline="") as handle:
               rows = list(csv.DictReader(handle))
+          comparison = json.loads((output / "comparison.json").read_text(encoding="utf-8"))
           fields = [
-              ("final_equity", "Final equity (TWD)"),
-              ("total_invested_capital", "Invested capital (TWD)"),
-              ("investment_pnl", "Investment PnL (TWD)"),
-              ("twr", "TWR (ratio)"),
-              ("annualized_twr", "Annualized TWR (ratio)"),
-              ("xirr", "XIRR (ratio)"),
-              ("mdd", "MDD (ratio)"),
-              ("sharpe", "Sharpe"),
-              ("calmar", "Calmar"),
-              ("trade_count", "Trades"),
+              ("final_equity", "Final equity (TWD)", ",.2f"),
+              ("total_invested_capital", "Invested capital (TWD)", ",.2f"),
+              ("investment_pnl", "Investment PnL (TWD)", ",.2f"),
+              ("twr", "TWR", ".2%"),
+              ("annualized_twr", "Annualized TWR", ".2%"),
+              ("xirr", "XIRR", ".2%"),
+              ("mdd", "MDD", ".2%"),
+              ("sharpe", "Sharpe", ".3f"),
+              ("calmar", "Calmar", ".3f"),
+              ("trade_count", "Trades", ",.0f"),
+              ("total_transaction_cost", "Transaction costs (TWD)", ",.2f"),
           ]
           strategies = {
-              "base_buy_and_hold": "0050 Buy and Hold",
-              "leveraged_buy_and_hold": "00631L Buy and Hold",
-              "three_state_regime": "Three-state allocation",
+              "base_buy_and_hold": "0050 B&H",
+              "leveraged_buy_and_hold": "00631L B&H",
+              "three_state_regime": "Three-state",
           }
-          labels = ["Strategy", *(label for _, label in fields)]
+          period_labels = {
+              "research": "Research",
+              "out_of_sample": "Out-of-sample (historical partition)",
+              "full": "Full period",
+          }
+
+          def display(value, fmt):
+              return "N/A" if value == "" else format(float(value), fmt)
+
           lines = [
               "## Three-state regime study",
               "",
@@ -175,19 +185,23 @@ jobs:
           ]
           if os.environ["MODE"] == "exploratory_union":
               lines += ["**Calendar warning:** observed union does not prove complete market sessions.", ""]
-          for period in dict.fromkeys(row["period"] for row in rows):
+          for period, block in comparison["periods"].items():
+              subset = [row for row in rows if row["period"] == period]
+              by_strategy = {row["strategy"]: row for row in subset}
+              if len(subset) != len(strategies) or set(by_strategy) != set(strategies):
+                  raise ValueError(f"Unexpected strategies in period {period}")
+              window = block["window"]
               lines += [
-                  f"### {period}",
+                  f"### {period_labels.get(period, period)} ({window['start']} to {window['end']})",
                   "",
-                  "| " + " | ".join(labels) + " |",
-                  "| " + " | ".join(["---"] * len(labels)) + " |",
+                  "| Metric | " + " | ".join(strategies.values()) + " |",
+                  "| --- | ---: | ---: | ---: |",
               ]
-              for row in rows:
-                  if row["period"] == period:
-                      values = [row.get(key) or "N/A" for key, _ in fields]
-                      lines.append("| " + " | ".join([strategies[row["strategy"]], *values]) + " |")
+              for key, label, fmt in fields:
+                  values = [display(by_strategy[name][key], fmt) for name in strategies]
+                  lines.append("| " + " | ".join([label, *values]) + " |")
               lines.append("")
-          lines += ["All values are copied from Framework metrics. Download the run artifact for complete metrics, equity, trades and provenance.", ""]
+          lines += ["All metrics are from the Framework; only display rounding is applied. Download the artifact for complete unrounded metrics, equity, trades and provenance.", ""]
           with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as handle:
               handle.write("\n".join(lines))
           PY
