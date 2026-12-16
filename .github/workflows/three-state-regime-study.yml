@@ -81,11 +81,11 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13.5"
           enable-cache: false
@@ -207,7 +207,7 @@ jobs:
           PY
       - name: Upload study results
         if: ${{ success() && inputs.mode != 'dry_run' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: three-state-regime-${{ github.run_id }}-${{ github.run_attempt }}
           path: outputs/local/three_state_regime_reproduction/github-${{ github.run_id }}-${{ github.run_attempt }}/

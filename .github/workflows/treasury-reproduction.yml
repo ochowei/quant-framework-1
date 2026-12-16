@@ -34,11 +34,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13.5"
           enable-cache: false
@@ -70,7 +70,7 @@ jobs:
             echo "uv run --locked python -m scripts.treasury_debt_study --input $input --sha256 $hash --output $output"
           } > "$out/execution.txt"
           cat "$out/execution.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: current-study-evidence
@@ -80,12 +80,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: 61a2b8803c1b574c7dec925b575aef751dbfb76e
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           version: "0.13.13"
           python-version: "3.12.16"
@@ -133,7 +133,7 @@ jobs:
           } > "$out/execution.txt"
           cat "$out/execution.txt"
           echo "IP06C_REPRODUCTION_PASS"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: pinned-reproduction-evidence
@@ -150,12 +150,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: 61a2b8803c1b574c7dec925b575aef751dbfb76e
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           version: "0.13.13"
           python-version: "3.12.16"
@@ -250,7 +250,7 @@ jobs:
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
           echo 'PRESERVATION local PASS; archive retrieval and owner retention pending'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: archive-comparison-${{ matrix.role }}-evidence
