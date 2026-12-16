@@ -2198,3 +2198,153 @@ def test_runner_rejects_action_missing_at_requested_calendar_boundary(
             **common, output_dir=tmp_path / "reference"
         )
         assert result["metrics"] == reference["metrics"]
+
+
+@scenario(
+    FEATURE,
+    "Compare three-state timing against independent static funding allocations",
+)
+@pytest.mark.requirement("SP-058")
+def test_static_funding_comparison():
+    pass
+
+
+@given(
+    "fixed synthetic base and leveraged Snapshot inputs with unequal returns, contributions and costs",
+    target_fixture="static_study_args",
+)
+def static_study_args(tmp_path):
+    dates = ("2025-01-02", "2025-01-10", "2025-01-13", "2025-02-10", "2025-02-11")
+    base, bm = _write_verified_csv_snapshot(
+        tmp_path,
+        "STATIC_BASE",
+        [(d, p, p) for d, p in zip(dates, (100, 120, 110, 90, 100), strict=True)],
+    )
+    lev, lm = _write_verified_csv_snapshot(
+        tmp_path,
+        "STATIC_LEV",
+        [(d, p, p) for d, p in zip(dates, (100, 80, 90, 130, 120), strict=True)],
+    )
+    return dict(
+        signal_prices=base,
+        signal_manifest=bm,
+        signal_instrument="BASE",
+        base_prices=base,
+        base_manifest=bm,
+        base_instrument="BASE",
+        leveraged_prices=lev,
+        leveraged_manifest=lm,
+        leveraged_instrument="LEV",
+        research_start=date(2025, 1, 2),
+        research_end=date(2025, 1, 13),
+        start=date(2025, 2, 10),
+        end=date(2025, 2, 11),
+        calendar_mode="observed_union",
+        sma_windows=(2, 3),
+        initial_capital=10000.0,
+        contribution_amount=1000.0,
+        contribution_day=10,
+        buy_fee_bps=14.25,
+        min_fee=2.0,
+        timezone="UTC",
+    )
+
+
+@when(
+    "the regime runner includes static funding allocations across research and evaluation periods",
+    target_fixture="static_study",
+)
+def run_static_study(static_study_args, tmp_path):
+    runner = _regime_runner()
+    output = tmp_path / "static"
+    result = runner.run_regime_allocation_study(
+        **static_study_args, output_dir=output, include_static_allocations=True
+    )
+    return result, output
+
+
+def _read_static_csv(path):
+    with path.open(newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+@then("each static allocation matches independent funded sleeves without rebalancing")
+def check_static_sleeves(static_study, static_study_args, tmp_path):
+    result, output = static_study
+    runner = _regime_runner()
+    for pct in (25, 50, 75):
+        key = f"static_{100 - pct}_{pct}_buy_and_hold"
+        curves = []
+        trades = []
+        for role, fraction in (
+            ("base", (100 - pct) / 100),
+            ("leveraged", pct / 100),
+        ):
+            sleeve_out = tmp_path / f"{key}_{role}"
+            args = {
+                **static_study_args,
+                "initial_capital": static_study_args["initial_capital"] * fraction,
+                "contribution_amount": static_study_args["contribution_amount"] * fraction,
+            }
+            runner.run_regime_allocation_study(**args, output_dir=sleeve_out)
+            curves.append(
+                _read_static_csv(sleeve_out / f"{role}_buy_and_hold_equity.csv")
+            )
+            trades.extend(
+                _read_static_csv(sleeve_out / f"{role}_buy_and_hold_trades.csv")
+            )
+        combined = _read_static_csv(output / f"{key}_equity.csv")
+        for row, base, lev in zip(combined, *curves, strict=True):
+            assert row["session"] == base["session"] == lev["session"]
+            for field in ("total_equity", "cash", "external_cash_flow", "transaction_cost"):
+                assert float(row[field]) == pytest.approx(
+                    float(base[field]) + float(lev[field])
+                )
+        actual = _read_static_csv(output / f"{key}_trades.csv")
+        assert len(actual) == len(trades)
+        assert all(row["side"] == "buy" for row in actual)
+        assert result["metrics"][key]["trade_count"] == len(trades)
+        wealth = 1.0
+        peak = 1.0
+        mdd = 0.0
+        prior = static_study_args["initial_capital"]
+        for row in combined:
+            equity = float(row["total_equity"])
+            wealth *= equity / (prior + float(row["external_cash_flow"]))
+            peak = max(peak, wealth)
+            mdd = min(mdd, wealth / peak - 1)
+            prior = equity
+        assert result["metrics"][key]["twr"] == pytest.approx(wealth - 1)
+        assert result["metrics"][key]["mdd"] == pytest.approx(mdd)
+
+
+@then("all static portfolios have common external funding, continuous period metrics and comparison evidence")
+def check_static_periods(static_study):
+    result, output = static_study
+    run = json.loads((output / "run.json").read_text())
+    assert run["static_allocations"] == {
+        "static_75_25_buy_and_hold": {"BASE": 0.75, "LEV": 0.25},
+        "static_50_50_buy_and_hold": {"BASE": 0.5, "LEV": 0.5},
+        "static_25_75_buy_and_hold": {"BASE": 0.25, "LEV": 0.75},
+    }
+    for block in result["periods"].values():
+        assert len(block["metrics"]) == 6
+        for key in run["static_allocations"]:
+            metrics = block["metrics"][key]
+            assert metrics["external_cash_flow"] == pytest.approx(
+                block["metrics"]["base_buy_and_hold"]["external_cash_flow"]
+            )
+            assert metrics["session_count"] == block["metrics"]["base_buy_and_hold"]["session_count"]
+            assert f"vs_{key}" in block["comparisons"]
+            assert all(field in metrics for field in ("annualized_twr", "sharpe", "calmar", "xirr"))
+    for key in run["static_allocations"]:
+        assert result["periods"]["out_of_sample"]["metrics"][key][
+            "starting_equity"
+        ] == pytest.approx(result["periods"]["research"]["metrics"][key]["final_equity"])
+
+
+def test_static_flag_parser():
+    from selective_prediction.cli import parser
+
+    assert parser().parse_args(["regime-allocation", "--include-static-allocations"]).include_static_allocations
+    assert not parser().parse_args(["regime-allocation"]).include_static_allocations

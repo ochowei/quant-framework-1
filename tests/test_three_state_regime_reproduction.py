@@ -170,3 +170,11 @@ def test_us_cost_override_and_coverage(tmp_path):
                 "2026-12-10",
             ]
         )
+
+
+def test_study_requests_static_baselines(tmp_path):
+    args = study.parse_args(
+        ["--repo-root", str(tmp_path), "--exploratory-union", "--dry-run"]
+    )
+    command, _ = study.build_command(args)
+    assert "--include-static-allocations" in command
