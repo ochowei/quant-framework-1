@@ -2290,7 +2290,8 @@ def check_static_sleeves(static_study, static_study_args, tmp_path):
             args = {
                 **static_study_args,
                 "initial_capital": static_study_args["initial_capital"] * fraction,
-                "contribution_amount": static_study_args["contribution_amount"] * fraction,
+                "contribution_amount": static_study_args["contribution_amount"]
+                * fraction,
             }
             runner.run_regime_allocation_study(**args, output_dir=sleeve_out)
             curves.append(
@@ -2329,7 +2330,9 @@ def check_static_sleeves(static_study, static_study_args, tmp_path):
         assert result["metrics"][key]["mdd"] == pytest.approx(mdd)
 
 
-@then("all static portfolios have common external funding, continuous period metrics and comparison evidence")
+@then(
+    "all static portfolios have common external funding, continuous period metrics and comparison evidence"
+)
 def check_static_periods(static_study):
     result, output = static_study
     run = json.loads((output / "run.json").read_text())
@@ -2345,17 +2348,21 @@ def check_static_periods(static_study):
             assert metrics["external_cash_flow"] == pytest.approx(
                 block["metrics"]["base_buy_and_hold"]["external_cash_flow"]
             )
-            assert metrics["session_count"] == block["metrics"]["base_buy_and_hold"][
-                "session_count"
-            ]
+            assert (
+                metrics["session_count"]
+                == block["metrics"]["base_buy_and_hold"]["session_count"]
+            )
             assert f"vs_{key}" in block["comparisons"]
             assert all(
-                field in metrics for field in ("annualized_twr", "sharpe", "calmar", "xirr")
+                field in metrics
+                for field in ("annualized_twr", "sharpe", "calmar", "xirr")
             )
     for key in run["static_allocations"]:
         assert result["periods"]["out_of_sample"]["metrics"][key][
             "starting_equity"
-        ] == pytest.approx(result["periods"]["research"]["metrics"][key]["final_equity"])
+        ] == pytest.approx(
+            result["periods"]["research"]["metrics"][key]["final_equity"]
+        )
 
 
 def test_static_flag_parser():
