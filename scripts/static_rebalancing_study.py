@@ -1,7 +1,7 @@
 """Run fixed-allocation periodic rebalancing comparison study via the Framework.
 
 Place in scripts/ and run from the quant-framework-1 repository root:
-    uv run --locked python scripts/static_rebalancing_study.py --help
+    uv run --locked python -m scripts.static_rebalancing_study --help
 
 Evaluates up to 51 combinations across three MarketProfiles:
   - tw_2x (0050.TW / 00631L.TW, TWD, TWSE Snapshot, 14.25 bps fees + 10 bps sell tax)

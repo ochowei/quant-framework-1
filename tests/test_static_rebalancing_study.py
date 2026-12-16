@@ -6,6 +6,9 @@ import csv
 import importlib
 import importlib.util
 import json
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -204,3 +207,31 @@ def test_aggregate_outputs_writes_metrics_and_comparisons(tmp_path):
     assert float(
         monthly_research["delta_total_transaction_cost_vs_same_none"]
     ) == pytest.approx(150.0)
+
+
+def test_module_invocation_dry_run_cli():
+    repo_root = Path(__file__).resolve().parents[1]
+    for module_name in (
+        "scripts.static_rebalancing_study",
+        "scripts.three_state_regime_reproduction",
+    ):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                module_name,
+                "--repo-root",
+                str(repo_root),
+                "--execution-id",
+                "dry-run-smoke",
+                "--exploratory-union",
+                "--dry-run",
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, (
+            f"{module_name} failed:\nstdout={proc.stdout}\nstderr={proc.stderr}"
+        )

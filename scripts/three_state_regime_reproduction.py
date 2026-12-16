@@ -1,7 +1,7 @@
 """Run fixed-parameter Taiwan or US three-state allocation via the Framework.
 
 Place in scripts/ and run from the quant-framework-1 repository root:
-    uv run --locked python scripts/three_state_regime_reproduction.py --help
+    uv run --locked python -m scripts.three_state_regime_reproduction --help
 
 A separately sourced, SHA-256-pinned calendar is preferred. For exploratory
 runs only, explicitly select --exploratory-union. Actual execution requires
