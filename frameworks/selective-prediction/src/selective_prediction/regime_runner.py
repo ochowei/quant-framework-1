@@ -10,14 +10,14 @@ import platform
 import re
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .baseline import _sessions
-from .contracts import ContractValidationError, MarketData
+from .contracts import ContractValidationError, CorporateActionEvent, MarketData
 from .data import SnapshotDataInput
 from .portfolio_contracts import (
     CommonEvaluationWindow,
@@ -122,6 +122,7 @@ def compute_regime_parameter_hash(
     calendar_mode: str | None = None,
     calendar_sha256: str | None = None,
     timezone: str = "America/New_York",
+    corporate_actions_sha256: str | None = None,
 ) -> str:
     """Compute canonical SHA-256 digest of all regime-allocation strategy parameters."""
     payload = {
@@ -158,8 +159,72 @@ def compute_regime_parameter_hash(
         payload["calendar_mode"] = calendar_mode
         payload["calendar_sha256"] = calendar_sha256
         payload["timezone"] = timezone
+    if corporate_actions_sha256 is not None:
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", corporate_actions_sha256):
+            raise ContractValidationError("invalid corporate actions SHA-256")
+        payload["corporate_actions_sha256"] = corporate_actions_sha256.lower()
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _load_corporate_actions(
+    path: Path | None,
+    expected_sha256: str | None,
+    instruments: set[str],
+) -> tuple[dict[str, tuple[CorporateActionEvent, ...]], dict[str, Any] | None]:
+    if path is None:
+        if expected_sha256 is not None:
+            raise ContractValidationError("corporate actions file is required")
+        return {}, None
+    if expected_sha256 is None:
+        raise ContractValidationError("corporate actions require their SHA-256")
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != expected_sha256.lower():
+        raise ContractValidationError("corporate actions SHA-256 mismatch")
+    try:
+        document = json.loads(raw)
+        if not isinstance(document, dict) or not isinstance(
+            document.get("events"), list
+        ):
+            raise ContractValidationError("corporate actions must contain an events list")
+        grouped: dict[str, list[CorporateActionEvent]] = {}
+        for record in document["events"]:
+            if not isinstance(record, dict):
+                raise ContractValidationError("invalid corporate action record")
+            instrument = record["instrument"]
+            if not isinstance(instrument, str) or instrument not in instruments:
+                raise ContractValidationError("unknown corporate action instrument")
+            effective = date.fromisoformat(record["effective_session"])
+            raw_availability = record.get("available_at")
+            availability = None
+            if raw_availability is not None:
+                if not isinstance(raw_availability, str):
+                    raise ContractValidationError("invalid corporate action availability")
+                try:
+                    availability = date.fromisoformat(raw_availability)
+                except ValueError:
+                    availability = _parse_aware_iso_timestamp(
+                        raw_availability, "action availability"
+                    )
+            event = CorporateActionEvent(
+                event_id=record["event_id"],
+                effective_session=effective,
+                kind=record["kind"],
+                value=record["value"],
+                source_id=record["source_id"],
+                source_version=record["source_version"],
+                source_sha256=record["source_sha256"],
+                available_at=availability,
+            )
+            grouped.setdefault(instrument, []).append(event)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ContractValidationError(f"invalid corporate actions: {exc}") from exc
+    return {key: tuple(events) for key, events in grouped.items()}, {
+        "sha256": digest,
+        "events": document["events"],
+        "availability": "daily_cutoff_assumption_unverified",
+    }
 
 
 def _write_equity_csv(path: Path, curve: list[dict[str, Any]]) -> None:
@@ -257,6 +322,8 @@ def run_regime_allocation_study(
     calendar: Path | None = None,
     calendar_sha256: str | None = None,
     calendar_mode: str | None = None,
+    corporate_actions: Path | None = None,
+    corporate_actions_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Run 3-way comparison: base B&H, leveraged B&H, and 3-state regime with verifiable freeze."""
     if start > end:
@@ -276,6 +343,11 @@ def run_regime_allocation_study(
     if output_dir.exists():
         raise ContractValidationError(f"Output directory already exists: {output_dir}")
 
+    actions_by_instrument, action_provenance = _load_corporate_actions(
+        corporate_actions,
+        corporate_actions_sha256,
+        {signal_instrument, base_instrument, leveraged_instrument},
+    )
     effective_weights = (
         dict(regime_weights)
         if regime_weights is not None
@@ -311,6 +383,9 @@ def run_regime_allocation_study(
         calendar_mode="explicit" if calendar is not None else calendar_mode,
         calendar_sha256=calendar_sha256,
         timezone=timezone,
+        corporate_actions_sha256=(
+            action_provenance["sha256"] if action_provenance is not None else None
+        ),
     )
 
     try:
@@ -445,6 +520,10 @@ def run_regime_allocation_study(
             or (signal_split_mode == "raw_split_aware" and inst == signal_instrument),
             require_dividend_actions=dividend_mode != "none",
         )
+        if inst in actions_by_instrument:
+            assets[inst] = replace(
+                assets[inst], corporate_actions=actions_by_instrument[inst]
+            )
         if execution_price_column:
             exec_assets[inst] = loader.load(
                 p_path,
@@ -474,6 +553,20 @@ def run_regime_allocation_study(
                     or available_at.tzinfo is None
                     or available_at.utcoffset() is None
                 ):
+                    complete = False
+                    continue
+                available_local = available_at.astimezone(tz)
+                if latest_known is None or available_local > latest_known:
+                    latest_known = available_local
+
+        for series in assets.values():
+            for event in series.corporate_actions:
+                if event.effective_session > research_end:
+                    continue
+                if latest_session is None or event.effective_session > latest_session:
+                    latest_session = event.effective_session
+                available_at = event.available_at
+                if not isinstance(available_at, datetime):
                     complete = False
                     continue
                 available_local = available_at.astimezone(tz)
@@ -878,6 +971,7 @@ def run_regime_allocation_study(
         if signal_split_mode == "raw_split_aware"
         else "unverified",
         "calendar": calendar_info,
+        "corporate_actions": action_provenance,
         "provenance": {
             inst: {
                 "snapshot_id": md.snapshot_id,
@@ -950,6 +1044,8 @@ def run_from_cli_args(
         calendar=args.calendar,
         calendar_sha256=args.calendar_sha256,
         calendar_mode=args.calendar_mode,
+        corporate_actions=getattr(args, "corporate_actions", None),
+        corporate_actions_sha256=getattr(args, "corporate_actions_sha256", None),
         currency=args.currency,
         timezone=args.timezone,
         risk_free_rate=args.risk_free_rate,

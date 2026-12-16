@@ -41,6 +41,8 @@ def parser():
     cli.add_argument("--dataset-id")
     cli.add_argument("--calendar", type=Path)
     cli.add_argument("--calendar-sha256")
+    cli.add_argument("--corporate-actions", type=Path)
+    cli.add_argument("--corporate-actions-sha256")
     cli.add_argument("--calendar-mode", choices=["explicit", "observed_union"])
     cli.add_argument("--timezone", default="America/New_York")
     cli.add_argument("--price-unit")
