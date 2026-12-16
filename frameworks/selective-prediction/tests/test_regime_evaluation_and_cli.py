@@ -2346,5 +2346,8 @@ def check_static_periods(static_study):
 def test_static_flag_parser():
     from selective_prediction.cli import parser
 
-    assert parser().parse_args(["regime-allocation", "--include-static-allocations"]).include_static_allocations
-    assert not parser().parse_args(["regime-allocation"]).include_static_allocations
+    base_args = ["regime-allocation", "--output", "unused"]
+    assert parser().parse_args(
+        [*base_args, "--include-static-allocations"]
+    ).include_static_allocations
+    assert not parser().parse_args(base_args).include_static_allocations
