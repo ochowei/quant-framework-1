@@ -80,11 +80,16 @@ def test_metrics_are_copied_without_recalculation(tmp_path):
 def test_us_profiles(tmp_path, profile, leveraged):
     args = study.parse_args(
         [
-            "--repo-root", str(tmp_path), "--profile", profile,
-            "--exploratory-union", "--dry-run",
+            "--repo-root",
+            str(tmp_path),
+            "--profile",
+            profile,
+            "--exploratory-union",
+            "--dry-run",
         ]
     )
     command, _ = study.build_command(args)
+
     def value(flag):
         return command[command.index(flag) + 1]
 
@@ -94,7 +99,9 @@ def test_us_profiles(tmp_path, profile, leveraged):
     assert value("--leveraged-member") == f"etfs/{leveraged}.csv"
     assert value("--signal-manifest").endswith("yahoo-finance-20261208.yaml")
     assert value("--base-manifest") == value("--signal-manifest")
-    assert value("--leveraged-manifest").endswith("yahoo-finance-leveraged-etfs-20261211.yaml")
+    assert value("--leveraged-manifest").endswith(
+        "yahoo-finance-leveraged-etfs-20261211.yaml"
+    )
     assert value("--currency") == "USD"
     assert value("--timezone") == "America/New_York"
     assert value("--adjustment-semantics") == "split_adjusted"
@@ -116,24 +123,50 @@ def test_us_profiles(tmp_path, profile, leveraged):
 def test_us_cost_override_and_coverage(tmp_path):
     args = study.parse_args(
         [
-            "--profile", "spy_2x", "--exploratory-union", "--dry-run",
-            "--buy-fee-bps", "2", "--sell-fee-bps", "3", "--sell-tax-bps", "1",
-            "--research-start", "2008-01-02", "--research-end", "2019-12-31",
-            "--start", "2020-01-02",
+            "--profile",
+            "spy_2x",
+            "--exploratory-union",
+            "--dry-run",
+            "--buy-fee-bps",
+            "2",
+            "--sell-fee-bps",
+            "3",
+            "--sell-tax-bps",
+            "1",
+            "--research-start",
+            "2008-01-02",
+            "--research-end",
+            "2019-12-31",
+            "--start",
+            "2020-01-02",
         ]
     )
     command, _ = study.build_command(args)
     for flag, value in [
-        ("--buy-fee-bps", 2), ("--sell-fee-bps", 3), ("--sell-tax-bps", 1),
+        ("--buy-fee-bps", 2),
+        ("--sell-fee-bps", 3),
+        ("--sell-tax-bps", 1),
     ]:
         assert float(command[command.index(flag) + 1]) == value
     with pytest.raises(SystemExit):
         study.parse_args(
-            ["--profile", "spy_3x", "--exploratory-union", "--dry-run",
-             "--research-start", "2008-01-02"]
+            [
+                "--profile",
+                "spy_3x",
+                "--exploratory-union",
+                "--dry-run",
+                "--research-start",
+                "2008-01-02",
+            ]
         )
     with pytest.raises(SystemExit):
         study.parse_args(
-            ["--profile", "spy_2x", "--exploratory-union", "--dry-run",
-             "--end", "2026-12-10"]
+            [
+                "--profile",
+                "spy_2x",
+                "--exploratory-union",
+                "--dry-run",
+                "--end",
+                "2026-12-10",
+            ]
         )

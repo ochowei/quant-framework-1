@@ -1,4 +1,4 @@
-"""Run the fixed-parameter Taiwan three-state allocation study via the Framework.
+"""Run fixed-parameter Taiwan or US three-state allocation via the Framework.
 
 Place in scripts/ and run from the quant-framework-1 repository root:
     uv run --locked python scripts/three_state_regime_reproduction.py --help
@@ -7,9 +7,18 @@ A separately sourced, SHA-256-pinned calendar is preferred. For exploratory
 runs only, explicitly select --exploratory-union. Actual execution requires
 confirmation of applicable data-use rights. No data is downloaded or published.
 
-Uses the registered TWSE Snapshot, unadjusted Close signals, split-aware SMA,
-next-tradable-session Open fills, split accounting and cash dividends. Defaults
-are provisional reconstruction assumptions, not verified original article terms.
+Profiles: tw_2x (0050/00631L, TWSE Snapshot), spy_2x (SPY/SSO),
+spy_3x (SPY/UPRO). US inputs use the pinned Yahoo Finance base and leveraged
+Snapshots separately. All use Close signals, next-tradable-session Open fills,
+and cash dividends. Taiwan uses raw prices and split accounting; US OHLC is
+already split-adjusted and must not be adjusted again. Amounts are in the
+profile currency (no FX conversion). US fees/tax default to zero as a modeling
+assumption, not a claim of actual broker or tax costs. Override fees as needed.
+All profiles default to a 2015-01-05 start, with the US end capped at the
+common coverage date 2026-12-07. Use --research-start/--research-end/--start/
+--end to select dates; --fixed-period uses only start/end.
+Results remain under outputs/local/three_state_regime_reproduction/<execution-id>/.
+Defaults are provisional reconstruction assumptions, not verified original article terms.
 The Framework labels its run as exploration; this wrapper does not certify PIT,
 prior freeze, historical-calendar completeness, or formal reproduction.
 """
@@ -25,16 +34,80 @@ import re
 import shlex
 import subprocess
 import sys
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from uuid import uuid4
 
 ASSET = "three_state_regime_reproduction"
 DATASET = "market-data-daily"
-SNAPSHOT = "twse-taiwan-etfs-20261215"
-BASE = "0050.TW"
-LEVERAGED = "00631L.TW"
 STRATEGIES = ("base_buy_and_hold", "leveraged_buy_and_hold", "three_state_regime")
+
+
+@dataclass(frozen=True)
+class MarketProfile:
+    base: str
+    leveraged: str
+    base_snapshot: str
+    leveraged_snapshot: str
+    currency: str
+    timezone: str
+    adjustment_semantics: str
+    signal_split_mode: str
+    apply_splits: bool
+    coverage_start: date
+    coverage_end: date
+    fee_bps: float
+    sell_tax_bps: float
+
+
+PROFILES = {
+    "tw_2x": MarketProfile(
+        "0050.TW",
+        "00631L.TW",
+        "twse-taiwan-etfs-20261215",
+        "twse-taiwan-etfs-20261215",
+        "TWD",
+        "Asia/Taipei",
+        "unadjusted_close",
+        "raw_split_aware",
+        True,
+        date(2014, 10, 31),
+        date(2026, 12, 15),
+        14.25,
+        10.0,
+    ),
+    "spy_2x": MarketProfile(
+        "SPY",
+        "SSO",
+        "yahoo-finance-20261208",
+        "yahoo-finance-leveraged-etfs-20261211",
+        "USD",
+        "America/New_York",
+        "split_adjusted",
+        "legacy",
+        False,
+        date(2006, 6, 21),
+        date(2026, 12, 7),
+        0.0,
+        0.0,
+    ),
+    "spy_3x": MarketProfile(
+        "SPY",
+        "UPRO",
+        "yahoo-finance-20261208",
+        "yahoo-finance-leveraged-etfs-20261211",
+        "USD",
+        "America/New_York",
+        "split_adjusted",
+        "legacy",
+        False,
+        date(2009, 6, 25),
+        date(2026, 12, 7),
+        0.0,
+        0.0,
+    ),
+}
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -43,6 +116,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if not (default_root / "frameworks" / "selective-prediction").is_dir():
         default_root = Path.cwd()
     parser.add_argument("--repo-root", type=Path, default=default_root)
+    parser.add_argument("--profile", choices=PROFILES, default="tw_2x")
     calendar = parser.add_mutually_exclusive_group(required=True)
     calendar.add_argument("--calendar", type=Path, help="Fixed external calendar JSON")
     calendar.add_argument("--exploratory-union", action="store_true")
@@ -68,21 +142,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=date.fromisoformat,
         help="OOS start, or full-window start in --fixed-period mode",
     )
-    parser.add_argument("--end", type=date.fromisoformat, default=date(2026, 12, 15))
+    parser.add_argument("--end", type=date.fromisoformat)
     parser.add_argument("--sma-windows", type=int, nargs=2, default=[10, 250])
     parser.add_argument("--buffer-pct", type=float, default=0.02)
     parser.add_argument("--initial-capital", type=float, default=100000.0)
     parser.add_argument("--contribution-amount", type=float, default=10000.0)
     parser.add_argument("--contribution-day", type=int, default=1)
-    parser.add_argument("--buy-fee-bps", type=float, default=14.25)
-    parser.add_argument("--sell-fee-bps", type=float, default=14.25)
-    parser.add_argument("--sell-tax-bps", type=float, default=10.0)
+    parser.add_argument("--buy-fee-bps", type=float)
+    parser.add_argument("--sell-fee-bps", type=float)
+    parser.add_argument("--sell-tax-bps", type=float)
     parser.add_argument("--min-fee", type=float, default=0.0)
     parser.add_argument("--slippage-bps", type=float, default=0.0)
     parser.add_argument("--dividend-mode", choices=["cash", "reinvest"], default="cash")
     parser.add_argument("--execution-id", default=None)
     parser.add_argument("--dry-run", action="store_true", help="Print command only")
     args = parser.parse_args(argv)
+    profile = PROFILES[args.profile]
+    if args.end is None:
+        args.end = profile.coverage_end
+    if args.buy_fee_bps is None:
+        args.buy_fee_bps = profile.fee_bps
+    if args.sell_fee_bps is None:
+        args.sell_fee_bps = profile.fee_bps
+    if args.sell_tax_bps is None:
+        args.sell_tax_bps = profile.sell_tax_bps
     args.repo_root = args.repo_root.expanduser().resolve()
     if args.calendar is not None:
         args.calendar = args.calendar.expanduser().resolve()
@@ -106,6 +189,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         and not args.research_start <= args.research_end < args.start
     ):
         parser.error("require research-start <= research-end < OOS start")
+    if args.profile != "tw_2x":
+        first = args.start if args.fixed_period else args.research_start
+        if first < profile.coverage_start or args.end > profile.coverage_end:
+            parser.error(
+                f"dates outside {args.profile} common coverage: "
+                f"{profile.coverage_start} to {profile.coverage_end}"
+            )
     if not 0 < args.sma_windows[0] < args.sma_windows[1]:
         parser.error("require 0 < short SMA < long SMA")
     if not math.isfinite(args.buffer_pct) or not 0 <= args.buffer_pct < 1:
@@ -140,8 +230,7 @@ def build_command(args: argparse.Namespace) -> tuple[list[str], Path]:
     root = args.repo_root
     framework = root / "frameworks" / "selective-prediction"
     dataset = root / "datasets" / DATASET
-    manifest = dataset / "snapshots" / f"{SNAPSHOT}.yaml"
-    members = dataset / "files" / SNAPSHOT
+    profile = PROFILES[args.profile]
     output = root / "outputs" / "local" / ASSET / args.execution_id
     cmd = [
         "uv",
@@ -152,11 +241,13 @@ def build_command(args: argparse.Namespace) -> tuple[list[str], Path]:
         "selective-prediction",
         "regime-allocation",
     ]
-    for role, instrument in (
-        ("signal", BASE),
-        ("base", BASE),
-        ("leveraged", LEVERAGED),
+    for role, instrument, snapshot in (
+        ("signal", profile.base, profile.base_snapshot),
+        ("base", profile.base, profile.base_snapshot),
+        ("leveraged", profile.leveraged, profile.leveraged_snapshot),
     ):
+        manifest = dataset / "snapshots" / f"{snapshot}.yaml"
+        members = dataset / "files" / snapshot
         member = f"etfs/{instrument}.csv"
         cmd.extend(
             [
@@ -192,8 +283,8 @@ def build_command(args: argparse.Namespace) -> tuple[list[str], Path]:
             json.dumps(
                 {
                     "warmup": {},
-                    "all_above": {LEVERAGED: 1.0},
-                    "partial_above": {BASE: 1.0},
+                    "all_above": {profile.leveraged: 1.0},
+                    "partial_above": {profile.base: 1.0},
                     "all_below": {},
                 },
                 separators=(",", ":"),
@@ -219,18 +310,19 @@ def build_command(args: argparse.Namespace) -> tuple[list[str], Path]:
             "--dividend-mode",
             args.dividend_mode,
             "--currency",
-            "TWD",
+            profile.currency,
             "--timezone",
-            "Asia/Taipei",
+            profile.timezone,
             "--risk-free-rate",
             "0",
             "--signal-split-mode",
-            "raw_split_aware",
+            profile.signal_split_mode,
             "--adjustment-semantics",
-            "unadjusted_close",
-            "--apply-splits",
+            profile.adjustment_semantics,
         ]
     )
+    if profile.apply_splits:
+        cmd.append("--apply-splits")
     if not args.fixed_period:
         cmd.extend(
             [
@@ -321,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
             json.dump(
                 {
                     "execution_id": args.execution_id,
+                    "profile": args.profile,
+                    "currency": PROFILES[args.profile].currency,
                     "repository_commit": commit,
                     "worktree_clean_before_execution": not bool(status.strip()),
                     "script_sha256": hashlib.sha256(
