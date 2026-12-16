@@ -1308,3 +1308,58 @@ def test_independent_actions_with_inflows_costs_and_oos(strategy_kind):
         .evaluate(extended, period_start=days[3], period_end=days[-1])
         .items
     } == metrics
+
+
+@pytest.mark.requirement("SP-048", "SP-053", "SP-055")
+@pytest.mark.parametrize("strategy_kind", ["buy_hold", "regime"])
+def test_future_adjusted_price_split_cannot_invalidate_past_window(strategy_kind):
+    from dataclasses import replace
+    from selective_prediction.contracts import CorporateActionEvent
+
+    days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6))
+    data = _md(
+        "ETF",
+        tuple((d, 100 + i, 0, 1) for i, d in enumerate(days)),
+        adjustment_semantics="split_adjusted",
+    )
+    market = PortfolioMarketData(
+        "future-action", {"ETF": data}, days, "synthetic", "UTC", "USD"
+    )
+    window = CommonEvaluationWindow(days[0], days[-1], {"ETF": date(2025, 1, 1)})
+    execution = ps_mod.ExecutionConfig(apply_splits=True)
+    if strategy_kind == "buy_hold":
+        strategy = ps_mod.MultiAssetBuyAndHoldStrategy(
+            initial_capital=1000, weights={"ETF": 1}, execution_config=execution
+        )
+    else:
+        config = ps_mod.RegimeAllocationConfig(
+            detector_config=RegimeDetectorConfig("ETF", (SmaBandRule("sma2", 2),)),
+            regime_weights={"warmup": {}, "all_above": {"ETF": 1}, "all_below": {}},
+        )
+        strategy = ps_mod.RegimeAllocationStrategy(
+            initial_capital=1000, allocation_config=config, execution_config=execution
+        )
+    baseline = strategy.run(market, window)
+    future = CorporateActionEvent(
+        event_id="future",
+        effective_session=date(2025, 1, 7),
+        kind="split",
+        value=2,
+        source_id="synthetic",
+        source_version="1",
+        source_sha256="a" * 64,
+    )
+    with_future = replace(
+        market, assets={"ETF": replace(data, corporate_actions=(future,))}
+    )
+    observed = strategy.run(with_future, window)
+    assert observed.snapshots == baseline.snapshots
+    assert observed.trades == baseline.trades
+    in_window = replace(future, effective_session=days[-1])
+    with pytest.raises(ContractValidationError, match="adjusted"):
+        strategy.run(
+            replace(
+                market, assets={"ETF": replace(data, corporate_actions=(in_window,))}
+            ),
+            window,
+        )
