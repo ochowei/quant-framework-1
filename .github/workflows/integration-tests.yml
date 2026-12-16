@@ -34,12 +34,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13.5"
           enable-cache: false
@@ -50,7 +50,7 @@ jobs:
           bash tests/integration_operations.sh "$RUNNER_TEMP/operations-evidence" | tee "$RUNNER_TEMP/operations-evidence/operations.log"
       - name: Preserve exercise evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: operations-evidence
           path: ${{ runner.temp }}/operations-evidence/
@@ -59,12 +59,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13.5"
           enable-cache: false
@@ -75,7 +75,7 @@ jobs:
           bash tests/integration_capabilities.sh "$RUNNER_TEMP/capability-evidence" | tee "$RUNNER_TEMP/capability-evidence/operations.log"
       - name: Preserve capability evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: capability-evidence
           path: ${{ runner.temp }}/capability-evidence/
