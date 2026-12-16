@@ -2214,7 +2214,13 @@ def test_static_funding_comparison():
     target_fixture="static_study_args",
 )
 def static_study_args(tmp_path):
-    dates = ("2025-01-02", "2025-01-10", "2025-01-13", "2025-02-10", "2025-02-11")
+    dates = (
+        "2025-01-02",
+        "2025-01-10",
+        "2025-01-13",
+        "2025-02-10",
+        "2025-02-11",
+    )
     base, bm = _write_verified_csv_snapshot(
         tmp_path,
         "STATIC_BASE",
@@ -2296,7 +2302,12 @@ def check_static_sleeves(static_study, static_study_args, tmp_path):
         combined = _read_static_csv(output / f"{key}_equity.csv")
         for row, base, lev in zip(combined, *curves, strict=True):
             assert row["session"] == base["session"] == lev["session"]
-            for field in ("total_equity", "cash", "external_cash_flow", "transaction_cost"):
+            for field in (
+                "total_equity",
+                "cash",
+                "external_cash_flow",
+                "transaction_cost",
+            ):
                 assert float(row[field]) == pytest.approx(
                     float(base[field]) + float(lev[field])
                 )
@@ -2334,9 +2345,13 @@ def check_static_periods(static_study):
             assert metrics["external_cash_flow"] == pytest.approx(
                 block["metrics"]["base_buy_and_hold"]["external_cash_flow"]
             )
-            assert metrics["session_count"] == block["metrics"]["base_buy_and_hold"]["session_count"]
+            assert metrics["session_count"] == block["metrics"]["base_buy_and_hold"][
+                "session_count"
+            ]
             assert f"vs_{key}" in block["comparisons"]
-            assert all(field in metrics for field in ("annualized_twr", "sharpe", "calmar", "xirr"))
+            assert all(
+                field in metrics for field in ("annualized_twr", "sharpe", "calmar", "xirr")
+            )
     for key in run["static_allocations"]:
         assert result["periods"]["out_of_sample"]["metrics"][key][
             "starting_equity"
@@ -2347,7 +2362,9 @@ def test_static_flag_parser():
     from selective_prediction.cli import parser
 
     base_args = ["regime-allocation", "--output", "unused"]
-    assert parser().parse_args(
-        [*base_args, "--include-static-allocations"]
-    ).include_static_allocations
+    assert (
+        parser()
+        .parse_args([*base_args, "--include-static-allocations"])
+        .include_static_allocations
+    )
     assert not parser().parse_args(base_args).include_static_allocations
