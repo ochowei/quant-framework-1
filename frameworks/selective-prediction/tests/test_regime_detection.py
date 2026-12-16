@@ -563,3 +563,51 @@ def check_action_only_resumption(action_only_result):
     assert resumed.signal_available is True
     assert resumed.regime_id == "all_above"
     assert resumed.rule_states["sma3"].sma == pytest.approx(27.5)
+
+
+@pytest.mark.requirement("SP-027", "SP-053")
+def test_independent_reverse_and_multiple_splits_are_causal_and_deduplicated():
+    from selective_prediction.contracts import CorporateActionEvent
+
+    md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5, 55, 55])
+    days = tuple(obs.session_date for obs in md.observations)
+    first = CorporateActionEvent(
+        "first", days[3], "split", 4.0, "actions", "1", "a" * 64, days[2]
+    )
+    second = CorporateActionEvent(
+        "reverse", days[4], "split", 0.5, "actions", "1", "a" * 64, days[3]
+    )
+    obs = md.observations
+    md = replace(
+        md,
+        observations=obs[:3] + (replace(obs[3], split_ratio=4),) + obs[5:],
+        corporate_actions=(first, second),
+    )
+    mod = _regime_module()
+    detector = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig(
+            "SIGNAL_ETF",
+            (mod.SmaBandRule("sma3", 3, 0.02),),
+            split_mode="raw_split_aware",
+        )
+    )
+    out = detector.detect(md, sessions=days)
+    assert out[3].rule_states["sma3"].sma == pytest.approx(27.5)
+    assert out[4].signal_available is False
+    assert out[4].rule_states["sma3"].sma == pytest.approx(55)
+    assert out[5].rule_states["sma3"].sma == pytest.approx(55)
+    assert out[5].regime_id == "all_above"
+    prior = detector.detect(replace(md, corporate_actions=(first,)), sessions=days[:4])
+    assert prior == out[:4]
+    with pytest.raises(ContractValidationError, match="duplicate"):
+        replace(md, corporate_actions=(first, first))
+    with pytest.raises(ContractValidationError, match="conflicting"):
+        replace(md, corporate_actions=(replace(first, value=2),))
+    with pytest.raises(ContractValidationError, match="availability"):
+        detector.detect(
+            replace(
+                md,
+                corporate_actions=(first, replace(second, available_at=days[5])),
+            ),
+            sessions=days,
+        )

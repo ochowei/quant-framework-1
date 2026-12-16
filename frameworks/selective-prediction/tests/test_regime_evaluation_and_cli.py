@@ -1877,3 +1877,139 @@ def test_r02a_research_availability_cutoff(
         assert metadata["freeze_basis"]["research_cutoff_boundary"] == (
             "2025-01-03T16:30:00+00:00"
         )
+
+
+@pytest.mark.requirement("SP-058")
+def test_independent_action_runner_provenance_and_freeze_identity(tmp_path):
+    from selective_prediction.contracts import ContractValidationError
+
+    runner = _regime_runner()
+    base, base_manifest = _write_verified_csv_snapshot(
+        tmp_path,
+        "BASE",
+        [("2025-01-02", 100, 100), ("2025-01-06", 25, 25), ("2025-01-07", 25, 25)],
+    )
+    lev, lev_manifest = _write_verified_csv_snapshot(
+        tmp_path,
+        "LEV",
+        [
+            ("2025-01-02", 100, 100),
+            ("2025-01-03", 100, 100),
+            ("2025-01-06", 100, 100),
+            ("2025-01-07", 100, 100),
+        ],
+    )
+    for path, manifest_path, name in (
+        (base, base_manifest, "BASE"),
+        (lev, lev_manifest, "LEV"),
+    ):
+        lines = path.read_text().splitlines()
+        path.write_text(
+            "\n".join(
+                [lines[0] + ",Stock Splits"]
+                + [line + ",0" for line in lines[1:]]
+            )
+            + "\n"
+        )
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest_path.write_text(
+            f"id: syn-{name}\ndataset_id: market-data-daily\n"
+            f"source_id: synthetic\nsha256: {digest}\n"
+        )
+    calendar = tmp_path / "calendar.json"
+    calendar.write_text(
+        json.dumps(
+            {
+                "id": "test-market",
+                "version": "1",
+                "source": "test",
+                "timezone": "UTC",
+                "coverage_start": "2025-01-02",
+                "coverage_end": "2025-01-07",
+                "sessions": [
+                    "2025-01-02", "2025-01-03", "2025-01-06", "2025-01-07"
+                ],
+            }
+        )
+    )
+    action_path = tmp_path / "actions.json"
+    event = {
+        "instrument": "BASE",
+        "event_id": "split-1",
+        "effective_session": "2025-01-03",
+        "kind": "split",
+        "value": 4,
+        "source_id": "synthetic-actions",
+        "source_version": "1",
+        "source_sha256": "a" * 64,
+        "available_at": "2025-01-02",
+    }
+    action_path.write_text(json.dumps({"events": [event]}))
+    action_sha = hashlib.sha256(action_path.read_bytes()).hexdigest()
+    common = {
+        "signal_prices": base,
+        "signal_manifest": base_manifest,
+        "signal_instrument": "BASE",
+        "base_prices": base,
+        "base_manifest": base_manifest,
+        "base_instrument": "BASE",
+        "leveraged_prices": lev,
+        "leveraged_manifest": lev_manifest,
+        "leveraged_instrument": "LEV",
+        "research_start": date(2025, 1, 2),
+        "research_end": date(2025, 1, 3),
+        "start": date(2025, 1, 6),
+        "end": date(2025, 1, 7),
+        "sma_windows": (1, 2),
+        "initial_capital": 1000.0,
+        "timezone": "UTC",
+        "calendar": calendar,
+        "calendar_sha256": hashlib.sha256(calendar.read_bytes()).hexdigest(),
+        "apply_splits": True,
+        "signal_split_mode": "raw_split_aware",
+        "adjustment_semantics": "unadjusted_close",
+        "corporate_actions": action_path,
+    }
+    out = tmp_path / "first"
+    runner.run_regime_allocation_study(
+        **common, corporate_actions_sha256=action_sha, output_dir=out
+    )
+    run = json.loads((out / "run.json").read_text())
+    assert run["corporate_actions"]["sha256"] == action_sha
+    assert run["corporate_actions"]["events"] == [event]
+    with (out / "base_buy_and_hold_equity.csv").open() as handle:
+        equity = list(csv.DictReader(handle))
+    assert float(equity[-1]["equity"]) == pytest.approx(1000)
+    freeze = runner.ParameterFreezeRecord(
+        freeze_id="actions",
+        parameter_hash=run["parameter_hash"],
+        research_start=common["research_start"],
+        research_end=common["research_end"],
+        frozen_at="2025-01-04T00:00:00Z",
+        freeze_source="declared",
+    )
+    frozen_out = tmp_path / "fixed"
+    runner.run_regime_allocation_study(
+        **common,
+        corporate_actions_sha256=action_sha,
+        freeze_record=freeze,
+        output_dir=frozen_out,
+    )
+    metadata = json.loads((frozen_out / "run.json").read_text())
+    assert metadata["freeze_verification"]["temporal_consistency"] == "unverified"
+    assert metadata["parameters_frozen_before_oos"] is False
+    with pytest.raises(ContractValidationError, match="SHA-256"):
+        runner.run_regime_allocation_study(
+            **common,
+            corporate_actions_sha256="0" * 64,
+            output_dir=tmp_path / "bad-digest",
+        )
+    event["source_version"] = "2"
+    action_path.write_text(json.dumps({"events": [event]}))
+    with pytest.raises(ContractValidationError, match="hash mismatch"):
+        runner.run_regime_allocation_study(
+            **common,
+            corporate_actions_sha256=hashlib.sha256(action_path.read_bytes()).hexdigest(),
+            freeze_record=freeze,
+            output_dir=tmp_path / "changed",
+        )
