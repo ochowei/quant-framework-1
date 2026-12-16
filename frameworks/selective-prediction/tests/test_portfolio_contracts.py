@@ -49,6 +49,107 @@ def _series(instrument: str, rows: tuple[tuple[date, float], ...]) -> MarketData
     )
 
 
+@pytest.mark.requirement("SP-048")
+def test_stale_valuation_is_distinct_from_missing_execution_price():
+    mod = _portfolio_contracts()
+    days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6))
+    close = _series("A", ((days[0], 100), (days[2], 110)))
+    execution = _series("A", ((days[0], 100),))
+    pmd = mod.PortfolioMarketData(
+        "p", {"A": close}, days, "market", "UTC", "USD", {"A": execution}
+    )
+    window = mod.CommonEvaluationWindow(days[0], days[-1], {"A": date(2025, 1, 1)})
+    result = mod.align_portfolio_sessions(pmd, window)
+    missing = result[1].assets["A"]
+    assert missing.status == "missing_data" and not missing.tradable
+    assert missing.valuation_price == 100 and missing.valuation_stale is True
+    assert missing.valuation_date == days[0] and missing.execution_price is None
+    close_only = result[2].assets["A"]
+    assert close_only.valuation_price == 110 and close_only.valuation_stale is False
+    assert close_only.valuation_date == days[2] and not close_only.tradable
+
+
+@pytest.mark.requirement("SP-048")
+def test_confirmed_suspension_requires_source_and_differs_from_unknown_gap():
+    mod = _portfolio_contracts()
+    days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6), date(2025, 1, 7))
+    md = _series("A", ((days[0], 100), (days[3], 100)))
+    with pytest.raises(ContractValidationError, match="source"):
+        mod.PortfolioMarketData(
+            "p",
+            {"A": md},
+            days,
+            "market",
+            "UTC",
+            "USD",
+            confirmed_suspensions={"A": (days[1],)},
+        )
+    pmd = mod.PortfolioMarketData(
+        "p",
+        {"A": md},
+        days,
+        "market",
+        "UTC",
+        "USD",
+        confirmed_suspensions={"A": (days[1],)},
+        suspension_source="exchange:notice-1",
+    )
+    window = mod.CommonEvaluationWindow(days[0], days[-1], {"A": date(2025, 1, 1)})
+    states = mod.align_portfolio_sessions(pmd, window)
+    assert states[1].assets["A"].status == "suspended"
+    assert states[2].assets["A"].status == "missing_data"
+    assert not states[1].assets["A"].tradable and not states[2].assets["A"].tradable
+
+
+@pytest.mark.requirement("SP-027", "SP-048", "SP-051")
+def test_known_late_observation_cannot_be_execution_or_valuation_price():
+    from dataclasses import replace
+
+    mod = _portfolio_contracts()
+    days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6))
+    md = _series("A", ((days[0], 100), (days[1], 200), (days[2], 110)))
+    late = replace(md.observations[1], available_at=days[2])
+    md = replace(md, observations=(md.observations[0], late, md.observations[2]))
+    pmd = mod.PortfolioMarketData("late", {"A": md}, days, "market", "UTC", "USD")
+    window = mod.CommonEvaluationWindow(days[0], days[-1], {"A": date(2025, 1, 1)})
+    state = mod.align_portfolio_sessions(pmd, window)[1].assets["A"]
+    assert state.tradable is False and state.execution_price is None
+    assert state.valuation_price == 100 and state.valuation_stale is True
+    assert state.valuation_date == days[0]
+
+
+@pytest.mark.requirement("SP-027", "SP-048", "SP-051")
+def test_late_execution_does_not_block_fresh_close_and_prior_seed_is_causal():
+    from dataclasses import replace
+
+    mod = _portfolio_contracts()
+    days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6))
+    md = _series("A", ((days[0], 100), (days[1], 105), (days[2], 110)))
+    late_prior = replace(md.observations[0], available_at=days[2])
+    close = replace(md, observations=(late_prior, *md.observations[1:]))
+    execs = replace(
+        md,
+        observations=(
+            md.observations[0],
+            replace(md.observations[1], available_at=days[2]),
+            md.observations[2],
+        ),
+    )
+    pmd = mod.PortfolioMarketData(
+        "late-exec", {"A": close}, days, "market", "UTC", "USD", {"A": execs}
+    )
+    window = mod.CommonEvaluationWindow(days[1], days[-1], {"A": date(2025, 1, 2)})
+    state = mod.align_portfolio_sessions(pmd, window)[0].assets["A"]
+    assert state.tradable is False and state.execution_price is None
+    assert state.valuation_price == 105 and state.valuation_stale is False
+    missing = replace(close, observations=(late_prior, md.observations[2]))
+    pmd_missing = replace(pmd, assets={"A": missing})
+    state_missing = mod.align_portfolio_sessions(pmd_missing, window)[0].assets["A"]
+    assert (
+        state_missing.valuation_price is None and state_missing.valuation_date is None
+    )
+
+
 @scenario(
     FEATURE,
     "Multi-asset alignment distinguishes missing sessions and ignores future perturbations",

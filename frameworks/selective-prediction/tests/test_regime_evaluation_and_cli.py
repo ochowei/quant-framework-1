@@ -185,7 +185,9 @@ def historical_spy_sso_args(tmp_path):
 )
 def run_three_way_comparison(historical_spy_sso_args):
     runner = _regime_runner()
-    return runner.run_regime_allocation_study(**historical_spy_sso_args)
+    return runner.run_regime_allocation_study(
+        calendar_mode="observed_union", **historical_spy_sso_args
+    )
 
 
 @then(
@@ -309,6 +311,8 @@ def test_cli_regime_allocation_invocation(tmp_path):
     args = parser.parse_args(
         [
             "regime-allocation",
+            "--calendar-mode",
+            "observed_union",
             "--signal-prices",
             str(YAHOO_FILES / "etfs/SPY.csv"),
             "--signal-manifest",
@@ -512,6 +516,7 @@ def test_r02_fixed_backtest_reports_unverified_freeze_by_default(tmp_path):
     runner = _regime_runner()
     out_dir = tmp_path / "r02_unverified"
     runner.run_regime_allocation_study(
+        calendar_mode="observed_union",
         signal_prices=YAHOO_FILES / "etfs/SPY.csv",
         signal_manifest=YAHOO_MANIFEST,
         signal_member="etfs/SPY.csv",
@@ -570,6 +575,7 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
     # 1. Reject overlapping research_end >= start
     with pytest.raises(ContractValidationError, match="overlap|precede"):
         runner.run_regime_allocation_study(
+            calendar_mode="observed_union",
             **common_kwargs,
             research_start=date(2021, 1, 4),
             research_end=date(2023, 1, 3),
@@ -580,6 +586,7 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
 
     # 2. Valid freeze record
     param_hash = runner.compute_regime_parameter_hash(
+        calendar_mode="observed_union",
         signal_instrument="SPY",
         base_instrument="SPY",
         leveraged_instrument="SSO",
@@ -619,6 +626,7 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
     modified_kwargs["buffer_pct"] = 0.03
     with pytest.raises(ContractValidationError, match="hash|modified|mismatch"):
         runner.run_regime_allocation_study(
+            calendar_mode="observed_union",
             **modified_kwargs,
             research_start=date(2021, 1, 4),
             research_end=date(2022, 12, 30),
@@ -631,6 +639,7 @@ def test_r02_oos_freeze_validation_overlap_modification_and_continuity(tmp_path)
     # 4. Consistent freeze record without independent evidence remains unverified prior freeze
     out_dir = tmp_path / "valid_oos"
     comp = runner.run_regime_allocation_study(
+        calendar_mode="observed_union",
         **common_kwargs,
         research_start=date(2021, 1, 4),
         research_end=date(2022, 12, 30),
@@ -682,6 +691,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
         "contribution_amount": 1000.0,
     }
     param_hash = runner.compute_regime_parameter_hash(
+        calendar_mode="observed_union",
         signal_instrument="SPY",
         base_instrument="SPY",
         leveraged_instrument="SSO",
@@ -711,6 +721,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
     # Case 1: No freeze record -> executable, unverified
     out_none = tmp_path / "case1_no_record"
     runner.run_regime_allocation_study(
+        calendar_mode="observed_union",
         **common_kwargs,
         research_start=date(2022, 1, 3),
         research_end=date(2022, 12, 30),
@@ -738,6 +749,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
     )
     with pytest.raises(ContractValidationError, match="hash|mismatch"):
         runner.run_regime_allocation_study(
+            calendar_mode="observed_union",
             **common_kwargs,
             research_start=date(2022, 1, 3),
             research_end=date(2022, 12, 30),
@@ -758,6 +770,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
     )
     with pytest.raises(ContractValidationError, match="research window"):
         runner.run_regime_allocation_study(
+            calendar_mode="observed_union",
             **common_kwargs,
             research_start=date(2022, 1, 3),
             research_end=date(2022, 12, 30),
@@ -800,6 +813,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
         )
         with pytest.raises(ContractValidationError, match="OOS|precede|boundary"):
             runner.run_regime_allocation_study(
+                calendar_mode="observed_union",
                 **common_kwargs,
                 research_start=date(2022, 1, 3),
                 research_end=date(2022, 12, 30),
@@ -821,6 +835,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
     )
     with pytest.raises(ContractValidationError, match="research|cutoff|precedes"):
         runner.run_regime_allocation_study(
+            calendar_mode="observed_union",
             **common_kwargs,
             research_start=date(2022, 1, 3),
             research_end=date(2022, 12, 30),
@@ -848,6 +863,7 @@ def test_r02a_parameter_freeze_verification_all_acceptance_cases(tmp_path):
     )
     out_post_hoc = tmp_path / "case6_7_post_hoc"
     comp_post_hoc = runner.run_regime_allocation_study(
+        calendar_mode="observed_union",
         **common_kwargs,
         research_start=date(2022, 1, 3),
         research_end=date(2022, 12, 30),
@@ -888,6 +904,7 @@ def test_continuous_carryover_research_and_oos_bdd(tmp_path):
 def carryover_oos_args(tmp_path):
     runner = _regime_runner()
     param_hash = runner.compute_regime_parameter_hash(
+        calendar_mode="observed_union",
         signal_instrument="SPY",
         base_instrument="SPY",
         leveraged_instrument="SSO",
@@ -953,7 +970,9 @@ def carryover_oos_args(tmp_path):
 )
 def run_carryover_oos_study(carryover_oos_args):
     runner = _regime_runner()
-    return runner.run_regime_allocation_study(**carryover_oos_args)
+    return runner.run_regime_allocation_study(
+        calendar_mode="observed_union", **carryover_oos_args
+    )
 
 
 @then(
@@ -1045,6 +1064,213 @@ def _write_verified_csv_snapshot(
         f"sha256: {digest}\n"
     )
     return csv_path, manifest_path
+
+
+@pytest.mark.requirement("SP-058")
+def test_split_signal_configuration_is_recorded_independently_of_portfolio_splits(
+    tmp_path,
+):
+    runner = _regime_runner()
+    rows = [(f"2025-01-0{i}", float(100 + i), float(100 + i)) for i in range(1, 7)]
+    base, manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
+    lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    for path, manifest_path, name in (
+        (base, manifest, "BASE"),
+        (lev, lev_manifest, "LEV"),
+    ):
+        lines = path.read_text().splitlines()
+        path.write_text(
+            "\n".join(
+                [lines[0] + ",Stock Splits"] + [line + ",0" for line in lines[1:]]
+            )
+            + "\n"
+        )
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest_path.write_text(
+            f"id: syn-{name}\ndataset_id: market-data-daily\nsource_id: synthetic\nsha256: {digest}\n"
+        )
+    out = tmp_path / "result"
+    runner.run_regime_allocation_study(
+        calendar_mode="observed_union",
+        signal_prices=base,
+        signal_manifest=manifest,
+        signal_instrument="BASE",
+        base_prices=base,
+        base_manifest=manifest,
+        base_instrument="BASE",
+        leveraged_prices=lev,
+        leveraged_manifest=lev_manifest,
+        leveraged_instrument="LEV",
+        start=date(2025, 1, 1),
+        end=date(2025, 1, 6),
+        output_dir=out,
+        sma_windows=(2, 3),
+        signal_split_mode="raw_split_aware",
+        adjustment_semantics="unadjusted_close",
+        apply_splits=False,
+    )
+    run = json.loads((out / "run.json").read_text())
+    assert run["signal_split_mode"] == "raw_split_aware"
+    assert run["signal_action_availability"] == "session_assumed_unverified"
+    assert run["provenance"]["BASE"]["adjustment_semantics"] == "unadjusted_close"
+    assert run["apply_splits"] is False
+
+
+@pytest.mark.requirement("SP-053")
+def test_split_aware_runner_rejects_absent_action_data(tmp_path):
+    runner = _regime_runner()
+    rows = [(f"2025-01-0{i}", 100.0, 100.0) for i in range(1, 7)]
+    base, manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
+    lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    with pytest.raises(ValueError, match="Stock Splits"):
+        runner.run_regime_allocation_study(
+            calendar_mode="observed_union",
+            signal_prices=base,
+            signal_manifest=manifest,
+            signal_instrument="BASE",
+            base_prices=base,
+            base_manifest=manifest,
+            base_instrument="BASE",
+            leveraged_prices=lev,
+            leveraged_manifest=lev_manifest,
+            leveraged_instrument="LEV",
+            start=date(2025, 1, 1),
+            end=date(2025, 1, 6),
+            output_dir=tmp_path / "result",
+            sma_windows=(2, 3),
+            signal_split_mode="raw_split_aware",
+            adjustment_semantics="unadjusted_close",
+        )
+
+
+@pytest.mark.requirement("SP-055")
+@pytest.mark.parametrize(
+    "options,column",
+    [
+        ({"apply_splits": True}, "Stock Splits"),
+        ({"dividend_mode": "cash"}, "Dividends"),
+    ],
+)
+def test_accounting_rejects_missing_action_columns(tmp_path, options, column):
+    runner = _regime_runner()
+    rows = [(f"2025-01-0{i}", 100.0, 100.0) for i in range(1, 7)]
+    base, manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
+    lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    with pytest.raises(ValueError, match=column):
+        runner.run_regime_allocation_study(
+            calendar_mode="observed_union",
+            signal_prices=base,
+            signal_manifest=manifest,
+            signal_instrument="BASE",
+            base_prices=base,
+            base_manifest=manifest,
+            base_instrument="BASE",
+            leveraged_prices=lev,
+            leveraged_manifest=lev_manifest,
+            leveraged_instrument="LEV",
+            start=date(2025, 1, 1),
+            end=date(2025, 1, 6),
+            output_dir=tmp_path / "out",
+            adjustment_semantics="unadjusted_close",
+            **options,
+        )
+
+
+@pytest.mark.requirement("SP-048", "SP-058")
+def test_runner_calendar_preserves_session_missing_from_both_instruments(tmp_path):
+    runner = _regime_runner()
+    rows = [("2025-01-02", 100, 100), ("2025-01-06", 101, 101)]
+    base, manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
+    lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    calendar = tmp_path / "calendar.json"
+    calendar.write_text(
+        json.dumps(
+            {
+                "id": "test-market",
+                "version": "1",
+                "source": "test",
+                "timezone": "UTC",
+                "coverage_start": "2025-01-02",
+                "coverage_end": "2025-01-06",
+                "sessions": ["2025-01-02", "2025-01-03", "2025-01-06"],
+            }
+        )
+    )
+    out = tmp_path / "out"
+    runner.run_regime_allocation_study(
+        signal_prices=base,
+        signal_manifest=manifest,
+        signal_instrument="BASE",
+        base_prices=base,
+        base_manifest=manifest,
+        base_instrument="BASE",
+        leveraged_prices=lev,
+        leveraged_manifest=lev_manifest,
+        leveraged_instrument="LEV",
+        start=date(2025, 1, 2),
+        end=date(2025, 1, 6),
+        output_dir=out,
+        sma_windows=(1, 2),
+        timezone="UTC",
+        calendar=calendar,
+        calendar_sha256=hashlib.sha256(calendar.read_bytes()).hexdigest(),
+    )
+    run = json.loads((out / "run.json").read_text())
+    assert run["calendar"]["id"] == "test-market"
+    with (out / "base_buy_and_hold_equity.csv").open() as f:
+        equity = list(csv.DictReader(f))
+    assert [r["session"] for r in equity] == ["2025-01-02", "2025-01-03", "2025-01-06"]
+    assert json.loads(equity[1]["valuation"])["BASE"]["stale"] is True
+
+
+@pytest.mark.requirement("SP-058")
+def test_calendar_identity_changes_parameter_hash():
+    runner = _regime_runner()
+    params = {
+        "signal_instrument": "S",
+        "base_instrument": "B",
+        "leveraged_instrument": "L",
+        "sma_windows": (2, 3),
+        "buffer_pct": 0.02,
+        "regime_weights": {"all_above": {"L": 1}},
+        "initial_capital": 1000,
+        "contribution_amount": 0,
+        "contribution_day": 1,
+        "non_trading_day_rule": "next_trading_day",
+        "buy_fee_bps": 0,
+        "sell_fee_bps": 0,
+        "min_fee": 0,
+        "sell_tax_bps": 0,
+        "slippage_bps": 0,
+        "dividend_mode": "none",
+        "apply_splits": False,
+        "price_column": "Close",
+        "execution_price_column": "Open",
+    }
+    a = runner.compute_regime_parameter_hash(
+        **params, calendar_mode="explicit", calendar_sha256="a" * 64
+    )
+    b = runner.compute_regime_parameter_hash(
+        **params, calendar_mode="explicit", calendar_sha256="b" * 64
+    )
+    assert a != b
+    c = runner.compute_regime_parameter_hash(
+        **params, calendar_mode="observed_union", timezone="Asia/Taipei"
+    )
+    d = runner.compute_regime_parameter_hash(
+        **params, calendar_mode="observed_union", timezone="America/New_York"
+    )
+    assert c != d
+
+
+@pytest.mark.requirement("SP-058")
+def test_regime_cli_accepts_exchange_timezone():
+    from selective_prediction.cli import parser
+
+    args = parser().parse_args(
+        ["regime-allocation", "--output", "unused", "--timezone", "Asia/Taipei"]
+    )
+    assert args.timezone == "Asia/Taipei"
 
 
 @pytest.mark.requirement("SP-057")
@@ -1403,6 +1629,7 @@ def test_r02b_runner_three_way_periods_gap_and_future_perturbation_invariance(tm
     out_a = tmp_path / "run_a"
     out_b = tmp_path / "run_b"
     comp_a = runner.run_regime_allocation_study(
+        calendar_mode="observed_union",
         signal_prices=base_csv_a,
         signal_manifest=base_man_a,
         signal_instrument="BASE",
@@ -1425,6 +1652,7 @@ def test_r02b_runner_three_way_periods_gap_and_future_perturbation_invariance(tm
         output_dir=out_a,
     )
     comp_b = runner.run_regime_allocation_study(
+        calendar_mode="observed_union",
         signal_prices=base_csv_b,
         signal_manifest=base_man_b,
         signal_instrument="BASE",
@@ -1494,6 +1722,7 @@ def test_r02b_runner_three_way_periods_gap_and_future_perturbation_invariance(tm
     # Single-period fixed-parameter backtest remains backward compatible
     out_single = tmp_path / "run_single"
     comp_single = runner.run_regime_allocation_study(
+        calendar_mode="observed_union",
         signal_prices=base_csv_a,
         signal_manifest=base_man_a,
         signal_instrument="BASE",
@@ -1581,6 +1810,8 @@ def test_r02a_research_availability_cutoff(
         "all_below": {},
     }
     parameter_hash = runner.compute_regime_parameter_hash(
+        calendar_mode="observed_union",
+        timezone="UTC",
         signal_instrument="BASE",
         base_instrument="BASE",
         leveraged_instrument="LEV",
@@ -1630,9 +1861,11 @@ def test_r02a_research_availability_cutoff(
     }
     if expected == "reject":
         with pytest.raises(ContractValidationError, match="availability|cutoff"):
-            runner.run_regime_allocation_study(**kwargs)
+            runner.run_regime_allocation_study(calendar_mode="observed_union", **kwargs)
         return
-    result = runner.run_regime_allocation_study(**kwargs)
+    result = runner.run_regime_allocation_study(
+        calendar_mode="observed_union", **kwargs
+    )
     metadata = json.loads((kwargs["output_dir"] / "run.json").read_text())
     assert result["freeze_verification"]["temporal_consistency"] == expected
     assert metadata["freeze_verification"] == result["freeze_verification"]
@@ -1644,3 +1877,324 @@ def test_r02a_research_availability_cutoff(
         assert metadata["freeze_basis"]["research_cutoff_boundary"] == (
             "2025-01-03T16:30:00+00:00"
         )
+
+
+@pytest.mark.requirement("SP-058")
+def test_independent_action_runner_provenance_and_freeze_identity(tmp_path):
+    from selective_prediction.contracts import ContractValidationError
+
+    runner = _regime_runner()
+    base, base_manifest = _write_verified_csv_snapshot(
+        tmp_path,
+        "BASE",
+        [("2025-01-02", 100, 100), ("2025-01-06", 25, 25), ("2025-01-07", 25, 25)],
+    )
+    lev, lev_manifest = _write_verified_csv_snapshot(
+        tmp_path,
+        "LEV",
+        [
+            ("2025-01-02", 100, 100),
+            ("2025-01-03", 100, 100),
+            ("2025-01-06", 100, 100),
+            ("2025-01-07", 100, 100),
+        ],
+    )
+    for path, manifest_path, name in (
+        (base, base_manifest, "BASE"),
+        (lev, lev_manifest, "LEV"),
+    ):
+        lines = path.read_text().splitlines()
+        path.write_text(
+            "\n".join(
+                [lines[0] + ",Stock Splits"] + [line + ",0" for line in lines[1:]]
+            )
+            + "\n"
+        )
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest_path.write_text(
+            f"id: syn-{name}\ndataset_id: market-data-daily\n"
+            f"source_id: synthetic\nsha256: {digest}\n"
+        )
+    calendar = tmp_path / "calendar.json"
+    calendar.write_text(
+        json.dumps(
+            {
+                "id": "test-market",
+                "version": "1",
+                "source": "test",
+                "timezone": "UTC",
+                "coverage_start": "2025-01-02",
+                "coverage_end": "2025-01-07",
+                "sessions": [
+                    "2025-01-02",
+                    "2025-01-03",
+                    "2025-01-06",
+                    "2025-01-07",
+                ],
+            }
+        )
+    )
+    action_path = tmp_path / "actions.json"
+    event = {
+        "instrument": "BASE",
+        "event_id": "split-1",
+        "effective_session": "2025-01-03",
+        "kind": "split",
+        "value": 4,
+        "source_id": "synthetic-actions",
+        "source_version": "1",
+        "source_sha256": "a" * 64,
+        "available_at": "2025-01-02",
+    }
+    action_path.write_text(json.dumps({"events": [event]}))
+    action_sha = hashlib.sha256(action_path.read_bytes()).hexdigest()
+    common = {
+        "signal_prices": base,
+        "signal_manifest": base_manifest,
+        "signal_instrument": "BASE",
+        "base_prices": base,
+        "base_manifest": base_manifest,
+        "base_instrument": "BASE",
+        "leveraged_prices": lev,
+        "leveraged_manifest": lev_manifest,
+        "leveraged_instrument": "LEV",
+        "research_start": date(2025, 1, 2),
+        "research_end": date(2025, 1, 3),
+        "start": date(2025, 1, 6),
+        "end": date(2025, 1, 7),
+        "sma_windows": (1, 2),
+        "initial_capital": 1000.0,
+        "timezone": "UTC",
+        "calendar": calendar,
+        "calendar_sha256": hashlib.sha256(calendar.read_bytes()).hexdigest(),
+        "apply_splits": True,
+        "signal_split_mode": "raw_split_aware",
+        "adjustment_semantics": "unadjusted_close",
+        "corporate_actions": action_path,
+    }
+    out = tmp_path / "first"
+    runner.run_regime_allocation_study(
+        **common, corporate_actions_sha256=action_sha, output_dir=out
+    )
+    run = json.loads((out / "run.json").read_text())
+    assert run["corporate_actions"]["sha256"] == action_sha
+    assert run["corporate_actions"]["events"] == [event]
+    with (out / "base_buy_and_hold_equity.csv").open() as handle:
+        equity = list(csv.DictReader(handle))
+    assert float(equity[-1]["total_equity"]) == pytest.approx(1000)
+    freeze = runner.ParameterFreezeRecord(
+        freeze_id="actions",
+        parameter_hash=run["parameter_hash"],
+        research_start=common["research_start"],
+        research_end=common["research_end"],
+        frozen_at="2025-01-04T00:00:00Z",
+        freeze_source="declared",
+    )
+    frozen_out = tmp_path / "fixed"
+    runner.run_regime_allocation_study(
+        **common,
+        corporate_actions_sha256=action_sha,
+        freeze_record=freeze,
+        output_dir=frozen_out,
+    )
+    metadata = json.loads((frozen_out / "run.json").read_text())
+    assert metadata["freeze_verification"]["temporal_consistency"] == "unverified"
+    assert metadata["parameters_frozen_before_oos"] is False
+    with pytest.raises(ContractValidationError, match="SHA-256"):
+        runner.run_regime_allocation_study(
+            **common,
+            corporate_actions_sha256="0" * 64,
+            output_dir=tmp_path / "bad-digest",
+        )
+    event["source_version"] = "2"
+    action_path.write_text(json.dumps({"events": [event]}))
+    with pytest.raises(ContractValidationError, match="hash mismatch"):
+        runner.run_regime_allocation_study(
+            **common,
+            corporate_actions_sha256=hashlib.sha256(
+                action_path.read_bytes()
+            ).hexdigest(),
+            freeze_record=freeze,
+            output_dir=tmp_path / "changed",
+        )
+
+    # Recompute the identity for each input: a post-freeze timestamp must be
+    # rejected even when other research observations have date-only availability.
+    for available_at, expected_error in (
+        ("2025-01-04T12:00:00+00:00", "precedes research data availability"),
+        ("2025-01-02T12:00:00+00:00", "availability is unsafe"),
+    ):
+        event["available_at"] = available_at
+        action_path.write_text(json.dumps({"events": [event]}))
+        digest = hashlib.sha256(action_path.read_bytes()).hexdigest()
+        parameter_hash = runner.compute_regime_parameter_hash(
+            signal_instrument="BASE",
+            base_instrument="BASE",
+            leveraged_instrument="LEV",
+            sma_windows=(1, 2),
+            buffer_pct=0.02,
+            regime_weights={
+                "warmup": {},
+                "all_above": {"LEV": 1.0},
+                "partial_above": {"BASE": 1.0},
+                "all_below": {},
+            },
+            initial_capital=1000,
+            contribution_amount=0,
+            contribution_day=1,
+            non_trading_day_rule="next_trading_day",
+            buy_fee_bps=0,
+            sell_fee_bps=0,
+            min_fee=0,
+            sell_tax_bps=0,
+            slippage_bps=0,
+            dividend_mode="none",
+            apply_splits=True,
+            price_column="Close",
+            execution_price_column="Open",
+            signal_split_mode="raw_split_aware",
+            adjustment_semantics="unadjusted_close",
+            calendar_mode="explicit",
+            calendar_sha256=common["calendar_sha256"],
+            timezone="UTC",
+            corporate_actions_sha256=digest,
+        )
+        timed_freeze = runner.ParameterFreezeRecord(
+            freeze_id="timed-actions",
+            parameter_hash=parameter_hash,
+            research_start=common["research_start"],
+            research_end=common["research_end"],
+            frozen_at="2025-01-04T00:00:00Z",
+            freeze_source="declared",
+        )
+        with pytest.raises(ContractValidationError, match=expected_error):
+            runner.run_regime_allocation_study(
+                **common,
+                corporate_actions_sha256=digest,
+                freeze_record=timed_freeze,
+                output_dir=tmp_path / ("timed-" + available_at[8:10]),
+            )
+
+
+@pytest.mark.requirement("SP-048", "SP-058")
+@pytest.mark.parametrize(
+    "calendar_mode,event_day,include_session,expect_rejection",
+    [
+        ("explicit", "2025-01-02", False, True),
+        ("explicit", "2025-01-07", False, True),
+        ("observed_union", "2025-01-02", False, True),
+        ("observed_union", "2025-01-07", False, True),
+        ("explicit", "2025-01-07", True, False),
+        ("explicit", "2025-01-08", False, False),
+        ("explicit", None, False, False),
+    ],
+)
+def test_runner_rejects_action_missing_at_requested_calendar_boundary(
+    tmp_path, calendar_mode, event_day, include_session, expect_rejection
+):
+    from selective_prediction.contracts import ContractValidationError
+
+    runner = _regime_runner()
+    rows = [("2025-01-03", 100, 100), ("2025-01-06", 100, 100)]
+    base, base_manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
+    lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    for path, manifest, name in (
+        (base, base_manifest, "BASE"),
+        (lev, lev_manifest, "LEV"),
+    ):
+        lines = path.read_text().splitlines()
+        path.write_text(
+            "\n".join([lines[0] + ",Stock Splits"] + [r + ",0" for r in lines[1:]])
+            + "\n"
+        )
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest.write_text(
+            f"id: syn-{name}\ndataset_id: market-data-daily\n"
+            f"source_id: synthetic\nsha256: {digest}\n"
+        )
+    sessions = ["2025-01-03", "2025-01-06"]
+    if include_session:
+        sessions = sorted([*sessions, event_day])
+    calendar = tmp_path / "calendar.json"
+    calendar.write_text(
+        json.dumps(
+            {
+                "id": "boundary-market",
+                "version": "1",
+                "source": "synthetic",
+                "timezone": "UTC",
+                "coverage_start": "2025-01-02",
+                "coverage_end": "2025-01-07",
+                "sessions": sessions,
+            }
+        )
+    )
+    actions = tmp_path / "actions.json"
+    events = (
+        [
+            {
+                "instrument": "BASE",
+                "event_id": "boundary-split",
+                "effective_session": event_day,
+                "kind": "split",
+                "value": 4,
+                "source_id": "synthetic-actions",
+                "source_version": "1",
+                "source_sha256": "a" * 64,
+                "available_at": "2025-01-01",
+            }
+        ]
+        if event_day is not None
+        else []
+    )
+    actions.write_text(json.dumps({"events": events}))
+    common = {
+        "signal_prices": base,
+        "signal_manifest": base_manifest,
+        "signal_instrument": "BASE",
+        "base_prices": base,
+        "base_manifest": base_manifest,
+        "base_instrument": "BASE",
+        "leveraged_prices": lev,
+        "leveraged_manifest": lev_manifest,
+        "leveraged_instrument": "LEV",
+        "start": date(2025, 1, 2),
+        "end": date(2025, 1, 7),
+        "sma_windows": (1, 2),
+        "initial_capital": 1000.0,
+        "timezone": "UTC",
+        "calendar_mode": calendar_mode,
+        "apply_splits": True,
+        "signal_split_mode": "raw_split_aware",
+        "adjustment_semantics": "unadjusted_close",
+    }
+    if calendar_mode == "explicit":
+        common["calendar"] = calendar
+        common["calendar_sha256"] = hashlib.sha256(calendar.read_bytes()).hexdigest()
+    out = tmp_path / "result"
+    kwargs = {
+        **common,
+        "corporate_actions": actions,
+        "corporate_actions_sha256": hashlib.sha256(actions.read_bytes()).hexdigest(),
+        "output_dir": out,
+    }
+    if expect_rejection:
+        with pytest.raises(ContractValidationError, match="corporate action session"):
+            runner.run_regime_allocation_study(**kwargs)
+        assert not out.exists()
+        return
+
+    result = runner.run_regime_allocation_study(**kwargs)
+    with (out / "base_buy_and_hold_equity.csv").open() as handle:
+        equity = list(csv.DictReader(handle))
+    assert [row["session"] for row in equity] == sessions
+    assert float(equity[-1]["total_equity"]) == pytest.approx(1000)
+    if include_session:
+        valuation = json.loads(equity[-1]["valuation"])["BASE"]
+        assert valuation["stale"] is True
+        assert valuation["date"] == "2025-01-06"
+    else:
+        reference = runner.run_regime_allocation_study(
+            **common, output_dir=tmp_path / "reference"
+        )
+        assert result["metrics"] == reference["metrics"]

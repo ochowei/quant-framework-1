@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 from collections import deque
 from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, datetime
 from enum import Enum
 
 from .contracts import ContractValidationError, MarketData, MarketObservation
@@ -58,6 +58,7 @@ class RegimeDetectorConfig:
     signal_instrument: str
     rules: tuple[SmaBandRule, ...]
     missing_data_policy: str = "carry_prior"
+    split_mode: str = "legacy"
 
     def __post_init__(self) -> None:
         if (
@@ -80,6 +81,8 @@ class RegimeDetectorConfig:
             raise ContractValidationError(
                 "missing_data_policy must be 'carry_prior' or 'reject'"
             )
+        if self.split_mode not in ("legacy", "raw_split_aware"):
+            raise ContractValidationError("invalid split_mode")
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,14 +151,23 @@ class MarketRegimeDetector:
                 f"market_data.instrument {market_data.instrument!r} does not match "
                 f"configured signal_instrument {self.config.signal_instrument!r}"
             )
+        if (
+            self.config.split_mode == "raw_split_aware"
+            and market_data.adjustment_semantics != "unadjusted_close"
+        ):
+            raise ContractValidationError(
+                "raw split-aware signals require declared unadjusted_close prices"
+            )
 
         obs_by_date: dict[date, MarketObservation] = {
             obs.session_date: obs for obs in market_data.observations
         }
+        actions = market_data.actions_by_session()
+        independent_dates = {
+            event.effective_session for event in market_data.corporate_actions
+        }
         if sessions is None:
-            target_sessions = tuple(
-                obs.session_date for obs in market_data.observations
-            )
+            target_sessions = tuple(sorted(set(obs_by_date) | independent_dates))
             all_dates = target_sessions
             target_set = set(target_sessions)
         else:
@@ -169,10 +181,20 @@ class MarketRegimeDetector:
             target_set = set(target_sessions)
             # Include prior signal observations strictly before sessions[0] for causal warmup,
             # plus all target_sessions in chronological order.
+            if any(
+                target_sessions[0] <= day <= target_sessions[-1]
+                and day not in target_set
+                for day in independent_dates
+            ):
+                raise ContractValidationError(
+                    "corporate action session missing from calendar"
+                )
             prior_dates = tuple(
-                obs.session_date
-                for obs in market_data.observations
-                if obs.session_date < target_sessions[0]
+                sorted(
+                    day
+                    for day in set(obs_by_date) | independent_dates
+                    if day < target_sessions[0]
+                )
             )
             all_dates = prior_dates + target_sessions
 
@@ -197,6 +219,42 @@ class MarketRegimeDetector:
         for day in all_dates:
             obs = obs_by_date.get(day)
             in_target = day in target_set
+            if obs is not None and self.config.split_mode == "raw_split_aware":
+                # A timestamp cannot be compared without an intraday cutoff and
+                # exchange timezone. A later date is definitely unavailable.
+                if isinstance(obs.available_at, datetime):
+                    raise ContractValidationError(
+                        "signal observation availability needs an explicit decision cutoff"
+                    )
+                if obs.available_at is not None and obs.available_at > day:
+                    obs = None
+            if self.config.split_mode == "raw_split_aware":
+                for event in actions.get(day, ()):
+                    if event.kind != "split":
+                        continue
+                    event.require_daily_availability()
+                    ratio = event.value
+                    for rule in self.config.rules:
+                        buffers[rule.name] = deque(
+                            (value / ratio for value in buffers[rule.name]),
+                            maxlen=rule.window,
+                        )
+                        prior = prev_states[rule.name]
+                        if prior.sma is not None:
+                            prev_states[rule.name] = replace(
+                                prior,
+                                sma=prior.sma / ratio,
+                                upper_band=(
+                                    prior.upper_band / ratio
+                                    if prior.upper_band is not None
+                                    else None
+                                ),
+                                lower_band=(
+                                    prior.lower_band / ratio
+                                    if prior.lower_band is not None
+                                    else None
+                                ),
+                            )
             if obs is None:
                 if in_target and self.config.missing_data_policy == "reject":
                     raise ContractValidationError(

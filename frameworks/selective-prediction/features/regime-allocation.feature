@@ -1,6 +1,13 @@
 Feature: Regime-based allocation policy, target-weight execution, cash flows, and transaction costs
 
   @SP-054
+  Scenario: A suspended holding defers a rotation without inventing sale proceeds
+    Given a regime rotation with a temporarily unavailable held instrument
+    When the rotation is simulated through resumption
+    Then the unavailable instrument is not sold until a valid execution price returns
+    And the deferred trade retains its original decision date
+
+  @SP-054
   Scenario: Three-state regime rotation executes sells before buys at next session without unnecessary trades
     Given a two-asset portfolio with a signal instrument, a base ETF, and a 2x leveraged ETF
     When RegimeAllocationStrategy runs across all_above, partial_above, and all_below regimes

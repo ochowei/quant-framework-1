@@ -428,6 +428,50 @@ def _resolve_competition(
     return allocated
 
 
+def _validate_action_availability(
+    assets: Mapping[str, AlignedAssetState], config: ExecutionConfig
+) -> None:
+    for state in assets.values():
+        for event in state.corporate_actions:
+            if (event.kind == "split" and config.apply_splits) or (
+                event.kind == "cash_dividend" and config.dividend_mode != "none"
+            ):
+                event.require_daily_availability()
+
+
+def _validate_accounting_semantics(
+    market_data: PortfolioMarketData, config: ExecutionConfig, window_end: date
+) -> None:
+    for inst, md in market_data.assets.items():
+        events = [
+            event for group in md.actions_by_session().values() for event in group
+        ]
+        for event in events:
+            if event.effective_session > window_end:
+                continue
+            if event.kind == "split" and config.apply_splits:
+                if md.adjustment_semantics in ("split_adjusted", "total_return_proxy"):
+                    raise ContractValidationError(
+                        f"cannot apply split accounting to adjusted series {inst!r}"
+                    )
+                if md.adjustment_semantics != "unadjusted_close":
+                    raise ContractValidationError(
+                        f"unknown price semantics for corporate actions on {inst!r}"
+                    )
+            elif event.kind == "cash_dividend" and config.dividend_mode != "none":
+                if md.adjustment_semantics == "total_return_proxy":
+                    raise ContractValidationError(
+                        f"cannot credit dividends on total_return_proxy series {inst!r}"
+                    )
+                if md.adjustment_semantics not in (
+                    "unadjusted_close",
+                    "split_adjusted",
+                ):
+                    raise ContractValidationError(
+                        f"unknown price semantics for corporate actions on {inst!r}"
+                    )
+
+
 class MultiAssetBuyAndHoldStrategy:
     """Multi-asset Buy and Hold: equal-weight default, configurable weights, no rebalancing."""
 
@@ -485,7 +529,6 @@ class MultiAssetBuyAndHoldStrategy:
         predictions: Mapping[str, PredictionBatch] | None = None,
     ) -> PortfolioResultBatch:
         del predictions  # Buy and Hold does not require predictions.
-        aligned = align_portfolio_sessions(market_data, window)
         instruments = sorted(market_data.assets)
         if self.weights is not None:
             unknown = set(self.weights) - set(instruments)
@@ -502,14 +545,10 @@ class MultiAssetBuyAndHoldStrategy:
             fee_bps=self.fee_bps,
             slippage_bps=self.slippage_bps,
         )
-        if exec_cfg.dividend_mode != "none":
-            for inst, asset_md in market_data.assets.items():
-                if asset_md.adjustment_semantics == "total_return_proxy" and any(
-                    obs.dividend > 0 for obs in asset_md.observations
-                ):
-                    raise ContractValidationError(
-                        f"cannot credit dividends on total_return_proxy series {inst!r}"
-                    )
+        _validate_accounting_semantics(market_data, exec_cfg, window.end)
+        aligned = align_portfolio_sessions(
+            market_data, window, apply_splits=exec_cfg.apply_splits
+        )
 
         session_dates = tuple(s.session_date for s in aligned)
         contribution_dates = _resolve_contribution_dates(
@@ -525,8 +564,9 @@ class MultiAssetBuyAndHoldStrategy:
         cumulative_invested = self.initial_capital
         positions: dict[str, _OpenPosition] = {}
         entered: set[str] = set()
-        pending_cash_deploy = False
-        pending_decision_date: date | None = None
+        pending_contributions: dict[str, list[tuple[date, float]]] = {
+            inst: [] for inst in instruments
+        }
         decisions: list[PortfolioDecision] = []
         trades: list[PortfolioTrade] = []
         snapshots: list[PortfolioSnapshot] = []
@@ -534,6 +574,7 @@ class MultiAssetBuyAndHoldStrategy:
 
         for session_idx, session in enumerate(aligned):
             day = session.session_date
+            _validate_action_availability(session.assets, exec_cfg)
             session_turnover_notional = 0.0
             session_cost = 0.0
             session_cf = 0.0
@@ -546,18 +587,18 @@ class MultiAssetBuyAndHoldStrategy:
 
             if exec_cfg.apply_splits:
                 for inst, pos in positions.items():
-                    obs = session.assets[inst].observation
-                    if obs is not None and obs.split_ratio != 1.0:
-                        pos.quantity *= obs.split_ratio
-                        pos.entry_price /= obs.split_ratio
+                    for event in session.assets[inst].corporate_actions:
+                        if event.kind == "split":
+                            pos.quantity *= event.value
+                            pos.entry_price /= event.value
 
             if exec_cfg.dividend_mode != "none":
                 for inst, pos in positions.items():
-                    obs = session.assets[inst].observation
-                    if obs is not None and obs.dividend > 0.0:
-                        div_amt = pos.quantity * obs.dividend
-                        cash += div_amt
-                        session_div += div_amt
+                    for event in session.assets[inst].corporate_actions:
+                        if event.kind == "cash_dividend":
+                            div_amt = pos.quantity * event.value
+                            cash += div_amt
+                            session_div += div_amt
 
             # Precommitted initial entry on each instrument's first tradable session.
             for inst in instruments:
@@ -613,22 +654,18 @@ class MultiAssetBuyAndHoldStrategy:
                 session_cost += fee + tax + slip
 
             # Invest scheduled cash inflows / reinvested dividends on the next tradable session.
-            if (
-                pending_cash_deploy
-                and cash > 1e-9
-                and pending_decision_date is not None
-            ):
-                invested_any = False
-                cash_pool = cash
+            if cash > 1e-9:
                 for inst in instruments:
-                    weight = target_weights[inst]
-                    if weight <= 0:
-                        continue
                     state = session.assets[inst]
                     if not state.tradable or state.execution_price is None:
                         continue
+                    if not pending_contributions[inst]:
+                        continue
+                    pending_decision_date, pending_budget = pending_contributions[inst][
+                        0
+                    ]
                     cost_cfg = exec_cfg.cost_for(inst)
-                    budget = min(cash_pool * weight, cash)
+                    budget = min(pending_budget, cash)
                     notional = cost_cfg.max_affordable_buy_notional(budget)
                     if notional <= 1e-9:
                         continue
@@ -674,10 +711,14 @@ class MultiAssetBuyAndHoldStrategy:
                     )
                     session_turnover_notional += notional
                     session_cost += fee + tax + slip
-                    invested_any = True
-                if invested_any:
-                    pending_cash_deploy = False
-                    pending_decision_date = None
+                    remaining = pending_budget - (notional + fee + tax + slip)
+                    if remaining <= 1e-7:
+                        pending_contributions[inst].pop(0)
+                    else:
+                        pending_contributions[inst][0] = (
+                            pending_decision_date,
+                            remaining,
+                        )
 
             if session_idx > 0:
                 for inst, pos in positions.items():
@@ -725,8 +766,17 @@ class MultiAssetBuyAndHoldStrategy:
                     or self.cash_flow_schedule.invest_on_contribution
                 )
             ) or (session_div > 0.0 and exec_cfg.dividend_mode == "reinvest"):
-                pending_cash_deploy = True
-                pending_decision_date = day
+                deploy_amount = (
+                    session_cf
+                    if self.cash_flow_schedule is None
+                    or self.cash_flow_schedule.invest_on_contribution
+                    else 0.0
+                ) + (session_div if exec_cfg.dividend_mode == "reinvest" else 0.0)
+                for inst, weight in target_weights.items():
+                    if weight > 0:
+                        pending_contributions[inst].append(
+                            (day, deploy_amount * weight)
+                        )
 
             decisions.append(
                 PortfolioDecision(
@@ -768,7 +818,19 @@ class MultiAssetBuyAndHoldStrategy:
                     transaction_cost=session_cost,
                     currency=market_data.currency,
                     max_gross_exposure=max(self.max_gross_exposure, gross_exp),
-                    diagnostics={"rebalancing": "none"},
+                    diagnostics={
+                        "rebalancing": "none",
+                        "valuation": {
+                            inst: {
+                                "stale": st.valuation_stale,
+                                "date": st.valuation_date.isoformat()
+                                if st.valuation_date
+                                else None,
+                                "status": st.status,
+                            }
+                            for inst, st in session.assets.items()
+                        },
+                    },
                     external_cash_flow=session_cf,
                     cumulative_invested_capital=cumulative_invested,
                     dividend_income=session_div,
@@ -831,6 +893,14 @@ class MultiAssetPortfolioStrategy:
         window: CommonEvaluationWindow,
         predictions: Mapping[str, PredictionBatch] | None = None,
     ) -> PortfolioResultBatch:
+        if any(
+            window.start <= event.effective_session <= window.end
+            for md in market_data.assets.values()
+            for event in md.corporate_actions
+        ):
+            raise ContractValidationError(
+                "independent actions require a supported daily accounting strategy"
+            )
         validated_preds: dict[str, PredictionBatch] | None = None
         method_ids: set[str] = set()
         variant_ids: set[str] = set()
@@ -1295,16 +1365,11 @@ class RegimeAllocationStrategy:
             )
 
         exec_cfg = self.execution_config
-        if exec_cfg.dividend_mode != "none":
-            for inst, asset_md in market_data.assets.items():
-                if asset_md.adjustment_semantics == "total_return_proxy" and any(
-                    obs.dividend > 0 for obs in asset_md.observations
-                ):
-                    raise ContractValidationError(
-                        f"cannot credit dividends on total_return_proxy series {inst!r}"
-                    )
+        _validate_accounting_semantics(market_data, exec_cfg, window.end)
 
-        aligned = align_portfolio_sessions(market_data, window)
+        aligned = align_portfolio_sessions(
+            market_data, window, apply_splits=exec_cfg.apply_splits
+        )
         instruments = sorted(market_data.assets)
         for regime_id, weights in self.allocation_config.regime_weights.items():
             unknown = set(weights) - set(instruments)
@@ -1360,6 +1425,7 @@ class RegimeAllocationStrategy:
 
         for session_idx, session in enumerate(aligned):
             day = session.session_date
+            _validate_action_availability(session.assets, exec_cfg)
             session_turnover_notional = 0.0
             session_cost = 0.0
             session_cf = 0.0
@@ -1374,18 +1440,18 @@ class RegimeAllocationStrategy:
             # 2. Corporate actions (splits & dividends)
             if exec_cfg.apply_splits:
                 for inst, pos in positions.items():
-                    obs = session.assets[inst].observation
-                    if obs is not None and obs.split_ratio != 1.0:
-                        pos.quantity *= obs.split_ratio
-                        pos.entry_price /= obs.split_ratio
+                    for event in session.assets[inst].corporate_actions:
+                        if event.kind == "split":
+                            pos.quantity *= event.value
+                            pos.entry_price /= event.value
 
             if exec_cfg.dividend_mode != "none":
                 for inst, pos in positions.items():
-                    obs = session.assets[inst].observation
-                    if obs is not None and obs.dividend > 0.0:
-                        div_amt = pos.quantity * obs.dividend
-                        cash += div_amt
-                        session_div += div_amt
+                    for event in session.assets[inst].corporate_actions:
+                        if event.kind == "cash_dividend":
+                            div_amt = pos.quantity * event.value
+                            cash += div_amt
+                            session_div += div_amt
 
             # 3. Execute pending target-weight rebalance (sells before buys)
             deferred = False
@@ -1492,7 +1558,28 @@ class RegimeAllocationStrategy:
                         buy_notional = min(
                             cost_cfg.max_affordable_buy_notional(budget), max_affordable
                         )
-                        if buy_notional <= 1e-9:
+                        eq_before = _equity_now(session.assets, use_exec=True)
+                        gross_before = eq_before - cash
+                        gross_limit = self.allocation_config.max_gross_exposure
+                        low, high = 0.0, buy_notional
+                        for _ in range(60):
+                            candidate = (low + high) / 2
+                            fee_candidate, tax_candidate, slip_candidate = (
+                                cost_cfg.compute_trade_costs(candidate, "buy")
+                            )
+                            if gross_before + candidate <= gross_limit * (
+                                eq_before
+                                - fee_candidate
+                                - tax_candidate
+                                - slip_candidate
+                            ):
+                                low = candidate
+                            else:
+                                high = candidate
+                        if low + 1e-7 < buy_notional:
+                            deferred = True
+                        buy_notional = low
+                        if buy_notional <= 1e-7:
                             continue
                         fee, tax, slip = cost_cfg.compute_trade_costs(
                             buy_notional, "buy"
@@ -1540,6 +1627,24 @@ class RegimeAllocationStrategy:
                         )
                         session_turnover_notional += buy_notional
                         session_cost += fee + tax + slip
+
+                # Fees and cash constraints can leave a partially filled allocation
+                # even when every instrument had an execution price. Keep the
+                # original target until actual weights reach the declared tolerance.
+                eq_after = _equity_now(session.assets, use_exec=True)
+                if eq_after > 0:
+                    tolerance = max(self.allocation_config.rebalance_tolerance, 1e-8)
+                    for inst in instruments:
+                        pos = positions.get(inst)
+                        state = session.assets[inst]
+                        px = state.execution_price or state.valuation_price
+                        value = pos.quantity * (px or pos.entry_price) if pos else 0.0
+                        if (
+                            abs(value / eq_after - pending_targets.get(inst, 0.0))
+                            > tolerance
+                        ):
+                            deferred = True
+                            break
 
                 if not deferred:
                     pending_targets = None
@@ -1604,11 +1709,15 @@ class RegimeAllocationStrategy:
                     for inst in instruments
                 )
                 reason_code = f"regime:{reg_obs.regime_id}:transition"
+                if not needs_rebalance:
+                    pending_targets = None
+                    pending_decision_date = None
+                    pending_reason = ""
+                    active_target_weights = dict(target_weights)
             elif cash_deployed and any(w > 1e-9 for w in target_weights.values()):
                 needs_rebalance = True
                 reason_code = f"regime:{reg_obs.regime_id}:cash_inflow"
             elif deferred:
-                needs_rebalance = True
                 reason_code = f"regime:{reg_obs.regime_id}:deferred_retry"
 
             if needs_rebalance:
@@ -1653,6 +1762,16 @@ class RegimeAllocationStrategy:
                         "above_count": reg_obs.above_count,
                         "is_warmup": reg_obs.is_warmup,
                         "signal_available": reg_obs.signal_available,
+                        "valuation": {
+                            inst: {
+                                "stale": st.valuation_stale,
+                                "date": st.valuation_date.isoformat()
+                                if st.valuation_date
+                                else None,
+                                "status": st.status,
+                            }
+                            for inst, st in session.assets.items()
+                        },
                     },
                     external_cash_flow=session_cf,
                     cumulative_invested_capital=cumulative_invested,

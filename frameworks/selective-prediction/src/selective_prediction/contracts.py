@@ -104,6 +104,46 @@ class MarketObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class CorporateActionEvent:
+    """An independently sourced action, not a synthetic price observation."""
+
+    event_id: str
+    effective_session: date
+    kind: str
+    value: float
+    source_id: str
+    source_version: str
+    source_sha256: str
+    available_at: date | datetime | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("event_id", "source_id", "source_version"):
+            _identifier(getattr(self, name), name)
+        _time(self.effective_session, "effective_session")
+        if isinstance(self.effective_session, datetime):
+            raise ContractValidationError("effective_session must be a date")
+        if self.kind not in ("split", "cash_dividend"):
+            raise ContractValidationError("unsupported corporate action kind")
+        _finite(self.value, "corporate action value")
+        if self.value <= 0:
+            raise ContractValidationError("corporate action value must be positive")
+        if not isinstance(self.source_sha256, str) or not re.fullmatch(
+            r"[0-9a-fA-F]{64}", self.source_sha256
+        ):
+            raise ContractValidationError("invalid corporate action source SHA-256")
+        _time(self.available_at, "action availability", optional=True)
+
+    def require_daily_availability(self) -> None:
+        """Reject timing that the current daily-only cutoff cannot safely use."""
+        if isinstance(self.available_at, datetime) or (
+            self.available_at is not None and self.available_at > self.effective_session
+        ):
+            raise ContractValidationError(
+                f"corporate action availability is unsafe for {self.event_id!r}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class MarketData:
     instrument: str
     observations: tuple[MarketObservation, ...]
@@ -116,6 +156,7 @@ class MarketData:
     frequency: str
     price_unit: str | None = None
     adjustment_semantics: str | None = None
+    corporate_actions: tuple[CorporateActionEvent, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("instrument", "source_id", "price_field", "frequency"):
@@ -148,6 +189,55 @@ class MarketData:
             raise ContractValidationError(
                 "observations session_date values must be unique and ordered"
             )
+
+        if not isinstance(self.corporate_actions, tuple) or any(
+            not isinstance(event, CorporateActionEvent)
+            for event in self.corporate_actions
+        ):
+            raise ContractValidationError(
+                "corporate_actions must be an immutable tuple of events"
+            )
+        if self.corporate_actions:
+            self.actions_by_session()
+
+    def actions_by_session(self) -> dict[date, tuple[CorporateActionEvent, ...]]:
+        """Reconcile embedded and independent actions by session and kind."""
+        canonical: dict[tuple[date, str], CorporateActionEvent] = {}
+        ids: set[str] = set()
+        for event in self.corporate_actions:
+            key = (event.effective_session, event.kind)
+            if event.event_id in ids or key in canonical:
+                raise ContractValidationError("duplicate corporate action identity")
+            ids.add(event.event_id)
+            canonical[key] = event
+        for obs in self.observations:
+            for kind, value, neutral in (
+                ("split", obs.split_ratio, 1.0),
+                ("cash_dividend", obs.dividend, 0.0),
+            ):
+                if value == neutral:
+                    continue
+                key = (obs.session_date, kind)
+                if key in canonical:
+                    if canonical[key].value != value:
+                        raise ContractValidationError(
+                            "conflicting embedded and independent corporate actions"
+                        )
+                    continue
+                canonical[key] = CorporateActionEvent(
+                    event_id=f"embedded:{self.instrument}:{obs.session_date}:{kind}",
+                    effective_session=obs.session_date,
+                    kind=kind,
+                    value=value,
+                    source_id=self.source_id,
+                    source_version=self.snapshot_id or self.input_sha256,
+                    source_sha256=self.input_sha256,
+                    available_at=obs.available_at,
+                )
+        by_day: dict[date, list[CorporateActionEvent]] = {}
+        for key, event in sorted(canonical.items()):
+            by_day.setdefault(key[0], []).append(event)
+        return {day: tuple(events) for day, events in by_day.items()}
 
 
 @dataclass(frozen=True, slots=True)

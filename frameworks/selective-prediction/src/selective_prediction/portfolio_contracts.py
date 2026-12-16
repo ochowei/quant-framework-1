@@ -5,11 +5,13 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .contracts import (
     ContractValidationError,
+    CorporateActionEvent,
     MarketData,
     MarketObservation,
     Prediction,
@@ -37,6 +39,18 @@ def _session_date(value: date | datetime) -> date:
     return value.date() if isinstance(value, datetime) else value
 
 
+def _known_late(obs: MarketObservation, session: date, timezone: str) -> bool:
+    available = obs.available_at
+    if isinstance(available, datetime):
+        try:
+            available = available.astimezone(ZoneInfo(timezone)).date()
+        except ZoneInfoNotFoundError as exc:
+            raise ContractValidationError(
+                "invalid timezone for observation availability"
+            ) from exc
+    return available is not None and available > session
+
+
 @dataclass(frozen=True, slots=True)
 class PortfolioMarketData:
     """Verified multi-asset daily observations under an explicit shared calendar."""
@@ -49,6 +63,8 @@ class PortfolioMarketData:
     currency: str
     execution_prices: Mapping[str, MarketData] | None = None
     periods_per_year: int = 252
+    confirmed_suspensions: Mapping[str, tuple[date, ...]] | None = None
+    suspension_source: str | None = None
 
     def __post_init__(self) -> None:
         for field_name in ("portfolio_id", "calendar_id", "timezone", "currency"):
@@ -74,6 +90,17 @@ class PortfolioMarketData:
             raise ContractValidationError("calendar entries must be date values")
         if list(self.calendar) != sorted(set(self.calendar)):
             raise ContractValidationError("calendar dates must be unique and ascending")
+        if self.confirmed_suspensions:
+            _ident(self.suspension_source, "suspension_source")
+            for instrument, dates in self.confirmed_suspensions.items():
+                if (
+                    instrument not in self.assets
+                    or list(dates) != sorted(set(dates))
+                    or any(d not in self.calendar for d in dates)
+                ):
+                    raise ContractValidationError(
+                        "invalid confirmed suspension instrument or session"
+                    )
         if (
             isinstance(self.periods_per_year, bool)
             or not isinstance(self.periods_per_year, int)
@@ -91,6 +118,12 @@ class PortfolioMarketData:
                 if not isinstance(item, MarketData) or item.instrument != key:
                     raise ContractValidationError(
                         f"execution_prices[{key!r}] must be a matching MarketData"
+                    )
+                if item.corporate_actions and (
+                    item.corporate_actions != self.assets[key].corporate_actions
+                ):
+                    raise ContractValidationError(
+                        "independent actions must be supplied on the valuation series"
                     )
 
 
@@ -161,6 +194,9 @@ class AlignedAssetState:
     selection: Selection | None
     signal_status: str
     signal_age_days: int | None = None
+    valuation_stale: bool = False
+    valuation_date: date | None = None
+    corporate_actions: tuple[CorporateActionEvent, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +214,7 @@ def align_portfolio_sessions(
     predictions: Mapping[str, PredictionBatch] | None = None,
     missing_data_policy: str = "carry_valuation_non_tradable",
     max_signal_age_days: int = 0,
+    apply_splits: bool = False,
 ) -> tuple[AlignedPortfolioSession, ...]:
     """Align multi-asset observations and optional signals over the common window causally."""
     if missing_data_policy not in ("carry_valuation_non_tradable", "reject"):
@@ -211,6 +248,21 @@ def align_portfolio_sessions(
             instrument: {obs.session_date: obs for obs in series.observations}
             for instrument, series in market_data.execution_prices.items()
         }
+
+    actions_by_asset = {
+        instrument: series.actions_by_session()
+        for instrument, series in market_data.assets.items()
+    }
+    session_set = set(sessions)
+    for instrument, series in market_data.assets.items():
+        if any(
+            window.start <= event.effective_session <= window.end
+            and event.effective_session not in session_set
+            for event in series.corporate_actions
+        ):
+            raise ContractValidationError(
+                f"corporate action session missing from calendar for {instrument!r}"
+            )
 
     # Index signals strictly by (instrument, decision_date) and reject duplicates.
     signals_by_asset: dict[str, dict[date, tuple[Prediction, Selection]]] = {
@@ -248,11 +300,26 @@ def align_portfolio_sessions(
 
     # Pre-seed causal prior valuation price strictly from sessions < window.start.
     last_price: dict[str, float | None] = {}
+    last_date: dict[str, date | None] = {}
     for instrument, series in market_data.assets.items():
         prior = [
-            obs.price for obs in series.observations if obs.session_date < window.start
+            obs
+            for obs in series.observations
+            if obs.session_date < window.start
+            and not _known_late(
+                obs, window.start - timedelta(days=1), market_data.timezone
+            )
         ]
-        last_price[instrument] = prior[-1] if prior else None
+        last_price[instrument] = prior[-1].price if prior else None
+        last_date[instrument] = prior[-1].session_date if prior else None
+        if prior and apply_splits and series.adjustment_semantics == "unadjusted_close":
+            for day, events in actions_by_asset[instrument].items():
+                if not prior[-1].session_date < day < window.start:
+                    continue
+                for event in events:
+                    if event.kind == "split":
+                        event.require_daily_availability()
+                        last_price[instrument] /= event.value
 
     last_signal: dict[str, tuple[date, Prediction, Selection] | None] = {
         instrument: None for instrument in market_data.assets
@@ -268,13 +335,44 @@ def align_portfolio_sessions(
                 if instrument in exec_by_asset
                 else obs
             )
-            if obs is None or exec_obs is None:
+            suspended = session in (market_data.confirmed_suspensions or {}).get(
+                instrument, ()
+            )
+            if suspended and (obs is not None or exec_obs is not None):
+                raise ContractValidationError(
+                    "suspension conflicts with instrument observation"
+                )
+            late_obs = obs is not None and _known_late(
+                obs, session, market_data.timezone
+            )
+            late_exec = exec_obs is not None and _known_late(
+                exec_obs, session, market_data.timezone
+            )
+            events = actions_by_asset[instrument].get(session, ())
+            if obs is not None and not late_obs:
+                last_price[instrument] = obs.price
+                last_date[instrument] = session
+            elif (
+                apply_splits
+                and market_data.assets[instrument].adjustment_semantics
+                == "unadjusted_close"
+                and last_price[instrument] is not None
+            ):
+                for event in events:
+                    if event.kind == "split":
+                        event.require_daily_availability()
+                        last_price[instrument] /= event.value
+            if obs is None or exec_obs is None or late_obs or late_exec:
                 if missing_data_policy == "reject":
                     raise ContractValidationError(
                         f"missing market observation for {instrument!r} on {session.isoformat()}"
                     )
                 tradable = False
                 status = "missing_data"
+                if late_obs or late_exec:
+                    status = "unavailable_data"
+                if suspended:
+                    status = "suspended"
                 exec_price = None
                 val_price = last_price[instrument]
             else:
@@ -328,6 +426,10 @@ def align_portfolio_sessions(
                 selection=signal_sel,
                 signal_status=signal_status,
                 signal_age_days=signal_age,
+                valuation_stale=last_date[instrument] is not None
+                and last_date[instrument] != session,
+                valuation_date=last_date[instrument],
+                corporate_actions=events,
             )
         aligned.append(
             AlignedPortfolioSession(session_date=session, assets=asset_states)

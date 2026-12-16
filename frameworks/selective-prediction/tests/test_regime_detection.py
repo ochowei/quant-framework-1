@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
-from datetime import date, timedelta
+from dataclasses import replace
+from datetime import UTC, date, timedelta
 
 import pytest
 from pytest_bdd import given, scenario, then, when
@@ -46,6 +47,200 @@ def _make_md(
         price_unit="USD",
         adjustment_semantics="unadjusted_close",
     )
+
+
+@scenario(FEATURE, "A split at unchanged economic price preserves the causal regime")
+@pytest.mark.requirement("SP-053")
+def test_split_aware_regime_scenario():
+    pass
+
+
+@given(
+    "a raw signal series with a four-for-one split at an unchanged economic price",
+    target_fixture="split_series",
+)
+def split_series():
+    md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5])
+    return replace(
+        md,
+        observations=md.observations[:-1]
+        + (replace(md.observations[-1], split_ratio=4),),
+    )
+
+
+@when("split-aware regime detection runs on the series", target_fixture="split_result")
+def run_split_detector(split_series):
+    mod = _regime_module()
+    cfg = mod.RegimeDetectorConfig(
+        signal_instrument="SIGNAL_ETF",
+        rules=(mod.SmaBandRule("sma3", 3, 0.02),),
+        split_mode="raw_split_aware",
+    )
+    return mod.MarketRegimeDetector(cfg).detect(split_series)
+
+
+@then(
+    "the split session retains the preceding regime without a false break below its SMA"
+)
+def check_split_result(split_result):
+    assert split_result[-2].regime_id == "all_above"
+    assert split_result[-1].regime_id == "all_above"
+    assert split_result[-1].rule_states["sma3"].sma == pytest.approx(27.5)
+
+
+@pytest.mark.requirement("SP-053")
+def test_split_mode_rejects_unknown_or_adjusted_semantics_and_future_is_causal():
+    split_series = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5])
+    split_series = replace(
+        split_series,
+        observations=split_series.observations[:-1]
+        + (replace(split_series.observations[-1], split_ratio=4),),
+    )
+    mod = _regime_module()
+    cfg = mod.RegimeDetectorConfig(
+        signal_instrument="SIGNAL_ETF",
+        rules=(mod.SmaBandRule("sma3", 3, 0.02),),
+        split_mode="raw_split_aware",
+    )
+    detector = mod.MarketRegimeDetector(cfg)
+    for semantics in (None, "split_adjusted", "total_return_proxy"):
+        with pytest.raises(ContractValidationError):
+            detector.detect(replace(split_series, adjustment_semantics=semantics))
+    baseline = detector.detect(split_series)
+    changed = replace(
+        split_series,
+        observations=split_series.observations[:-1]
+        + (replace(split_series.observations[-1], split_ratio=10, price=11),),
+    )
+    assert detector.detect(changed)[:-1] == baseline[:-1]
+
+
+@pytest.mark.requirement("SP-053")
+def test_multiple_splits_warmup_missing_and_real_downturn():
+    mod = _regime_module()
+    md = _make_md("SIGNAL_ETF", [100, 55, 60, 15, 10])
+    events = (1, 2, 1, 4, 1)
+    md = replace(
+        md,
+        observations=tuple(
+            replace(o, split_ratio=s)
+            for o, s in zip(md.observations, events, strict=True)
+        ),
+    )
+    detector = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig(
+            "SIGNAL_ETF",
+            (mod.SmaBandRule("sma3", 3, 0.02),),
+            split_mode="raw_split_aware",
+        )
+    )
+    dates = tuple(o.session_date for o in md.observations)
+    missing = dates[-1] + timedelta(days=1)
+    result = detector.detect(md, sessions=dates + (missing,))
+    assert result[1].is_warmup
+    assert result[2].regime_id == "all_above"
+    assert result[3].regime_id == "all_above"
+    assert result[3].rule_states["sma3"].sma == pytest.approx((13.75 + 15 + 15) / 3)
+    assert result[4].regime_id == "all_below"
+    assert result[5].signal_available is False
+    assert result[5].regime_id == "all_below"
+
+
+@pytest.mark.requirement("SP-053")
+def test_reverse_split_preserves_signal_and_adjusted_prices_are_not_retransformed():
+    mod = _regime_module()
+    raw = _make_md("SIGNAL_ETF", [100, 110, 110, 220, 180])
+    raw = replace(
+        raw,
+        observations=raw.observations[:3]
+        + (replace(raw.observations[3], split_ratio=0.5), raw.observations[4]),
+    )
+    adjusted = replace(
+        raw,
+        adjustment_semantics="split_adjusted",
+        observations=tuple(
+            replace(o, price=o.price * 2 if i < 3 else o.price)
+            for i, o in enumerate(raw.observations)
+        ),
+    )
+    rule = (mod.SmaBandRule("sma3", 3, 0.02),)
+    causal = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig("SIGNAL_ETF", rule, split_mode="raw_split_aware")
+    ).detect(raw)
+    preadjusted = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig("SIGNAL_ETF", rule)
+    ).detect(adjusted)
+    assert causal[3].rule_states["sma3"].sma == pytest.approx(220)
+    assert causal[3].regime_id == preadjusted[3].regime_id == "all_above"
+    assert causal[4].regime_id == preadjusted[4].regime_id == "all_below"
+
+
+@pytest.mark.requirement("SP-027", "SP-053", "SP-055")
+def test_action_without_price_cannot_be_represented_as_market_observation():
+    with pytest.raises(ContractValidationError):
+        MarketObservation(session_date=date(2025, 1, 3), price=None, split_ratio=4)
+
+
+@pytest.mark.requirement("SP-027", "SP-053")
+def test_split_event_known_to_be_late_is_not_used_on_its_effective_date():
+    mod = _regime_module()
+    md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5])
+    split = replace(
+        md.observations[-1],
+        split_ratio=4,
+        available_at=md.observations[-1].session_date + timedelta(days=1),
+    )
+    md = replace(md, observations=md.observations[:-1] + (split,))
+    detector = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig(
+            "SIGNAL_ETF",
+            (mod.SmaBandRule("sma3", 3, 0.02),),
+            split_mode="raw_split_aware",
+        )
+    )
+    with pytest.raises(ContractValidationError, match="availability"):
+        detector.detect(md)
+
+
+@pytest.mark.requirement("SP-027", "SP-053")
+def test_timestamped_split_requires_a_defined_decision_cutoff():
+    from datetime import datetime
+
+    mod = _regime_module()
+    md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5])
+    event = replace(
+        md.observations[-1],
+        split_ratio=4,
+        available_at=datetime(2025, 1, 7, 23, 0, tzinfo=UTC),
+    )
+    md = replace(md, observations=md.observations[:-1] + (event,))
+    detector = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig(
+            "SIGNAL_ETF",
+            (mod.SmaBandRule("sma3", 3, 0.02),),
+            split_mode="raw_split_aware",
+        )
+    )
+    with pytest.raises(ContractValidationError, match="availability"):
+        detector.detect(md)
+
+
+@pytest.mark.requirement("SP-027", "SP-053")
+def test_late_signal_price_is_missing_without_reusing_it_as_new_signal():
+    mod = _regime_module()
+    md = _make_md("SIGNAL_ETF", [100, 110, 130, 140])
+    late = replace(md.observations[2], available_at=md.observations[3].session_date)
+    md = replace(md, observations=md.observations[:2] + (late,) + md.observations[3:])
+    detector = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig(
+            "SIGNAL_ETF", (mod.SmaBandRule("sma2", 2),), split_mode="raw_split_aware"
+        )
+    )
+    result = detector.detect(md)
+    assert result[1].regime_id == "all_above"
+    assert result[2].signal_available is False and result[2].signal_price is None
+    assert result[2].regime_id == "all_above"
+    assert result[3].rule_states["sma2"].sma == pytest.approx(125)
 
 
 @scenario(
@@ -295,4 +490,124 @@ def test_regime_config_validation_rejects_invalid_inputs():
                 mod.SmaBandRule(name="dup", window=10),
                 mod.SmaBandRule(name="dup", window=20),
             ),
+        )
+
+
+@scenario(
+    FEATURE,
+    "An independent split during a missing-price session preserves the causal regime",
+)
+@pytest.mark.requirement("SP-053")
+def test_action_only_split_scenario():
+    pass
+
+
+@given(
+    "a raw signal series with a separately recorded split during a missing-price session",
+    target_fixture="action_only_signal",
+)
+def action_only_signal():
+    from selective_prediction import contracts
+
+    event_type = getattr(contracts, "CorporateActionEvent", None)
+    assert event_type is not None, "independent corporate action contract is missing"
+    md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5, 27.5])
+    days = tuple(obs.session_date for obs in md.observations)
+    event = event_type(
+        event_id="split-1",
+        effective_session=days[3],
+        kind="split",
+        value=4.0,
+        available_at=days[2],
+        source_id="synthetic-actions",
+        source_version="1",
+        source_sha256="a" * 64,
+    )
+    md = replace(
+        md,
+        observations=md.observations[:3] + md.observations[4:],
+        corporate_actions=(event,),
+    )
+    return md, days
+
+
+@when(
+    "split-aware regime detection includes the missing-price session",
+    target_fixture="action_only_result",
+)
+def run_action_only_detector(action_only_signal):
+    md, days = action_only_signal
+    mod = _regime_module()
+    cfg = mod.RegimeDetectorConfig(
+        "SIGNAL_ETF",
+        (mod.SmaBandRule("sma3", 3, 0.02),),
+        split_mode="raw_split_aware",
+    )
+    return mod.MarketRegimeDetector(cfg).detect(md, sessions=days)
+
+
+@then("the split converts the carried SMA basis without creating a new signal")
+def check_action_only_carried_basis(action_only_result):
+    before, split = action_only_result[2:4]
+    assert split.signal_available is False
+    assert split.signal_price is None
+    assert split.regime_id == before.regime_id == "all_above"
+    assert split.rule_states["sma3"].sma == pytest.approx(
+        before.rule_states["sma3"].sma / 4
+    )
+
+
+@then("the next observed price uses the converted history exactly once")
+def check_action_only_resumption(action_only_result):
+    resumed = action_only_result[4]
+    assert resumed.signal_available is True
+    assert resumed.regime_id == "all_above"
+    assert resumed.rule_states["sma3"].sma == pytest.approx(27.5)
+
+
+@pytest.mark.requirement("SP-027", "SP-053")
+def test_independent_reverse_and_multiple_splits_are_causal_and_deduplicated():
+    from selective_prediction.contracts import CorporateActionEvent
+
+    md = _make_md("SIGNAL_ETF", [100, 110, 110, 27.5, 55, 55])
+    days = tuple(obs.session_date for obs in md.observations)
+    first = CorporateActionEvent(
+        "first", days[3], "split", 4.0, "actions", "1", "a" * 64, days[2]
+    )
+    second = CorporateActionEvent(
+        "reverse", days[4], "split", 0.5, "actions", "1", "a" * 64, days[3]
+    )
+    obs = md.observations
+    md = replace(
+        md,
+        observations=obs[:3] + (replace(obs[3], split_ratio=4),) + obs[5:],
+        corporate_actions=(first, second),
+    )
+    mod = _regime_module()
+    detector = mod.MarketRegimeDetector(
+        mod.RegimeDetectorConfig(
+            "SIGNAL_ETF",
+            (mod.SmaBandRule("sma3", 3, 0.02),),
+            split_mode="raw_split_aware",
+        )
+    )
+    out = detector.detect(md, sessions=days)
+    assert out[3].rule_states["sma3"].sma == pytest.approx(27.5)
+    assert out[4].signal_available is False
+    assert out[4].rule_states["sma3"].sma == pytest.approx(55)
+    assert out[5].rule_states["sma3"].sma == pytest.approx(55)
+    assert out[5].regime_id == "all_above"
+    prior = detector.detect(replace(md, corporate_actions=(first,)), sessions=days[:4])
+    assert prior == out[:4]
+    with pytest.raises(ContractValidationError, match="duplicate"):
+        replace(md, corporate_actions=(first, first))
+    with pytest.raises(ContractValidationError, match="conflicting"):
+        replace(md, corporate_actions=(replace(first, value=2),))
+    with pytest.raises(ContractValidationError, match="availability"):
+        detector.detect(
+            replace(
+                md,
+                corporate_actions=(first, replace(second, available_at=days[5])),
+            ),
+            sessions=days,
         )
