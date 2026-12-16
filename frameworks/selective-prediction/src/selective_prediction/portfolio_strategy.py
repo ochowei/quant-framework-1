@@ -440,13 +440,15 @@ def _validate_action_availability(
 
 
 def _validate_accounting_semantics(
-    market_data: PortfolioMarketData, config: ExecutionConfig
+    market_data: PortfolioMarketData, config: ExecutionConfig, window_end: date
 ) -> None:
     for inst, md in market_data.assets.items():
         events = [
             event for group in md.actions_by_session().values() for event in group
         ]
         for event in events:
+            if event.effective_session > window_end:
+                continue
             if event.kind == "split" and config.apply_splits:
                 if md.adjustment_semantics in ("split_adjusted", "total_return_proxy"):
                     raise ContractValidationError(
@@ -543,7 +545,7 @@ class MultiAssetBuyAndHoldStrategy:
             fee_bps=self.fee_bps,
             slippage_bps=self.slippage_bps,
         )
-        _validate_accounting_semantics(market_data, exec_cfg)
+        _validate_accounting_semantics(market_data, exec_cfg, window.end)
         aligned = align_portfolio_sessions(
             market_data, window, apply_splits=exec_cfg.apply_splits
         )
@@ -1363,7 +1365,7 @@ class RegimeAllocationStrategy:
             )
 
         exec_cfg = self.execution_config
-        _validate_accounting_semantics(market_data, exec_cfg)
+        _validate_accounting_semantics(market_data, exec_cfg, window.end)
 
         aligned = align_portfolio_sessions(
             market_data, window, apply_splits=exec_cfg.apply_splits
