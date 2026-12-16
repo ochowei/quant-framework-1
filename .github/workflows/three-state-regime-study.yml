@@ -1,0 +1,201 @@
+name: Three-State Regime Study
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Dry run, exploratory date union, or explicit calendar"
+        type: choice
+        options:
+          - dry_run
+          - exploratory_union
+          - explicit_calendar
+        default: dry_run
+      data_rights_confirmed:
+        description: "I have verified rights to execute using the selected data"
+        type: boolean
+        default: false
+      publish_results_confirmed:
+        description: "I have verified rights to share results and logs on this public repository"
+        type: boolean
+        default: false
+      calendar_path:
+        description: "Explicit calendar JSON path relative to the checked-out repository"
+        type: string
+        required: false
+      calendar_sha256:
+        description: "Explicit calendar SHA-256 (64 hex digits)"
+        type: string
+        required: false
+      short_sma:
+        description: "Short SMA sessions"
+        type: number
+        default: 10
+      long_sma:
+        description: "Long SMA sessions"
+        type: number
+        default: 250
+      buffer_pct:
+        description: "Hysteresis as decimal (0.02 = 2%)"
+        type: string
+        default: "0.02"
+      initial_capital:
+        description: "Initial capital in TWD"
+        type: number
+        default: 100000
+      monthly_contribution:
+        description: "Monthly contribution in TWD"
+        type: number
+        default: 10000
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MODE: ${{ inputs.mode }}
+      DATA_RIGHTS_CONFIRMED: ${{ inputs.data_rights_confirmed }}
+      PUBLISH_RESULTS_CONFIRMED: ${{ inputs.publish_results_confirmed }}
+      CALENDAR_PATH: ${{ inputs.calendar_path }}
+      CALENDAR_SHA256: ${{ inputs.calendar_sha256 }}
+      SHORT_SMA: ${{ inputs.short_sma }}
+      LONG_SMA: ${{ inputs.long_sma }}
+      BUFFER_PCT: ${{ inputs.buffer_pct }}
+      INITIAL_CAPITAL: ${{ inputs.initial_capital }}
+      MONTHLY_CONTRIBUTION: ${{ inputs.monthly_contribution }}
+    steps:
+      - name: Check execution and publication authorization
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            dry_run) ;;
+            exploratory_union|explicit_calendar)
+              if [[ "$DATA_RIGHTS_CONFIRMED" != true || "$PUBLISH_RESULTS_CONFIRMED" != true ]]; then
+                echo "::error::Verify both data-use and public-output rights before execution."
+                exit 1
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13.5"
+          enable-cache: false
+      - name: Install locked root environment
+        run: uv sync --locked
+      - name: Run study script
+        shell: bash
+        run: |
+          set -euo pipefail
+          execution_id="github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          args=(
+            --execution-id "$execution_id"
+            --sma-windows "$SHORT_SMA" "$LONG_SMA"
+            --buffer-pct "$BUFFER_PCT"
+            --initial-capital "$INITIAL_CAPITAL"
+            --contribution-amount "$MONTHLY_CONTRIBUTION"
+          )
+          case "$MODE" in
+            dry_run)
+              args+=(--exploratory-union --dry-run)
+              ;;
+            exploratory_union)
+              args+=(--exploratory-union --data-rights-confirmed)
+              ;;
+            explicit_calendar)
+              if [[ -z "$CALENDAR_PATH" || -z "$CALENDAR_SHA256" ]]; then
+                echo "::error::Explicit calendar requires a repository-relative path and SHA-256."
+                exit 1
+              fi
+              calendar="$(realpath -e -- "$GITHUB_WORKSPACE/$CALENDAR_PATH")"
+              if [[ "$calendar" != "$GITHUB_WORKSPACE/"* || ! -f "$calendar" ]]; then
+                echo "::error::Calendar must be a file inside the checked-out repository."
+                exit 1
+              fi
+              args+=(--calendar "$calendar" --calendar-sha256 "$CALENDAR_SHA256" --data-rights-confirmed)
+              ;;
+          esac
+          uv run --locked python scripts/three_state_regime_reproduction.py "${args[@]}"
+          if [[ "$MODE" == dry_run ]]; then
+            printf '## Dry run\n\nCommand validated; no market data was processed and no performance results were generated.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Show strategy performance
+        if: ${{ success() && inputs.mode != 'dry_run' }}
+        shell: bash
+        run: |
+          uv run --locked python - <<'PY'
+          import csv
+          import json
+          import os
+          from pathlib import Path
+
+          output = Path("outputs/local/three_state_regime_reproduction") / (
+              f"github-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          )
+          run = json.loads((output / "run.json").read_text(encoding="utf-8"))
+          with (output / "metrics.csv").open(encoding="utf-8", newline="") as handle:
+              rows = list(csv.DictReader(handle))
+          fields = [
+              ("final_equity", "Final equity (TWD)"),
+              ("total_invested_capital", "Invested capital (TWD)"),
+              ("investment_pnl", "Investment PnL (TWD)"),
+              ("twr", "TWR (ratio)"),
+              ("annualized_twr", "Annualized TWR (ratio)"),
+              ("xirr", "XIRR (ratio)"),
+              ("mdd", "MDD (ratio)"),
+              ("sharpe", "Sharpe"),
+              ("calmar", "Calmar"),
+              ("trade_count", "Trades"),
+          ]
+          strategies = {
+              "base_buy_and_hold": "0050 Buy and Hold",
+              "leveraged_buy_and_hold": "00631L Buy and Hold",
+              "three_state_regime": "Three-state allocation",
+          }
+          labels = ["Strategy", *(label for _, label in fields)]
+          lines = [
+              "## Three-state regime study",
+              "",
+              "**Exploration only.** Not verified PIT, prior freeze, or exact reproduction.",
+              "",
+              f"- Commit: `{os.environ['GITHUB_SHA']}`",
+              f"- Mode: {os.environ['MODE']}",
+              f"- SMA: {run['sma_windows']}; buffer: {run['buffer_pct']}",
+              f"- Initial capital: {run['initial_capital']}; contribution: {run['contribution_amount']}",
+              f"- Freeze status: {run['freeze_status']}",
+              "",
+          ]
+          if os.environ["MODE"] == "exploratory_union":
+              lines += ["**Calendar warning:** observed union does not prove complete market sessions.", ""]
+          for period in dict.fromkeys(row["period"] for row in rows):
+              lines += [
+                  f"### {period}",
+                  "",
+                  "| " + " | ".join(labels) + " |",
+                  "| " + " | ".join(["---"] * len(labels)) + " |",
+              ]
+              for row in rows:
+                  if row["period"] == period:
+                      values = [row.get(key) or "N/A" for key, _ in fields]
+                      lines.append("| " + " | ".join([strategies[row["strategy"]], *values]) + " |")
+              lines.append("")
+          lines += ["All values are copied from Framework metrics. Download the run artifact for complete metrics, equity, trades and provenance.", ""]
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines))
+          PY
+      - name: Upload study results
+        if: ${{ success() && inputs.mode != 'dry_run' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: three-state-regime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: outputs/local/three_state_regime_reproduction/github-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          retention-days: 30
