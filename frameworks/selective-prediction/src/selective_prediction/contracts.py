@@ -191,7 +191,6 @@ class MarketData:
                 "observations session_date values must be unique and ordered"
             )
 
-
         if not isinstance(self.corporate_actions, tuple) or any(
             not isinstance(event, CorporateActionEvent)
             for event in self.corporate_actions

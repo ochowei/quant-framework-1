@@ -1927,7 +1927,10 @@ def test_independent_action_runner_provenance_and_freeze_identity(tmp_path):
                 "coverage_start": "2025-01-02",
                 "coverage_end": "2025-01-07",
                 "sessions": [
-                    "2025-01-02", "2025-01-03", "2025-01-06", "2025-01-07"
+                    "2025-01-02",
+                    "2025-01-03",
+                    "2025-01-06",
+                    "2025-01-07",
                 ],
             }
         )
@@ -1979,7 +1982,7 @@ def test_independent_action_runner_provenance_and_freeze_identity(tmp_path):
     assert run["corporate_actions"]["events"] == [event]
     with (out / "base_buy_and_hold_equity.csv").open() as handle:
         equity = list(csv.DictReader(handle))
-    assert float(equity[-1]["equity"]) == pytest.approx(1000)
+    assert float(equity[-1]["total_equity"]) == pytest.approx(1000)
     freeze = runner.ParameterFreezeRecord(
         freeze_id="actions",
         parameter_hash=run["parameter_hash"],
