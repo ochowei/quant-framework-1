@@ -2074,3 +2074,127 @@ def test_independent_action_runner_provenance_and_freeze_identity(tmp_path):
                 freeze_record=timed_freeze,
                 output_dir=tmp_path / ("timed-" + available_at[8:10]),
             )
+
+
+@pytest.mark.requirement("SP-048", "SP-058")
+@pytest.mark.parametrize(
+    "calendar_mode,event_day,include_session,expect_rejection",
+    [
+        ("explicit", "2025-01-02", False, True),
+        ("explicit", "2025-01-07", False, True),
+        ("observed_union", "2025-01-02", False, True),
+        ("observed_union", "2025-01-07", False, True),
+        ("explicit", "2025-01-07", True, False),
+        ("explicit", "2025-01-08", False, False),
+        ("explicit", None, False, False),
+    ],
+)
+def test_runner_rejects_action_missing_at_requested_calendar_boundary(
+    tmp_path, calendar_mode, event_day, include_session, expect_rejection
+):
+    from selective_prediction.contracts import ContractValidationError
+
+    runner = _regime_runner()
+    rows = [("2025-01-03", 100, 100), ("2025-01-06", 100, 100)]
+    base, base_manifest = _write_verified_csv_snapshot(tmp_path, "BASE", rows)
+    lev, lev_manifest = _write_verified_csv_snapshot(tmp_path, "LEV", rows)
+    for path, manifest, name in (
+        (base, base_manifest, "BASE"),
+        (lev, lev_manifest, "LEV"),
+    ):
+        lines = path.read_text().splitlines()
+        path.write_text(
+            "\n".join([lines[0] + ",Stock Splits"] + [r + ",0" for r in lines[1:]])
+            + "\n"
+        )
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest.write_text(
+            f"id: syn-{name}\ndataset_id: market-data-daily\n"
+            f"source_id: synthetic\nsha256: {digest}\n"
+        )
+    sessions = ["2025-01-03", "2025-01-06"]
+    if include_session:
+        sessions = sorted([*sessions, event_day])
+    calendar = tmp_path / "calendar.json"
+    calendar.write_text(
+        json.dumps(
+            {
+                "id": "boundary-market",
+                "version": "1",
+                "source": "synthetic",
+                "timezone": "UTC",
+                "coverage_start": "2025-01-02",
+                "coverage_end": "2025-01-07",
+                "sessions": sessions,
+            }
+        )
+    )
+    actions = tmp_path / "actions.json"
+    events = (
+        [
+            {
+                "instrument": "BASE",
+                "event_id": "boundary-split",
+                "effective_session": event_day,
+                "kind": "split",
+                "value": 4,
+                "source_id": "synthetic-actions",
+                "source_version": "1",
+                "source_sha256": "a" * 64,
+                "available_at": "2025-01-01",
+            }
+        ]
+        if event_day is not None
+        else []
+    )
+    actions.write_text(json.dumps({"events": events}))
+    common = {
+        "signal_prices": base,
+        "signal_manifest": base_manifest,
+        "signal_instrument": "BASE",
+        "base_prices": base,
+        "base_manifest": base_manifest,
+        "base_instrument": "BASE",
+        "leveraged_prices": lev,
+        "leveraged_manifest": lev_manifest,
+        "leveraged_instrument": "LEV",
+        "start": date(2025, 1, 2),
+        "end": date(2025, 1, 7),
+        "sma_windows": (1, 2),
+        "initial_capital": 1000.0,
+        "timezone": "UTC",
+        "calendar_mode": calendar_mode,
+        "apply_splits": True,
+        "signal_split_mode": "raw_split_aware",
+        "adjustment_semantics": "unadjusted_close",
+    }
+    if calendar_mode == "explicit":
+        common["calendar"] = calendar
+        common["calendar_sha256"] = hashlib.sha256(calendar.read_bytes()).hexdigest()
+    out = tmp_path / "result"
+    kwargs = {
+        **common,
+        "corporate_actions": actions,
+        "corporate_actions_sha256": hashlib.sha256(actions.read_bytes()).hexdigest(),
+        "output_dir": out,
+    }
+    if expect_rejection:
+        with pytest.raises(ContractValidationError, match="corporate action session"):
+            runner.run_regime_allocation_study(**kwargs)
+        assert not out.exists()
+        return
+
+    result = runner.run_regime_allocation_study(**kwargs)
+    with (out / "base_buy_and_hold_equity.csv").open() as handle:
+        equity = list(csv.DictReader(handle))
+    assert [row["session"] for row in equity] == sessions
+    assert float(equity[-1]["total_equity"]) == pytest.approx(1000)
+    if include_session:
+        valuation = json.loads(equity[-1]["valuation"])["BASE"]
+        assert valuation["stale"] is True
+        assert valuation["date"] == "2025-01-06"
+    else:
+        reference = runner.run_regime_allocation_study(
+            **common, output_dir=tmp_path / "reference"
+        )
+        assert result["metrics"] == reference["metrics"]
