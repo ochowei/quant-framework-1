@@ -6,7 +6,7 @@ import calendar as std_calendar
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 
 from .composition import SignalCompatibility, validate_signal_compatibility
 from .contracts import (
@@ -445,9 +445,7 @@ def _validate_accounting_semantics(
 ) -> None:
     for inst, md in market_data.assets.items():
         events = [
-            event
-            for group in md.actions_by_session().values()
-            for event in group
+            event for group in md.actions_by_session().values() for event in group
         ]
         for event in events:
             if event.kind == "split" and config.apply_splits:
