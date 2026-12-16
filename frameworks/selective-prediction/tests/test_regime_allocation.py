@@ -1314,6 +1314,7 @@ def test_independent_actions_with_inflows_costs_and_oos(strategy_kind):
 @pytest.mark.parametrize("strategy_kind", ["buy_hold", "regime"])
 def test_future_adjusted_price_split_cannot_invalidate_past_window(strategy_kind):
     from dataclasses import replace
+
     from selective_prediction.contracts import CorporateActionEvent
 
     days = (date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6))
