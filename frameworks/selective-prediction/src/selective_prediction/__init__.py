@@ -16,6 +16,7 @@ from .composition import (
 )
 from .contracts import (
     ContractValidationError,
+    CorporateActionEvent,
     MarketData,
     MarketObservation,
     Metric,
@@ -91,6 +92,7 @@ __all__ = [
     "ComposedStrategyRun",
     "ConfidenceMethod",
     "ContractValidationError",
+    "CorporateActionEvent",
     "DataInput",
     "ExecutionConfig",
     "FeaturePreparation",

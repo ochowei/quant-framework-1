@@ -431,19 +431,43 @@ def _resolve_competition(
 def _validate_action_availability(
     assets: Mapping[str, AlignedAssetState], config: ExecutionConfig
 ) -> None:
-    for instrument, state in assets.items():
-        obs = state.observation
-        if obs is None or not (
-            (config.apply_splits and obs.split_ratio != 1)
-            or (config.dividend_mode != "none" and obs.dividend > 0)
-        ):
-            continue
-        if isinstance(obs.available_at, datetime) or (
-            obs.available_at is not None and obs.available_at > state.session_date
-        ):
-            raise ContractValidationError(
-                f"corporate action observation availability is unsafe for {instrument!r}"
-            )
+    for state in assets.values():
+        for event in state.corporate_actions:
+            if (
+                (event.kind == "split" and config.apply_splits)
+                or (event.kind == "cash_dividend" and config.dividend_mode != "none")
+            ):
+                event.require_daily_availability()
+
+
+def _validate_accounting_semantics(
+    market_data: PortfolioMarketData, config: ExecutionConfig
+) -> None:
+    for inst, md in market_data.assets.items():
+        events = [
+            event
+            for group in md.actions_by_session().values()
+            for event in group
+        ]
+        for event in events:
+            if event.kind == "split" and config.apply_splits:
+                if md.adjustment_semantics in ("split_adjusted", "total_return_proxy"):
+                    raise ContractValidationError(
+                        f"cannot apply split accounting to adjusted series {inst!r}"
+                    )
+                if md.adjustment_semantics != "unadjusted_close":
+                    raise ContractValidationError(
+                        f"unknown price semantics for corporate actions on {inst!r}"
+                    )
+            elif event.kind == "cash_dividend" and config.dividend_mode != "none":
+                if md.adjustment_semantics == "total_return_proxy":
+                    raise ContractValidationError(
+                        f"cannot credit dividends on total_return_proxy series {inst!r}"
+                    )
+                if md.adjustment_semantics not in ("unadjusted_close", "split_adjusted"):
+                    raise ContractValidationError(
+                        f"unknown price semantics for corporate actions on {inst!r}"
+                    )
 
 
 class MultiAssetBuyAndHoldStrategy:
@@ -503,7 +527,6 @@ class MultiAssetBuyAndHoldStrategy:
         predictions: Mapping[str, PredictionBatch] | None = None,
     ) -> PortfolioResultBatch:
         del predictions  # Buy and Hold does not require predictions.
-        aligned = align_portfolio_sessions(market_data, window)
         instruments = sorted(market_data.assets)
         if self.weights is not None:
             unknown = set(self.weights) - set(instruments)
@@ -520,36 +543,10 @@ class MultiAssetBuyAndHoldStrategy:
             fee_bps=self.fee_bps,
             slippage_bps=self.slippage_bps,
         )
-        for inst, asset_md in market_data.assets.items():
-            if asset_md.adjustment_semantics not in (
-                "unadjusted_close",
-                "split_adjusted",
-                "total_return_proxy",
-            ) and any(
-                (exec_cfg.apply_splits and obs.split_ratio != 1)
-                or (exec_cfg.dividend_mode != "none" and obs.dividend > 0)
-                for obs in asset_md.observations
-            ):
-                raise ContractValidationError(
-                    f"unknown price semantics for corporate actions on {inst!r}"
-                )
-        if exec_cfg.apply_splits:
-            for inst, asset_md in market_data.assets.items():
-                if asset_md.adjustment_semantics in (
-                    "split_adjusted",
-                    "total_return_proxy",
-                ) and any(obs.split_ratio != 1 for obs in asset_md.observations):
-                    raise ContractValidationError(
-                        f"cannot apply split accounting to adjusted series {inst!r}"
-                    )
-        if exec_cfg.dividend_mode != "none":
-            for inst, asset_md in market_data.assets.items():
-                if asset_md.adjustment_semantics == "total_return_proxy" and any(
-                    obs.dividend > 0 for obs in asset_md.observations
-                ):
-                    raise ContractValidationError(
-                        f"cannot credit dividends on total_return_proxy series {inst!r}"
-                    )
+        _validate_accounting_semantics(market_data, exec_cfg)
+        aligned = align_portfolio_sessions(
+            market_data, window, apply_splits=exec_cfg.apply_splits
+        )
 
         session_dates = tuple(s.session_date for s in aligned)
         contribution_dates = _resolve_contribution_dates(
@@ -588,18 +585,18 @@ class MultiAssetBuyAndHoldStrategy:
 
             if exec_cfg.apply_splits:
                 for inst, pos in positions.items():
-                    obs = session.assets[inst].observation
-                    if obs is not None and obs.split_ratio != 1.0:
-                        pos.quantity *= obs.split_ratio
-                        pos.entry_price /= obs.split_ratio
+                    for event in session.assets[inst].corporate_actions:
+                        if event.kind == "split":
+                            pos.quantity *= event.value
+                            pos.entry_price /= event.value
 
             if exec_cfg.dividend_mode != "none":
                 for inst, pos in positions.items():
-                    obs = session.assets[inst].observation
-                    if obs is not None and obs.dividend > 0.0:
-                        div_amt = pos.quantity * obs.dividend
-                        cash += div_amt
-                        session_div += div_amt
+                    for event in session.assets[inst].corporate_actions:
+                        if event.kind == "cash_dividend":
+                            div_amt = pos.quantity * event.value
+                            cash += div_amt
+                            session_div += div_amt
 
             # Precommitted initial entry on each instrument's first tradable session.
             for inst in instruments:
@@ -894,6 +891,14 @@ class MultiAssetPortfolioStrategy:
         window: CommonEvaluationWindow,
         predictions: Mapping[str, PredictionBatch] | None = None,
     ) -> PortfolioResultBatch:
+        if any(
+            window.start <= event.effective_session <= window.end
+            for md in market_data.assets.values()
+            for event in md.corporate_actions
+        ):
+            raise ContractValidationError(
+                "independent actions require a supported daily accounting strategy"
+            )
         validated_preds: dict[str, PredictionBatch] | None = None
         method_ids: set[str] = set()
         variant_ids: set[str] = set()
@@ -1358,38 +1363,11 @@ class RegimeAllocationStrategy:
             )
 
         exec_cfg = self.execution_config
-        for inst, asset_md in market_data.assets.items():
-            if asset_md.adjustment_semantics not in (
-                "unadjusted_close",
-                "split_adjusted",
-                "total_return_proxy",
-            ) and any(
-                (exec_cfg.apply_splits and obs.split_ratio != 1)
-                or (exec_cfg.dividend_mode != "none" and obs.dividend > 0)
-                for obs in asset_md.observations
-            ):
-                raise ContractValidationError(
-                    f"unknown price semantics for corporate actions on {inst!r}"
-                )
-        if exec_cfg.apply_splits:
-            for inst, asset_md in market_data.assets.items():
-                if asset_md.adjustment_semantics in (
-                    "split_adjusted",
-                    "total_return_proxy",
-                ) and any(obs.split_ratio != 1 for obs in asset_md.observations):
-                    raise ContractValidationError(
-                        f"cannot apply split accounting to adjusted series {inst!r}"
-                    )
-        if exec_cfg.dividend_mode != "none":
-            for inst, asset_md in market_data.assets.items():
-                if asset_md.adjustment_semantics == "total_return_proxy" and any(
-                    obs.dividend > 0 for obs in asset_md.observations
-                ):
-                    raise ContractValidationError(
-                        f"cannot credit dividends on total_return_proxy series {inst!r}"
-                    )
+        _validate_accounting_semantics(market_data, exec_cfg)
 
-        aligned = align_portfolio_sessions(market_data, window)
+        aligned = align_portfolio_sessions(
+            market_data, window, apply_splits=exec_cfg.apply_splits
+        )
         instruments = sorted(market_data.assets)
         for regime_id, weights in self.allocation_config.regime_weights.items():
             unknown = set(weights) - set(instruments)
@@ -1460,18 +1438,18 @@ class RegimeAllocationStrategy:
             # 2. Corporate actions (splits & dividends)
             if exec_cfg.apply_splits:
                 for inst, pos in positions.items():
-                    obs = session.assets[inst].observation
-                    if obs is not None and obs.split_ratio != 1.0:
-                        pos.quantity *= obs.split_ratio
-                        pos.entry_price /= obs.split_ratio
+                    for event in session.assets[inst].corporate_actions:
+                        if event.kind == "split":
+                            pos.quantity *= event.value
+                            pos.entry_price /= event.value
 
             if exec_cfg.dividend_mode != "none":
                 for inst, pos in positions.items():
-                    obs = session.assets[inst].observation
-                    if obs is not None and obs.dividend > 0.0:
-                        div_amt = pos.quantity * obs.dividend
-                        cash += div_amt
-                        session_div += div_amt
+                    for event in session.assets[inst].corporate_actions:
+                        if event.kind == "cash_dividend":
+                            div_amt = pos.quantity * event.value
+                            cash += div_amt
+                            session_div += div_amt
 
             # 3. Execute pending target-weight rebalance (sells before buys)
             deferred = False

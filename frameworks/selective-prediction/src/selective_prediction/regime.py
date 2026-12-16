@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import Enum
 
@@ -162,10 +162,12 @@ class MarketRegimeDetector:
         obs_by_date: dict[date, MarketObservation] = {
             obs.session_date: obs for obs in market_data.observations
         }
+        actions = market_data.actions_by_session()
+        independent_dates = {
+            event.effective_session for event in market_data.corporate_actions
+        }
         if sessions is None:
-            target_sessions = tuple(
-                obs.session_date for obs in market_data.observations
-            )
+            target_sessions = tuple(sorted(set(obs_by_date) | independent_dates))
             all_dates = target_sessions
             target_set = set(target_sessions)
         else:
@@ -179,10 +181,20 @@ class MarketRegimeDetector:
             target_set = set(target_sessions)
             # Include prior signal observations strictly before sessions[0] for causal warmup,
             # plus all target_sessions in chronological order.
+            if any(
+                target_sessions[0] <= day <= target_sessions[-1]
+                and day not in target_set
+                for day in independent_dates
+            ):
+                raise ContractValidationError(
+                    "corporate action session missing from calendar"
+                )
             prior_dates = tuple(
-                obs.session_date
-                for obs in market_data.observations
-                if obs.session_date < target_sessions[0]
+                sorted(
+                    day
+                    for day in set(obs_by_date) | independent_dates
+                    if day < target_sessions[0]
+                )
             )
             all_dates = prior_dates + target_sessions
 
@@ -215,11 +227,34 @@ class MarketRegimeDetector:
                         "signal observation availability needs an explicit decision cutoff"
                     )
                 if obs.available_at is not None and obs.available_at > day:
-                    if obs.split_ratio != 1.0:
-                        raise ContractValidationError(
-                            "split observation availability follows its effective session"
-                        )
                     obs = None
+            if self.config.split_mode == "raw_split_aware":
+                for event in actions.get(day, ()):
+                    if event.kind != "split":
+                        continue
+                    event.require_daily_availability()
+                    ratio = event.value
+                    for rule in self.config.rules:
+                        buffers[rule.name] = deque(
+                            (value / ratio for value in buffers[rule.name]),
+                            maxlen=rule.window,
+                        )
+                        prior = prev_states[rule.name]
+                        if prior.sma is not None:
+                            prev_states[rule.name] = replace(
+                                prior,
+                                sma=prior.sma / ratio,
+                                upper_band=(
+                                    prior.upper_band / ratio
+                                    if prior.upper_band is not None
+                                    else None
+                                ),
+                                lower_band=(
+                                    prior.lower_band / ratio
+                                    if prior.lower_band is not None
+                                    else None
+                                ),
+                            )
             if obs is None:
                 if in_target and self.config.missing_data_policy == "reject":
                     raise ContractValidationError(
@@ -246,12 +281,6 @@ class MarketRegimeDetector:
                 continue
 
             price = obs.price
-            if self.config.split_mode == "raw_split_aware" and obs.split_ratio != 1.0:
-                for rule in self.config.rules:
-                    buffers[rule.name] = deque(
-                        (value / obs.split_ratio for value in buffers[rule.name]),
-                        maxlen=rule.window,
-                    )
             current_rules: dict[str, SmaRuleObservation] = {}
             for rule in self.config.rules:
                 buf = buffers[rule.name]
