@@ -33,135 +33,38 @@ import csv
 import hashlib
 import json
 import math
-import re
 import shlex
 import subprocess
 import sys
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
 from pathlib import Path
-from uuid import uuid4
+
+from libs.market_study_profiles import (
+    DATASET,
+    PROFILES,
+    add_common_study_arguments,
+    build_profile_snapshot_specs,
+    default_repo_root,
+    validate_common_study_args,
+    validate_profile_dates,
+)
 
 ASSET = "three_state_regime_reproduction"
-DATASET = "market-data-daily"
 STRATEGIES = ("base_buy_and_hold", "leveraged_buy_and_hold", "three_state_regime")
 STATIC_STRATEGIES = tuple(
     f"static_{100 - pct}_{pct}_buy_and_hold" for pct in (25, 50, 75)
 )
 
 
-@dataclass(frozen=True)
-class MarketProfile:
-    base: str
-    leveraged: str
-    base_snapshot: str
-    leveraged_snapshot: str
-    currency: str
-    timezone: str
-    adjustment_semantics: str
-    signal_split_mode: str
-    apply_splits: bool
-    coverage_start: date
-    coverage_end: date
-    fee_bps: float
-    sell_tax_bps: float
-
-
-PROFILES = {
-    "tw_2x": MarketProfile(
-        "0050.TW",
-        "00631L.TW",
-        "twse-taiwan-etfs-20261215",
-        "twse-taiwan-etfs-20261215",
-        "TWD",
-        "Asia/Taipei",
-        "unadjusted_close",
-        "raw_split_aware",
-        True,
-        date(2014, 10, 31),
-        date(2026, 12, 15),
-        14.25,
-        10.0,
-    ),
-    "spy_2x": MarketProfile(
-        "SPY",
-        "SSO",
-        "yahoo-finance-20261208",
-        "yahoo-finance-leveraged-etfs-20261211",
-        "USD",
-        "America/New_York",
-        "split_adjusted",
-        "legacy",
-        False,
-        date(2006, 6, 21),
-        date(2026, 12, 7),
-        0.0,
-        0.0,
-    ),
-    "spy_3x": MarketProfile(
-        "SPY",
-        "UPRO",
-        "yahoo-finance-20261208",
-        "yahoo-finance-leveraged-etfs-20261211",
-        "USD",
-        "America/New_York",
-        "split_adjusted",
-        "legacy",
-        False,
-        date(2009, 6, 25),
-        date(2026, 12, 7),
-        0.0,
-        0.0,
-    ),
-}
-
-
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    default_root = Path(__file__).resolve().parent.parent
-    if not (default_root / "frameworks" / "selective-prediction").is_dir():
-        default_root = Path.cwd()
-    parser.add_argument("--repo-root", type=Path, default=default_root)
+    add_common_study_arguments(
+        parser,
+        default_root=default_repo_root(Path(__file__)),
+        dividend_choices=("cash", "reinvest"),
+    )
     parser.add_argument("--profile", choices=PROFILES, default="tw_2x")
-    calendar = parser.add_mutually_exclusive_group(required=True)
-    calendar.add_argument("--calendar", type=Path, help="Fixed external calendar JSON")
-    calendar.add_argument("--exploratory-union", action="store_true")
-    parser.add_argument("--calendar-sha256")
-    parser.add_argument(
-        "--data-rights-confirmed",
-        action="store_true",
-        help="Confirm applicable private execution rights; not a license grant",
-    )
-    parser.add_argument(
-        "--fixed-period",
-        action="store_true",
-        help="Use one fixed window instead of Research/OOS segments",
-    )
-    parser.add_argument(
-        "--research-start", type=date.fromisoformat, default=date(2015, 1, 5)
-    )
-    parser.add_argument(
-        "--research-end", type=date.fromisoformat, default=date(2026, 4, 9)
-    )
-    parser.add_argument(
-        "--start",
-        type=date.fromisoformat,
-        help="OOS start, or full-window start in --fixed-period mode",
-    )
-    parser.add_argument("--end", type=date.fromisoformat)
     parser.add_argument("--sma-windows", type=int, nargs=2, default=[10, 250])
     parser.add_argument("--buffer-pct", type=float, default=0.02)
-    parser.add_argument("--initial-capital", type=float, default=100000.0)
-    parser.add_argument("--contribution-amount", type=float, default=10000.0)
-    parser.add_argument("--contribution-day", type=int, default=1)
-    parser.add_argument("--buy-fee-bps", type=float)
-    parser.add_argument("--sell-fee-bps", type=float)
-    parser.add_argument("--sell-tax-bps", type=float)
-    parser.add_argument("--min-fee", type=float, default=0.0)
-    parser.add_argument("--slippage-bps", type=float, default=0.0)
-    parser.add_argument("--dividend-mode", choices=["cash", "reinvest"], default="cash")
-    parser.add_argument("--execution-id", default=None)
-    parser.add_argument("--dry-run", action="store_true", help="Print command only")
     args = parser.parse_args(argv)
     profile = PROFILES[args.profile]
     if args.end is None:
@@ -172,70 +75,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.sell_fee_bps = profile.fee_bps
     if args.sell_tax_bps is None:
         args.sell_tax_bps = profile.sell_tax_bps
-    args.repo_root = args.repo_root.expanduser().resolve()
-    if args.calendar is not None:
-        args.calendar = args.calendar.expanduser().resolve()
-        if not args.calendar_sha256 or not re.fullmatch(
-            r"[0-9a-fA-F]{64}", args.calendar_sha256
-        ):
-            parser.error("--calendar requires --calendar-sha256 with 64 hex digits")
-        args.calendar_sha256 = args.calendar_sha256.lower()
-    elif args.calendar_sha256 is not None:
-        parser.error("--calendar-sha256 requires --calendar")
-    if not args.dry_run and not args.data_rights_confirmed:
-        parser.error(
-            "Confirm applicable data-use rights before execution; see --data-rights-confirmed"
-        )
-    if args.start is None:
-        args.start = args.research_start if args.fixed_period else date(2026, 4, 10)
-    if args.start > args.end:
-        parser.error("start must not follow end")
-    if (
-        not args.fixed_period
-        and not args.research_start <= args.research_end < args.start
-    ):
-        parser.error("require research-start <= research-end < OOS start")
-    if args.profile != "tw_2x":
-        first = args.start if args.fixed_period else args.research_start
-        if first < profile.coverage_start or args.end > profile.coverage_end:
-            parser.error(
-                f"dates outside {args.profile} common coverage: "
-                f"{profile.coverage_start} to {profile.coverage_end}"
-            )
+    validate_common_study_args(parser, args)
+    validate_profile_dates(
+        parser,
+        args.profile,
+        profile,
+        fixed_period=args.fixed_period,
+        research_start=args.research_start,
+        research_end=args.research_end,
+        start=args.start,
+        end=args.end,
+    )
     if not 0 < args.sma_windows[0] < args.sma_windows[1]:
         parser.error("require 0 < short SMA < long SMA")
     if not math.isfinite(args.buffer_pct) or not 0 <= args.buffer_pct < 1:
         parser.error("buffer-pct must be in [0, 1)")
-    for key in (
-        "initial_capital",
-        "contribution_amount",
-        "buy_fee_bps",
-        "sell_fee_bps",
-        "sell_tax_bps",
-        "min_fee",
-        "slippage_bps",
-    ):
-        value = getattr(args, key)
-        if not math.isfinite(value) or value < 0:
-            parser.error(f"{key} must be finite and nonnegative")
-    if args.initial_capital <= 0:
-        parser.error("initial-capital must be positive")
-    if not 1 <= args.contribution_day <= 28:
-        parser.error(
-            "contribution-day must be 1..28 for an unambiguous monthly schedule"
-        )
-    if args.execution_id is None:
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        args.execution_id = f"{stamp}-{uuid4().hex[:12]}"
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", args.execution_id):
-        parser.error("execution-id must be a safe single path component")
     return args
 
 
 def build_command(args: argparse.Namespace) -> tuple[list[str], Path]:
     root = args.repo_root
     framework = root / "frameworks" / "selective-prediction"
-    dataset = root / "datasets" / DATASET
     profile = PROFILES[args.profile]
     output = root / "outputs" / "local" / ASSET / args.execution_id
     cmd = [
@@ -248,24 +108,19 @@ def build_command(args: argparse.Namespace) -> tuple[list[str], Path]:
         "regime-allocation",
         "--include-static-allocations",
     ]
-    for role, instrument, snapshot in (
-        ("signal", profile.base, profile.base_snapshot),
-        ("base", profile.base, profile.base_snapshot),
-        ("leveraged", profile.leveraged, profile.leveraged_snapshot),
-    ):
-        manifest = dataset / "snapshots" / f"{snapshot}.yaml"
-        members = dataset / "files" / snapshot
-        member = f"etfs/{instrument}.csv"
+    specs = build_profile_snapshot_specs(root, profile, dataset=DATASET)
+    for role in ("signal", "base", "leveraged"):
+        spec = specs[role]
         cmd.extend(
             [
                 f"--{role}-prices",
-                str(members / member),
+                str(spec["prices"]),
                 f"--{role}-manifest",
-                str(manifest),
+                str(spec["manifest"]),
                 f"--{role}-member",
-                member,
+                str(spec["member"]),
                 f"--{role}-instrument",
-                instrument,
+                str(spec["instrument"]),
             ]
         )
     cmd.extend(
