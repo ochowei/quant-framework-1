@@ -1177,7 +1177,14 @@ def test_independent_actions_with_inflows_costs_and_oos(strategy_kind):
     from selective_prediction.portfolio_evaluation import PortfolioEvaluator
 
     days = tuple(date(2025, 2, 3) + timedelta(days=i) for i in range(9))
-    signal = _md("SIG", tuple((d, 100 + i, 0, 1) for i, d in enumerate(days)))
+    signal = _md(
+        "SIG",
+        tuple(
+            (d, 100 + i if i < 3 else (100 + i) / 4, 0, 1)
+            for i, d in enumerate(days)
+            if i not in (3, 4, 5)
+        ),
+    )
     asset = _md(
         "ETF",
         tuple(
@@ -1200,6 +1207,7 @@ def test_independent_actions_with_inflows_costs_and_oos(strategy_kind):
         for kind, index, value in (("split", 3, 4.0), ("cash_dividend", 4, 0.25))
     )
     asset = replace(asset, corporate_actions=actions)
+    signal = replace(signal, corporate_actions=actions[:1])
     pmd = PortfolioMarketData(
         "action-oos", {"SIG": signal, "ETF": asset}, days, "synthetic", "UTC", "USD"
     )
@@ -1223,7 +1231,9 @@ def test_independent_actions_with_inflows_costs_and_oos(strategy_kind):
         )
     else:
         config = ps_mod.RegimeAllocationConfig(
-            detector_config=RegimeDetectorConfig("SIG", (SmaBandRule("sma2", 2),)),
+            detector_config=RegimeDetectorConfig(
+                "SIG", (SmaBandRule("sma2", 2),), split_mode="raw_split_aware"
+            ),
             regime_weights={"warmup": {}, "all_above": {"ETF": 1}, "all_below": {}},
         )
         strategy = ps_mod.RegimeAllocationStrategy(
@@ -1232,6 +1242,17 @@ def test_independent_actions_with_inflows_costs_and_oos(strategy_kind):
             cash_flow_schedule=schedule,
             execution_config=execution,
         )
+    from selective_prediction.regime import MarketRegimeDetector
+
+    detector = MarketRegimeDetector(
+        RegimeDetectorConfig(
+            "SIG", (SmaBandRule("sma2", 2),), split_mode="raw_split_aware"
+        )
+    )
+    signals = detector.detect(signal, sessions=days)
+    assert signals[2].rule_states["sma2"].sma == pytest.approx(101.5)
+    assert signals[3].rule_states["sma2"].sma == pytest.approx(101.5 / 4)
+    assert signals[6].rule_states["sma2"].sma == pytest.approx(26)
     result = strategy.run(pmd, window)
     before, split, dividend, resumed = (result.snapshots[i] for i in (2, 3, 4, 6))
     initial_shares = 1000 / 101
