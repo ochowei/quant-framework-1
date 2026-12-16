@@ -3,3 +3,8 @@ treasury_debt_study.py:
     locator: https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/
     type: documentation
     relation: data-source-documentation
+three_state_regime_reproduction.py:
+  - title: TWSE official daily trading history
+    locator: https://www.twse.com.tw/exchangeReport/STOCK_DAY
+    type: documentation
+    relation: data-source-documentation
