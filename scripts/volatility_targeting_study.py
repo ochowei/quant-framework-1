@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import importlib.metadata
 import json
 import math
 import platform
@@ -511,7 +510,7 @@ from selective_prediction.portfolio_strategy import CashFlowScheduleConfig, Exec
 voo_csv = Path({str(voo_csv)!r})
 voo_man = Path({str(voo_manifest)!r})
 loader = SnapshotDataInput(voo_man, dataset_id={DATASET!r})
-close_md = loader.load(voo_csv, instrument="VOO", price_field="Close", include_actions=True, price_unit="USD", adjustment_semantics="split_adjusted", require_split_actions=True, require_dividend_actions=True)
+close_md = loader.load(voo_csv, instrument="VOO", price_field="Close", include_actions=True, price_unit="USD", adjustment_semantics="split_adjusted", require_split_actions=False, require_dividend_actions=True)
 open_md = loader.load(voo_csv, instrument="VOO", price_field="Open", include_actions=False, price_unit="USD", adjustment_semantics="split_adjusted")
 sim_start = date.fromisoformat({args.research_start.isoformat()!r}) if not {args.fixed_period!r} else date.fromisoformat({args.start.isoformat()!r})
 end_d = date.fromisoformat({end_date.isoformat()!r})
@@ -519,7 +518,7 @@ cal = tuple(obs.session_date for obs in close_md.observations if sim_start <= ob
 pmd = PortfolioMarketData(portfolio_id="voo-bh", assets={{"VOO": close_md}}, execution_prices={{"VOO": open_md}}, calendar=cal, calendar_id="observed-union", currency="USD", timezone="America/New_York", periods_per_year=252)
 from datetime import timedelta
 win = CommonEvaluationWindow(start=sim_start, end=end_d, training_cutoffs={{"VOO": sim_start - timedelta(days=1)}})
-exec_cfg = ExecutionConfig(fee_bps={buy_fee}, buy_fee_bps={buy_fee}, sell_fee_bps={sell_fee}, min_fee={args.min_fee}, sell_tax_bps=0.0, slippage_bps={args.slippage_bps}, dividend_mode={args.dividend_mode!r}, apply_splits=True)
+exec_cfg = ExecutionConfig(fee_bps={buy_fee}, buy_fee_bps={buy_fee}, sell_fee_bps={sell_fee}, min_fee={args.min_fee}, sell_tax_bps=0.0, slippage_bps={args.slippage_bps}, dividend_mode={args.dividend_mode!r}, apply_splits=False)
 cf_cfg = CashFlowScheduleConfig(contribution_amount={args.contribution_amount}, frequency="monthly", day_of_month={args.contribution_day}, non_trading_day_rule="next_trading_day") if {args.contribution_amount} > 0 else None
 batch = MultiAssetBuyAndHoldStrategy(strategy_id="voo_buy_and_hold", initial_capital={args.initial_capital}, weights={{"VOO": 1.0}}, execution_config=exec_cfg, cash_flow_schedule=cf_cfg).run(pmd, win)
 ev = PortfolioEvaluator()
@@ -699,43 +698,33 @@ def main(argv: list[str] | None = None) -> int:
                 sell_tax=spec["sell_tax"],
             )
             subprocess.run(st_cmd, cwd=framework_dir, check=True)
-            with (st_out / "metrics.csv").open("r", encoding="utf-8") as f:
-                for r in csv.DictReader(f):
+            st_run = json.loads(
+                (st_out / "comparison.json").read_text(encoding="utf-8")
+            )
+            k_mult = LEVERAGE_MULTIPLES[prof_name]
+            for pname, pdata in st_run.get("periods", {}).items():
+                for st_name, m_st in pdata.get("metrics", {}).items():
+                    if st_name == "base_buy_and_hold":
+                        alloc_lbl = "100/0"
+                        b_p, l_p = 100, 0
+                    elif st_name == "leveraged_buy_and_hold":
+                        alloc_lbl = "0/100"
+                        b_p, l_p = 0, 100
+                    else:
+                        parts = st_name.split("_")
+                        b_p, l_p = int(parts[1]), int(parts[2])
+                        alloc_lbl = f"{b_p}/{l_p}"
                     parsed_st: dict[str, Any] = {
                         "profile": prof_name,
                         "cost_scenario": cost_scen,
+                        "strategy": st_name,
                         "kind": "static_control",
+                        "period": pname,
+                        "allocation": alloc_lbl,
+                        "mean_actual_nominal_exposure": (b_p / 100.0)
+                        + k_mult * (l_p / 100.0),
+                        **m_st,
                     }
-                    for k, v in r.items():
-                        if k in (
-                            "strategy",
-                            "period",
-                            "rebalance_frequency",
-                            "allocation",
-                        ):
-                            parsed_st[k] = v
-                        elif v == "" or v is None:
-                            parsed_st[k] = None
-                        else:
-                            try:
-                                parsed_st[k] = float(v)
-                            except ValueError:
-                                parsed_st[k] = v
-                    # Nominal exposure for static controls from allocation if absent
-                    if (
-                        parsed_st.get("mean_actual_nominal_exposure") is None
-                        and "allocation" in parsed_st
-                    ):
-                        try:
-                            b_p, l_p = (
-                                int(x) for x in str(parsed_st["allocation"]).split("/")
-                            )
-                            k_mult = LEVERAGE_MULTIPLES[prof_name]
-                            parsed_st["mean_actual_nominal_exposure"] = (
-                                b_p / 100.0
-                            ) + k_mult * (l_p / 100.0)
-                        except ValueError:
-                            pass
                     static_rows_parsed.append(parsed_st)
                     all_metric_rows.append(parsed_st)
 
@@ -751,7 +740,9 @@ def main(argv: list[str] | None = None) -> int:
                 sell_tax=spec["sell_tax"],
             )
             subprocess.run(ts_cmd, cwd=framework_dir, check=True)
-            ts_run = json.loads((ts_out / "run.json").read_text(encoding="utf-8"))
+            ts_run = json.loads(
+                (ts_out / "comparison.json").read_text(encoding="utf-8")
+            )
             for pname, pdata in ts_run.get("periods", {}).items():
                 m_ts = pdata.get("metrics", {}).get("three_state_regime", {})
                 if m_ts:
@@ -885,14 +876,28 @@ def main(argv: list[str] | None = None) -> int:
         encoding="utf-8",
     )
 
+    sp_version = None
+    for spec in run_specs:
+        vt_run_file = (
+            study_root
+            / spec["cost_scenario"]
+            / spec["profile_name"]
+            / "vt"
+            / "run.json"
+        )
+        if vt_run_file.is_file():
+            sp_version = json.loads(vt_run_file.read_text(encoding="utf-8")).get(
+                "selective_prediction_version"
+            )
+            if sp_version:
+                break
+
     summary = {
         "execution_id": args.execution_id,
         "command": list(sys.argv),
         "python": platform.python_version(),
         "platform": platform.platform(),
-        "selective_prediction_version": importlib.metadata.version(
-            "selective-prediction"
-        ),
+        "selective_prediction_version": sp_version,
         "metrics_csv_sha256": hashlib.sha256(metrics_path.read_bytes()).hexdigest(),
         "comparisons_csv_sha256": (
             hashlib.sha256(comp_path.read_bytes()).hexdigest()
