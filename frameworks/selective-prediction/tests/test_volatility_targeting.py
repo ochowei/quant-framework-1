@@ -134,6 +134,7 @@ def _write_verified_csv_snapshot(
     FEATURE,
     "Volatility targeting scales nominal exposure across weekly and monthly schedules without lookahead",
 )
+@pytest.mark.requirement("SP-061")
 def test_bdd_vt_weekly_monthly_scaling():
     pass
 
@@ -288,6 +289,7 @@ def then_decisions_causal(vt_ctx):
     FEATURE,
     "Zero volatility, warmup, and missing observations fall back without raising leverage to k",
 )
+@pytest.mark.requirement("SP-061")
 def test_bdd_vt_anomalies_and_recovery():
     pass
 
@@ -388,6 +390,7 @@ def then_recovery_resumes(anom_ctx):
     FEATURE,
     "Retained cash dividends, split-aware raw close, active-target DCA, and pending target replacement",
 )
+@pytest.mark.requirement("SP-061")
 def test_bdd_vt_dividends_splits_dca_replacement():
     pass
 
@@ -521,6 +524,7 @@ def then_pending_replacement_recorded(corp_ctx):
     FEATURE,
     "Volatility targeting comparison runner evaluates parameter combinations with continuous Research and Out-of-Sample periods",
 )
+@pytest.mark.requirement("SP-062")
 def test_bdd_vt_runner():
     pass
 
@@ -629,6 +633,7 @@ def then_runner_diagnostics_present(runner_ctx):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.requirement("SP-061")
 def test_exposure_to_weight_mapping_boundaries():
     vt = _require_vt()
     w0 = vt.compute_target_weights_from_exposure(
@@ -664,6 +669,7 @@ def test_exposure_to_weight_mapping_boundaries():
     assert w3_3x == {"SPY": 0.0, "UPRO": 1.0}
 
 
+@pytest.mark.requirement("SP-061")
 def test_invalid_config_and_signal_rejection():
     vt = _require_vt()
     with pytest.raises(ContractValidationError):
@@ -705,6 +711,7 @@ def test_invalid_config_and_signal_rejection():
         )
 
 
+@pytest.mark.requirement("SP-061")
 def test_rejects_period_end_close_on_observed_union():
     vt = _require_vt()
     days = _trading_days(date(2024, 1, 2), 30)
@@ -743,6 +750,7 @@ def test_rejects_period_end_close_on_observed_union():
         )
 
 
+@pytest.mark.requirement("SP-061")
 def test_rejects_non_empty_prediction_batch():
     vt = _require_vt()
     days = _trading_days(date(2024, 1, 2), 10)
@@ -809,6 +817,7 @@ def test_rejects_non_empty_prediction_batch():
         )
 
 
+@pytest.mark.requirement("SP-062")
 def test_parameter_hash_determinism_and_PortfolioEvaluator_compatibility():
     vt = _require_vt()
     runner = _require_vt_runner()
