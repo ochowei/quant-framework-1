@@ -94,4 +94,6 @@ markers = [
   "SP-058: regime-based research execution and baseline comparison",
   "SP-059: periodic fixed-target-weight rebalancing strategy",
   "SP-060: periodic rebalancing baseline comparison execution",
+  "SP-061: causal volatility targeting strategy and volatility estimator",
+  "SP-062: volatility targeting study runner and CLI execution",
 ]
