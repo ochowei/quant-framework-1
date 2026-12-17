@@ -108,14 +108,10 @@ def test_r01_actual_nominal_exposure_from_equity_csv(tmp_path: Path):
     mod = _require_study_script()
     eq_csv = tmp_path / "static_50_50_equity.csv"
     eq_csv.write_text(
-        "\n".join(
-            [
-                "session,total_equity,base_actual_weight,leveraged_actual_weight",
-                "2024-01-02,100000,0.50,0.50",
-                "2024-01-03,102000,0.45,0.45",
-                "2024-01-04,105000,0.40,0.50",
-            ]
-        ),
+        "session,total_equity,base_actual_weight,leveraged_actual_weight\n"
+        "2024-01-02,100000,0.50,0.50\n"
+        "2024-01-03,102000,0.45,0.45\n"
+        "2024-01-04,105000,0.40,0.50\n",
         encoding="utf-8",
     )
     # Period 2024-01-02..2024-01-03 with k=2: day1=0.5+2*0.5=1.5, day2=0.45+2*0.45=1.35 -> mean=1.425
@@ -126,4 +122,3 @@ def test_r01_actual_nominal_exposure_from_equity_csv(tmp_path: Path):
         period_end="2024-01-03",
     )
     assert abs(mean_exp - 1.425) < 1e-12
-

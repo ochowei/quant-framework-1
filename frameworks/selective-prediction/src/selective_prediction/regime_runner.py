@@ -955,6 +955,16 @@ def run_regime_allocation_study(
     for name, res in results.items():
         curve = evaluator.equity_curve(res)
         for row, snapshot in zip(curve, res.snapshots, strict=True):
+            row["base_actual_weight"] = (
+                snapshot.positions[base_instrument].actual_weight
+                if base_instrument in snapshot.positions
+                else 0.0
+            )
+            row["leveraged_actual_weight"] = (
+                snapshot.positions[leveraged_instrument].actual_weight
+                if leveraged_instrument in snapshot.positions
+                else 0.0
+            )
             row["valuation"] = json.dumps(
                 (snapshot.diagnostics or {}).get("valuation", {}), sort_keys=True
             )

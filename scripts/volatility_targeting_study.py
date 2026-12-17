@@ -410,6 +410,34 @@ def _build_three_state_command(
     return cmd
 
 
+def _compute_actual_nominal_exposure_from_equity_csv(
+    eq_csv: Path,
+    *,
+    leverage_multiple: float,
+    period_start: str | None = None,
+    period_end: str | None = None,
+) -> float | None:
+    """Compute mean E_actual(t) = (V_base(t) + k * V_lev(t)) / TotalEquity(t) from equity CSV."""
+    if not eq_csv.is_file():
+        return None
+    exposures: list[float] = []
+    with eq_csv.open("r", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            d_str = row.get("session") or row.get("date")
+            if not d_str:
+                continue
+            if period_start is not None and d_str < period_start:
+                continue
+            if period_end is not None and d_str > period_end:
+                continue
+            w_base = float(row["base_actual_weight"])
+            w_lev = float(row["leveraged_actual_weight"])
+            exposures.append(w_base + leverage_multiple * w_lev)
+    if not exposures:
+        return None
+    return sum(exposures) / len(exposures)
+
+
 def _pair_nearest_static(
     vt_row: dict[str, Any],
     static_rows: list[dict[str, Any]],
@@ -422,28 +450,35 @@ def _pair_nearest_static(
     if vt_val is None or not static_rows:
         return {
             "matched_strategy": None,
+            "matched_strategy_within_tolerance": None,
             "vt_value": vt_val,
             "matched_value": None,
             "diff": None,
             "within_tolerance": False,
+            "paired_within_tolerance": False,
         }
     candidates = [r for r in static_rows if r.get(key) is not None]
     if not candidates:
         return {
             "matched_strategy": None,
+            "matched_strategy_within_tolerance": None,
             "vt_value": vt_val,
             "matched_value": None,
             "diff": None,
             "within_tolerance": False,
+            "paired_within_tolerance": False,
         }
     best = min(candidates, key=lambda r: abs(float(r[key]) - float(vt_val)))
     diff = float(vt_val) - float(best[key])
+    in_tol = abs(diff) <= tolerance
     return {
         "matched_strategy": best["strategy"],
+        "matched_strategy_within_tolerance": best["strategy"] if in_tol else None,
         "vt_value": float(vt_val),
         "matched_value": float(best[key]),
         "diff": diff,
-        "within_tolerance": abs(diff) <= tolerance,
+        "within_tolerance": in_tol,
+        "paired_within_tolerance": in_tol,
         "vt_annualized_twr": vt_row.get("annualized_twr"),
         "matched_annualized_twr": best.get("annualized_twr"),
         "vt_mdd": vt_row.get("mdd"),
@@ -526,9 +561,18 @@ periods = [("full", None, None)] if {args.fixed_period!r} else [("research", dat
 out = {{}}
 for pname, ps, pe in periods:
     m = {{item.name: item.value for item in ev.evaluate(batch, period_start=ps, period_end=pe).items}}
-    last_diag = batch.snapshots[-1].diagnostics if batch.snapshots else {{}}
-    m["retained_dividend_cash_ratio"] = last_diag.get("retained_dividend_cash_ratio", 0.0)
-    m["mean_actual_nominal_exposure"] = 1.0
+    p_snaps = [s for s in batch.snapshots if (ps is None or s.session_date >= ps) and (pe is None or s.session_date <= pe)]
+    last_diag = p_snaps[-1].diagnostics if p_snaps else {{}}
+    m["retained_dividend_cash_ratio"] = (
+        float(last_diag.get("retained_dividend_cash", 0.0)) / p_snaps[-1].total_equity
+        if p_snaps and p_snaps[-1].total_equity > 0
+        else 0.0
+    )
+    m["mean_actual_nominal_exposure"] = (
+        sum(s.positions["VOO"].actual_weight for s in p_snaps) / len(p_snaps)
+        if p_snaps
+        else None
+    )
     out[pname] = m
 print(json.dumps(out))
 """
@@ -703,17 +747,23 @@ def main(argv: list[str] | None = None) -> int:
             )
             k_mult = LEVERAGE_MULTIPLES[prof_name]
             for pname, pdata in st_run.get("periods", {}).items():
+                p_win = pdata.get("window") or {}
+                p_s = p_win.get("start")
+                p_e = p_win.get("end")
                 for st_name, m_st in pdata.get("metrics", {}).items():
                     if st_name == "base_buy_and_hold":
                         alloc_lbl = "100/0"
-                        b_p, l_p = 100, 0
                     elif st_name == "leveraged_buy_and_hold":
                         alloc_lbl = "0/100"
-                        b_p, l_p = 0, 100
                     else:
                         parts = st_name.split("_")
-                        b_p, l_p = int(parts[1]), int(parts[2])
-                        alloc_lbl = f"{b_p}/{l_p}"
+                        alloc_lbl = f"{int(parts[1])}/{int(parts[2])}"
+                    actual_nom = _compute_actual_nominal_exposure_from_equity_csv(
+                        st_out / f"{st_name}_equity.csv",
+                        leverage_multiple=k_mult,
+                        period_start=p_s,
+                        period_end=p_e,
+                    )
                     parsed_st: dict[str, Any] = {
                         "profile": prof_name,
                         "cost_scenario": cost_scen,
@@ -721,8 +771,7 @@ def main(argv: list[str] | None = None) -> int:
                         "kind": "static_control",
                         "period": pname,
                         "allocation": alloc_lbl,
-                        "mean_actual_nominal_exposure": (b_p / 100.0)
-                        + k_mult * (l_p / 100.0),
+                        "mean_actual_nominal_exposure": actual_nom,
                         **m_st,
                     }
                     static_rows_parsed.append(parsed_st)
@@ -743,9 +792,17 @@ def main(argv: list[str] | None = None) -> int:
             ts_run = json.loads(
                 (ts_out / "comparison.json").read_text(encoding="utf-8")
             )
+            k_mult = LEVERAGE_MULTIPLES[prof_name]
             for pname, pdata in ts_run.get("periods", {}).items():
                 m_ts = pdata.get("metrics", {}).get("three_state_regime", {})
                 if m_ts:
+                    p_win = pdata.get("window") or {}
+                    ts_actual_nom = _compute_actual_nominal_exposure_from_equity_csv(
+                        ts_out / "three_state_regime_equity.csv",
+                        leverage_multiple=k_mult,
+                        period_start=p_win.get("start"),
+                        period_end=p_win.get("end"),
+                    )
                     all_metric_rows.append(
                         {
                             "profile": prof_name,
@@ -753,6 +810,7 @@ def main(argv: list[str] | None = None) -> int:
                             "strategy": "three_state_regime",
                             "kind": "three_state_reference",
                             "period": pname,
+                            "mean_actual_nominal_exposure": ts_actual_nom,
                             **m_ts,
                         }
                     )

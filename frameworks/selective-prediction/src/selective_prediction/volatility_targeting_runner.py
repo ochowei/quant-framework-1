@@ -203,11 +203,13 @@ def _slice_diagnostics(
         }
     n = len(snaps)
     actual_nominals: list[float] = []
-    target_nominals: list[float] = []
+    candidate_nominals: list[float] = []
+    active_nominals: list[float] = []
     alloc_target_nominals: list[float] = []
     clipped_count = 0
     fallback_count = 0
     replaced_count = 0
+    pending_count = 0
     for s in snaps:
         diag = s.diagnostics
         if "actual_nominal_exposure" in diag:
@@ -220,12 +222,18 @@ def _slice_diagnostics(
                 else 0.0
             )
             actual_nominals.append(w_b + leverage_multiple * w_l)
-        if "target_nominal_exposure" in diag:
-            target_nominals.append(float(diag["target_nominal_exposure"]))
+        if "candidate_target_nominal_exposure" in diag:
+            candidate_nominals.append(float(diag["candidate_target_nominal_exposure"]))
+        elif "target_nominal_exposure" in diag:
+            candidate_nominals.append(float(diag["target_nominal_exposure"]))
+        if "active_target_nominal_exposure" in diag:
+            active_nominals.append(float(diag["active_target_nominal_exposure"]))
         if "allocatable_target_nominal_exposure" in diag:
             alloc_target_nominals.append(
                 float(diag["allocatable_target_nominal_exposure"])
             )
+        if diag.get("pending_target_nominal_exposure") is not None:
+            pending_count += 1
         if diag.get("clipped"):
             clipped_count += 1
         if diag.get("fallback_reason") is not None:
@@ -248,20 +256,36 @@ def _slice_diagnostics(
         if (realized_vol is not None and target_volatility is not None)
         else None
     )
+    mean_actual = sum(actual_nominals) / n
+    mean_cand = (
+        sum(candidate_nominals) / len(candidate_nominals)
+        if candidate_nominals
+        else None
+    )
+    mean_active = (
+        sum(active_nominals) / len(active_nominals) if active_nominals else None
+    )
     return {
-        "mean_target_nominal_exposure": (
-            sum(target_nominals) / len(target_nominals) if target_nominals else None
-        ),
+        "mean_candidate_target_nominal_exposure": mean_cand,
+        "mean_active_target_nominal_exposure": mean_active,
+        "mean_target_nominal_exposure": mean_cand,
         "mean_allocatable_target_nominal_exposure": (
             sum(alloc_target_nominals) / len(alloc_target_nominals)
             if alloc_target_nominals
             else None
         ),
-        "mean_actual_nominal_exposure": sum(actual_nominals) / n,
+        "mean_actual_nominal_exposure": mean_actual,
         "max_actual_nominal_exposure": max(actual_nominals),
+        "exposure_deviation_vs_active": (
+            (mean_actual - mean_active) if mean_active is not None else None
+        ),
+        "exposure_deviation_vs_candidate": (
+            (mean_actual - mean_cand) if mean_cand is not None else None
+        ),
+        "pending_session_count": pending_count,
         "retained_dividend_cash_ratio": ret_div_ratio,
-        "clipped_ratio": clipped_count / n if target_nominals else None,
-        "fallback_ratio": fallback_count / n if target_nominals else None,
+        "clipped_ratio": clipped_count / n if candidate_nominals else None,
+        "fallback_ratio": fallback_count / n if candidate_nominals else None,
         "volatility_target_diff": vol_diff,
         "replaced_pending_count": replaced_count,
     }

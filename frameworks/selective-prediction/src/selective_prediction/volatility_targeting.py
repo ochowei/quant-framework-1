@@ -217,8 +217,9 @@ class CausalVolatilityEstimator:
                     price = raw_p
 
             if price is None:
-                # Missing or invalid expected-session price: break consecutive return chain
+                # Missing or invalid expected-session price: break consecutive price chain and reset return buffer
                 prev_valid_price = None
+                returns_buf.clear()
                 results[day] = VolatilityObservation(
                     session_date=day,
                     signal_instrument=self.signal_instrument,
@@ -241,6 +242,7 @@ class CausalVolatilityEstimator:
                     returns_buf.append(daily_ret)
                 else:
                     daily_ret = None
+                    returns_buf.clear()
             prev_valid_price = price
 
             if len(returns_buf) < self.lookback_window:
@@ -842,10 +844,7 @@ class VolatilityTargetingStrategy:
                 elif rebalance_handled_today:
                     reason_code = "hold_after_rebalance"
 
-            # Record position states with the current target_weights for this session
-            snapshot_targets = (
-                pending_targets if pending_targets is not None else active_targets
-            )
+            # Record position states with currently effective active_targets (R02)
             for inst in instruments:
                 pos = positions.get(inst)
                 val_price = session.assets[inst].valuation_price
@@ -853,7 +852,7 @@ class VolatilityTargetingStrategy:
                     instrument=inst,
                     quantity=pos.quantity if pos is not None else 0.0,
                     market_price=val_price,
-                    target_weight=snapshot_targets[inst],
+                    target_weight=active_targets[inst],
                     actual_weight=actual_weights[inst],
                     entry_price=pos.entry_price if pos is not None else None,
                     entry_date=pos.entry_date if pos is not None else None,
@@ -863,13 +862,35 @@ class VolatilityTargetingStrategy:
             pending_inflow_cash = sum(
                 amt for queue in pending_inflows.values() for _, amt in queue
             )
+            rebalance_decision_formed = bool(
+                is_rebalance_day
+                and pending_targets is not None
+                and pending_decision_date == day
+            )
+            emitted_decision_weights = (
+                dict(pending_targets)
+                if rebalance_decision_formed and pending_targets is not None
+                else dict(active_targets)
+            )
+            active_nominal_exposure = (
+                active_targets[cfg.base_instrument]
+                + cfg.leverage_multiple * active_targets[cfg.leveraged_instrument]
+            )
+            pending_nominal_exposure = (
+                (
+                    pending_targets[cfg.base_instrument]
+                    + cfg.leverage_multiple * pending_targets[cfg.leveraged_instrument]
+                )
+                if pending_targets is not None
+                else None
+            )
             decisions.append(
                 PortfolioDecision(
                     decision_id=f"{self.strategy_id}:dec:{day.isoformat()}",
                     portfolio_id=market_data.portfolio_id,
                     strategy_id=self.strategy_id,
                     decision_date=day,
-                    target_weights=decision_targets,
+                    target_weights=emitted_decision_weights,
                     reasons={inst: reason_code for inst in instruments},
                 )
             )
@@ -895,7 +916,23 @@ class VolatilityTargetingStrategy:
                     diagnostics={
                         "rebalance_frequency": cfg.rebalance_frequency,
                         "rebalance_timing": resolved_timing,
+                        "is_rebalance_decision_day": rebalance_decision_formed,
                         "estimated_volatility": vol_obs.estimated_volatility,
+                        "candidate_target_nominal_exposure": vol_obs.target_nominal_exposure,
+                        "candidate_target_weights": dict(decision_targets),
+                        "pending_target_nominal_exposure": pending_nominal_exposure,
+                        "pending_target_weights": (
+                            dict(pending_targets)
+                            if pending_targets is not None
+                            else None
+                        ),
+                        "pending_decision_date": (
+                            pending_decision_date.isoformat()
+                            if pending_decision_date is not None
+                            else None
+                        ),
+                        "active_target_nominal_exposure": active_nominal_exposure,
+                        "active_target_weights": dict(active_targets),
                         "target_nominal_exposure": vol_obs.target_nominal_exposure,
                         "allocatable_target_nominal_exposure": alloc_target_nominal,
                         "actual_nominal_exposure": actual_nominal_exposure,
@@ -911,6 +948,11 @@ class VolatilityTargetingStrategy:
                         "pending_inflow_cash": pending_inflow_cash,
                         "tradable_cash": tradable_cash,
                         "allocatable_equity": allocatable_equity,
+                        "observed_union_missing_session_limitation": (
+                            "observed_union cannot detect sessions where all instruments are simultaneously missing"
+                            if market_data.calendar_id == "observed-union"
+                            else None
+                        ),
                         "valuation": {
                             inst: {
                                 "stale": st.valuation_stale,
