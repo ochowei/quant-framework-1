@@ -122,7 +122,7 @@ def _write_verified_csv_snapshot(
         ),
         encoding="utf-8",
     )
-    return csv_path, manifest_path, f"etfs/{name}.csv"
+    return csv_path, manifest_path, None
 
 
 # ---------------------------------------------------------------------------
