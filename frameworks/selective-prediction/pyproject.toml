@@ -96,4 +96,6 @@ markers = [
   "SP-060: periodic rebalancing baseline comparison execution",
   "SP-061: causal volatility targeting strategy and volatility estimator",
   "SP-062: volatility targeting study runner and CLI execution",
+  "SP-063: causal SMA trend signal and gradual or discrete allocation strategy",
+  "SP-064: gradual SMA allocation study runner and CLI execution",
 ]

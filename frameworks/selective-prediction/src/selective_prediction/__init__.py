@@ -36,6 +36,13 @@ from .contracts import (
     validate_strategy_outcome_links,
 )
 from .data import SnapshotDataInput
+from .gradual_sma import (
+    CausalSmaTrendEstimator,
+    GradualSMAConfig,
+    GradualSMAStrategy,
+    SmaTrendObservation,
+    compute_sma_trend_exposure,
+)
 from .interfaces import (
     DataInput,
     FeaturePreparation,
@@ -89,6 +96,7 @@ __all__ = [
     "AllocationPolicyConfig",
     "AlwaysUpMethod",
     "CashFlowScheduleConfig",
+    "CausalSmaTrendEstimator",
     "CommonEvaluationWindow",
     "CompatibleSignalStrategy",
     "ComposedStrategyRun",
@@ -98,6 +106,8 @@ __all__ = [
     "DataInput",
     "ExecutionConfig",
     "FeaturePreparation",
+    "GradualSMAConfig",
+    "GradualSMAStrategy",
     "InstrumentCostConfig",
     "MarketData",
     "MarketObservation",
@@ -137,6 +147,7 @@ __all__ = [
     "SignalCompatibility",
     "SmaBandRule",
     "SmaRuleObservation",
+    "SmaTrendObservation",
     "SnapshotDataInput",
     "Strategy",
     "StrategyEvaluator",
@@ -149,6 +160,7 @@ __all__ = [
     "align_portfolio_sessions",
     "collect_portfolio_predictions",
     "compose_strategy_run",
+    "compute_sma_trend_exposure",
     "validate_outcome_links",
     "validate_signal_compatibility",
     "validate_strategy_outcome_links",

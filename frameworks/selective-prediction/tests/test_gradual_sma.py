@@ -27,7 +27,6 @@ from selective_prediction.portfolio_contracts import (
     CommonEvaluationWindow,
     PortfolioMarketData,
 )
-from selective_prediction.portfolio_evaluation import PortfolioEvaluator
 from selective_prediction.portfolio_strategy import (
     CashFlowScheduleConfig,
     ExecutionConfig,
@@ -206,7 +205,10 @@ def when_gsa_runs_schedule(bdd_ctx: dict, policy_mode: str, frequency: str) -> N
     win = CommonEvaluationWindow(
         start=days[0],
         end=days[-1],
-        training_cutoffs={"SPY": days[0] - timedelta(days=1), "SSO": days[0] - timedelta(days=1)},
+        training_cutoffs={
+            "SPY": days[0] - timedelta(days=1),
+            "SSO": days[0] - timedelta(days=1),
+        },
     )
     cfg = gsa.GradualSMAConfig(
         signal_instrument="SPY",
@@ -242,9 +244,7 @@ def then_trend_score_matches(bdd_ctx: dict) -> None:
         leverage_multiple=2.0,
         policy_mode=bdd_ctx["cfg"].policy_mode,
     )
-    series = est.estimate_series(
-        bdd_ctx["base_close"], session_dates=bdd_ctx["days"]
-    )
+    series = est.estimate_series(bdd_ctx["base_close"], session_dates=bdd_ctx["days"])
     closes = [obs.price for obs in bdd_ctx["base_close"].observations]
     for idx, d in enumerate(bdd_ctx["days"]):
         obs = series[d]
@@ -360,7 +360,9 @@ def when_gsa_runs_anomalies(bdd_ctx: dict) -> None:
     )
 
 
-@then("warmup and missing sessions retain the prior valid target exposure or 1x fallback")
+@then(
+    "warmup and missing sessions retain the prior valid target exposure or 1x fallback"
+)
 def then_warmup_and_missing_fallback(bdd_ctx: dict) -> None:
     days = bdd_ctx["anom_days"]
     series = bdd_ctx["anom_series"]
@@ -460,7 +462,9 @@ def given_complex_corporate_actions_and_suspension(bdd_ctx: dict) -> None:
     )
 
 
-@when("GradualSMAStrategy runs through suspension, new decision formation, and resumption")
+@when(
+    "GradualSMAStrategy runs through suspension, new decision formation, and resumption"
+)
 def when_gsa_runs_complex(bdd_ctx: dict) -> None:
     gsa = _require_gsa()
     days = bdd_ctx["comp_days"]
@@ -500,7 +504,9 @@ def when_gsa_runs_complex(bdd_ctx: dict) -> None:
     bdd_ctx["comp_batch"] = strat.run(bdd_ctx["comp_pmd"], win)
 
 
-@then("cash dividends remain isolated in retained dividend cash outside allocatable equity")
+@then(
+    "cash dividends remain isolated in retained dividend cash outside allocatable equity"
+)
 def then_dividends_isolated(bdd_ctx: dict) -> None:
     snaps = bdd_ctx["comp_batch"].snapshots
     post_div = [s for s in snaps if s.diagnostics["retained_dividend_cash"] > 0.0]
@@ -577,7 +583,9 @@ def given_synthetic_snapshots_for_runner(bdd_ctx: dict, tmp_path: Path) -> None:
     }
 
 
-@when("the gradual SMA runner executes gradual and discrete parameter combinations and baselines")
+@when(
+    "the gradual SMA runner executes gradual and discrete parameter combinations and baselines"
+)
 def when_gsa_runner_executes(bdd_ctx: dict) -> None:
     runner = _require_gsa_runner()
     rf = bdd_ctx["runner_files"]
@@ -663,34 +671,107 @@ def then_runner_diagnostics_distinguished(bdd_ctx: dict) -> None:
 def test_gradual_and_discrete_exposure_mapping_endpoints_and_monotonicity() -> None:
     gsa = _require_gsa()
     # Gradual 2x, b=0.02
-    assert gsa.compute_sma_trend_exposure(-0.05, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual") == 0.0
-    assert gsa.compute_sma_trend_exposure(-0.02, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual") == 0.0
-    assert gsa.compute_sma_trend_exposure(-0.01, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual") == pytest.approx(0.5)
-    assert gsa.compute_sma_trend_exposure(0.0, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual") == 1.0
-    assert gsa.compute_sma_trend_exposure(0.01, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual") == pytest.approx(1.5)
-    assert gsa.compute_sma_trend_exposure(0.02, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual") == 2.0
-    assert gsa.compute_sma_trend_exposure(0.05, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual") == 2.0
+    assert (
+        gsa.compute_sma_trend_exposure(
+            -0.05, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual"
+        )
+        == 0.0
+    )
+    assert (
+        gsa.compute_sma_trend_exposure(
+            -0.02, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual"
+        )
+        == 0.0
+    )
+    assert gsa.compute_sma_trend_exposure(
+        -0.01, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual"
+    ) == pytest.approx(0.5)
+    assert (
+        gsa.compute_sma_trend_exposure(
+            0.0, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual"
+        )
+        == 1.0
+    )
+    assert gsa.compute_sma_trend_exposure(
+        0.01, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual"
+    ) == pytest.approx(1.5)
+    assert (
+        gsa.compute_sma_trend_exposure(
+            0.02, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual"
+        )
+        == 2.0
+    )
+    assert (
+        gsa.compute_sma_trend_exposure(
+            0.05, bandwidth=0.02, leverage_multiple=2.0, policy_mode="gradual"
+        )
+        == 2.0
+    )
 
     # Gradual 3x, b=0.05
-    assert gsa.compute_sma_trend_exposure(-0.05, bandwidth=0.05, leverage_multiple=3.0, policy_mode="gradual") == 0.0
-    assert gsa.compute_sma_trend_exposure(0.0, bandwidth=0.05, leverage_multiple=3.0, policy_mode="gradual") == 1.0
-    assert gsa.compute_sma_trend_exposure(0.025, bandwidth=0.05, leverage_multiple=3.0, policy_mode="gradual") == pytest.approx(2.0)
-    assert gsa.compute_sma_trend_exposure(0.05, bandwidth=0.05, leverage_multiple=3.0, policy_mode="gradual") == 3.0
+    assert (
+        gsa.compute_sma_trend_exposure(
+            -0.05, bandwidth=0.05, leverage_multiple=3.0, policy_mode="gradual"
+        )
+        == 0.0
+    )
+    assert (
+        gsa.compute_sma_trend_exposure(
+            0.0, bandwidth=0.05, leverage_multiple=3.0, policy_mode="gradual"
+        )
+        == 1.0
+    )
+    assert gsa.compute_sma_trend_exposure(
+        0.025, bandwidth=0.05, leverage_multiple=3.0, policy_mode="gradual"
+    ) == pytest.approx(2.0)
+    assert (
+        gsa.compute_sma_trend_exposure(
+            0.05, bandwidth=0.05, leverage_multiple=3.0, policy_mode="gradual"
+        )
+        == 3.0
+    )
 
     # Monotonicity
     scores = [-0.10, -0.05, -0.02, -0.01, 0.0, 0.01, 0.02, 0.05, 0.10]
     vals = [
-        gsa.compute_sma_trend_exposure(s, bandwidth=0.05, leverage_multiple=3.0, policy_mode="gradual")
+        gsa.compute_sma_trend_exposure(
+            s, bandwidth=0.05, leverage_multiple=3.0, policy_mode="gradual"
+        )
         for s in scores
     ]
     assert vals == sorted(vals)
 
     # Discrete ablation: s < -b -> 0, -b <= s <= b -> 1, s > b -> k
-    assert gsa.compute_sma_trend_exposure(-0.020001, bandwidth=0.02, leverage_multiple=2.0, policy_mode="discrete") == 0.0
-    assert gsa.compute_sma_trend_exposure(-0.02, bandwidth=0.02, leverage_multiple=2.0, policy_mode="discrete") == 1.0
-    assert gsa.compute_sma_trend_exposure(0.0, bandwidth=0.02, leverage_multiple=2.0, policy_mode="discrete") == 1.0
-    assert gsa.compute_sma_trend_exposure(0.02, bandwidth=0.02, leverage_multiple=2.0, policy_mode="discrete") == 1.0
-    assert gsa.compute_sma_trend_exposure(0.020001, bandwidth=0.02, leverage_multiple=2.0, policy_mode="discrete") == 2.0
+    assert (
+        gsa.compute_sma_trend_exposure(
+            -0.020001, bandwidth=0.02, leverage_multiple=2.0, policy_mode="discrete"
+        )
+        == 0.0
+    )
+    assert (
+        gsa.compute_sma_trend_exposure(
+            -0.02, bandwidth=0.02, leverage_multiple=2.0, policy_mode="discrete"
+        )
+        == 1.0
+    )
+    assert (
+        gsa.compute_sma_trend_exposure(
+            0.0, bandwidth=0.02, leverage_multiple=2.0, policy_mode="discrete"
+        )
+        == 1.0
+    )
+    assert (
+        gsa.compute_sma_trend_exposure(
+            0.02, bandwidth=0.02, leverage_multiple=2.0, policy_mode="discrete"
+        )
+        == 1.0
+    )
+    assert (
+        gsa.compute_sma_trend_exposure(
+            0.020001, bandwidth=0.02, leverage_multiple=2.0, policy_mode="discrete"
+        )
+        == 2.0
+    )
 
 
 def test_gradual_sma_config_validation_and_rejection() -> None:
@@ -779,7 +860,10 @@ def test_period_end_close_on_observed_union_rejected() -> None:
     pmd = PortfolioMarketData(
         portfolio_id="obs-union",
         assets={"SPY": _md("SPY", rows), "SSO": _md("SSO", rows)},
-        execution_prices={"SPY": _md("SPY", rows, price_field="Open"), "SSO": _md("SSO", rows, price_field="Open")},
+        execution_prices={
+            "SPY": _md("SPY", rows, price_field="Open"),
+            "SSO": _md("SSO", rows, price_field="Open"),
+        },
         calendar=days,
         calendar_id="observed-union",
         currency="USD",
@@ -789,7 +873,10 @@ def test_period_end_close_on_observed_union_rejected() -> None:
     win = CommonEvaluationWindow(
         start=days[0],
         end=days[-1],
-        training_cutoffs={"SPY": days[0] - timedelta(days=1), "SSO": days[0] - timedelta(days=1)},
+        training_cutoffs={
+            "SPY": days[0] - timedelta(days=1),
+            "SSO": days[0] - timedelta(days=1),
+        },
     )
     cfg = gsa.GradualSMAConfig(
         signal_instrument="SPY",
@@ -814,7 +901,10 @@ def test_non_empty_prediction_batch_rejected() -> None:
     pmd = PortfolioMarketData(
         portfolio_id="pred-rej",
         assets={"SPY": _md("SPY", rows), "SSO": _md("SSO", rows)},
-        execution_prices={"SPY": _md("SPY", rows, price_field="Open"), "SSO": _md("SSO", rows, price_field="Open")},
+        execution_prices={
+            "SPY": _md("SPY", rows, price_field="Open"),
+            "SSO": _md("SSO", rows, price_field="Open"),
+        },
         calendar=days,
         calendar_id="test-cal",
         currency="USD",
@@ -824,7 +914,10 @@ def test_non_empty_prediction_batch_rejected() -> None:
     win = CommonEvaluationWindow(
         start=days[0],
         end=days[-1],
-        training_cutoffs={"SPY": days[0] - timedelta(days=1), "SSO": days[0] - timedelta(days=1)},
+        training_cutoffs={
+            "SPY": days[0] - timedelta(days=1),
+            "SSO": days[0] - timedelta(days=1),
+        },
     )
     cfg = gsa.GradualSMAConfig(
         signal_instrument="SPY",
@@ -845,24 +938,26 @@ def test_non_empty_prediction_batch_rejected() -> None:
                 variant_id="baseline",
                 instrument="SPY",
                 decision_time=days[0],
-                target_start=days[0],
-                target_end=days[1],
                 information_cutoff=days[0],
-                prediction_type="binary_direction",
+                training_cutoff=days[0] - timedelta(days=1),
+                target_start=days[1],
+                target_end=days[2],
+                prediction_type="direction",
                 prediction_value=1,
                 reliability=ReliabilityEstimate(
-                    score=1.0,
-                    unit="fixed_acceptance_score",
-                    estimator_name="fixed_confidence_score",
-                ),
-                selection=Selection(
-                    status=SelectionStatus.ACCEPTED,
-                    reason_code="always_accept",
+                    name="p1",
+                    value=1.0,
+                    unit="fixed",
                 ),
             ),
         ),
-        dataset_id="market-data-daily",
-        snapshot_id="syn",
+        selections=(
+            Selection(
+                prediction_id="p1",
+                status=SelectionStatus.ACCEPTED,
+                reason="always_accept",
+            ),
+        ),
     )
     with pytest.raises(ContractValidationError):
         strat.run(pmd, win, predictions={"SPY": pred})
@@ -870,30 +965,30 @@ def test_non_empty_prediction_batch_rejected() -> None:
 
 def test_gradual_sma_parameter_hash_determinism_and_sensitivity() -> None:
     runner = _require_gsa_runner()
-    kwargs = dict(
-        base_instrument="SPY",
-        leveraged_instrument="SSO",
-        leverage_multiple=2.0,
-        sma_pairs=[(10, 250), (20, 200)],
-        bandwidths=[0.02, 0.05, 0.10],
-        policy_modes=["gradual", "discrete"],
-        rebalance_frequencies=["daily", "weekly", "monthly"],
-        rebalance_timing="auto",
-        rebalance_tolerance=0.0,
-        initial_capital=100000.0,
-        contribution_amount=10000.0,
-        contribution_day=1,
-        non_trading_day_rule="next_trading_day",
-        buy_fee_bps=0.0,
-        sell_fee_bps=0.0,
-        min_fee=0.0,
-        sell_tax_bps=0.0,
-        slippage_bps=0.0,
-        dividend_mode="cash",
-        apply_splits=False,
-        price_column="Close",
-        execution_price_column="Open",
-    )
+    kwargs = {
+        "base_instrument": "SPY",
+        "leveraged_instrument": "SSO",
+        "leverage_multiple": 2.0,
+        "sma_pairs": [(10, 250), (20, 200)],
+        "bandwidths": [0.02, 0.05, 0.10],
+        "policy_modes": ["gradual", "discrete"],
+        "rebalance_frequencies": ["daily", "weekly", "monthly"],
+        "rebalance_timing": "auto",
+        "rebalance_tolerance": 0.0,
+        "initial_capital": 100000.0,
+        "contribution_amount": 10000.0,
+        "contribution_day": 1,
+        "non_trading_day_rule": "next_trading_day",
+        "buy_fee_bps": 0.0,
+        "sell_fee_bps": 0.0,
+        "min_fee": 0.0,
+        "sell_tax_bps": 0.0,
+        "slippage_bps": 0.0,
+        "dividend_mode": "cash",
+        "apply_splits": False,
+        "price_column": "Close",
+        "execution_price_column": "Open",
+    }
     h1 = runner.compute_gradual_sma_parameter_hash(**kwargs)
     h2 = runner.compute_gradual_sma_parameter_hash(**kwargs)
     assert h1 == h2
