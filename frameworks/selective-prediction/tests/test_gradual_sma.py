@@ -668,6 +668,7 @@ def then_runner_diagnostics_distinguished(bdd_ctx: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.requirement("SP-063")
 def test_gradual_and_discrete_exposure_mapping_endpoints_and_monotonicity() -> None:
     gsa = _require_gsa()
     # Gradual 2x, b=0.02
@@ -963,6 +964,7 @@ def test_non_empty_prediction_batch_rejected() -> None:
         strat.run(pmd, win, predictions={"SPY": pred})
 
 
+@pytest.mark.requirement("SP-064")
 def test_gradual_sma_parameter_hash_determinism_and_sensitivity() -> None:
     runner = _require_gsa_runner()
     kwargs = {
