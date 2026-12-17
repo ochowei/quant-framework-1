@@ -68,7 +68,7 @@ def _md(
                 session_date=d,
                 price=p,
                 dividend=div,
-                split_ratio=split,
+                split_ratio=1.0 if split == 0.0 else split,
             )
             for d, p, div, split in rows
         ),
@@ -113,17 +113,16 @@ def _write_verified_csv_snapshot(
                 f"id: syn-{name}",
                 "dataset_version: '1.3'",
                 "source_id: synthetic",
+                "acquired_at: '2024-06-01T00:00:00+00:00'",
+                f"sha256: {digest}",
                 "validation:",
                 "  integrity: passed",
                 "  point_in_time: unverified",
-                "members:",
-                f"  - path: etfs/{name}.csv",
-                f"    sha256: {digest}",
             ]
         ),
         encoding="utf-8",
     )
-    return csv_path, manifest_path, f"etfs/{name}.csv"
+    return csv_path, manifest_path, None
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +177,7 @@ def when_vt_runs_with_frequency(vt_ctx, frequency: str):
         calendar=tuple(vt_ctx["days"]),
         calendar_id="explicit-syn",
         currency="USD",
+        timezone="America/New_York",
         periods_per_year=252,
     )
     cfg = vt.VolatilityTargetingConfig(
@@ -197,7 +197,12 @@ def when_vt_runs_with_frequency(vt_ctx, frequency: str):
         execution_config=ExecutionConfig(),
     )
     window = CommonEvaluationWindow(
-        start=vt_ctx["days"][0], end=vt_ctx["days"][-1]
+        start=vt_ctx["days"][0],
+        end=vt_ctx["days"][-1],
+        training_cutoffs={
+            "SPY": vt_ctx["days"][0] - timedelta(days=1),
+            "SSO": vt_ctx["days"][0] - timedelta(days=1),
+        },
     )
     vt_ctx["result"] = strat.run(pmd, window)
     vt_ctx["cfg"] = cfg
@@ -205,9 +210,7 @@ def when_vt_runs_with_frequency(vt_ctx, frequency: str):
     vt_ctx["strat"] = strat
 
 
-@then(
-    "daily volatility uses sample standard deviation ddof=1 annualized by sqrt(252)"
-)
+@then("daily volatility uses sample standard deviation ddof=1 annualized by sqrt(252)")
 def then_vol_uses_ddof1_sqrt252(vt_ctx):
     res = vt_ctx["result"]
     snap_idx = 25
@@ -220,9 +223,7 @@ def then_vol_uses_ddof1_sqrt252(vt_ctx):
     )
 
 
-@then(
-    "target nominal exposure clips to [0, k] and maps over allocatable equity"
-)
+@then("target nominal exposure clips to [0, k] and maps over allocatable equity")
 def then_target_exposure_clips_and_maps(vt_ctx):
     res = vt_ctx["result"]
     for snap in res.snapshots:
@@ -243,27 +244,44 @@ def then_decisions_causal(vt_ctx):
         if tr.reason != "initial_allocation":
             assert tr.decision_date < tr.execution_date
     # Perturb last 5 days and confirm earlier snapshots/decisions are identical
-    vt = _require_vt()
+    _require_vt()
     pert_base = list(vt_ctx["base_rows"])
     for idx in range(len(pert_base) - 5, len(pert_base)):
         d, p, div, sp = pert_base[idx]
         pert_base[idx] = (d, p * 1.4, div, sp)
     pmd2 = PortfolioMarketData(
         portfolio_id="vt-bdd",
-        assets={"SPY": _md("SPY", tuple(pert_base)), "SSO": _md("SSO", vt_ctx["lev_rows"])},
+        assets={
+            "SPY": _md("SPY", tuple(pert_base)),
+            "SSO": _md("SSO", vt_ctx["lev_rows"]),
+        },
         calendar=tuple(vt_ctx["days"]),
         calendar_id="explicit-syn",
         currency="USD",
+        timezone="America/New_York",
         periods_per_year=252,
     )
     res2 = vt_ctx["strat"].run(
         pmd2,
-        CommonEvaluationWindow(start=vt_ctx["days"][0], end=vt_ctx["days"][-1]),
+        CommonEvaluationWindow(
+            start=vt_ctx["days"][0],
+            end=vt_ctx["days"][-1],
+            training_cutoffs={
+                "SPY": vt_ctx["days"][0] - timedelta(days=1),
+                "SSO": vt_ctx["days"][0] - timedelta(days=1),
+            },
+        ),
     )
     cutoff = len(vt_ctx["days"]) - 6
     for s1, s2 in zip(res.snapshots[:cutoff], res2.snapshots[:cutoff], strict=True):
-        assert s1.diagnostics["estimated_volatility"] == s2.diagnostics["estimated_volatility"]
-        assert s1.diagnostics["target_nominal_exposure"] == s2.diagnostics["target_nominal_exposure"]
+        assert (
+            s1.diagnostics["estimated_volatility"]
+            == s2.diagnostics["estimated_volatility"]
+        )
+        assert (
+            s1.diagnostics["target_nominal_exposure"]
+            == s2.diagnostics["target_nominal_exposure"]
+        )
 
 
 @scenario(
@@ -300,9 +318,7 @@ def given_anomaly_series():
     return {"days": days, "base_rows": tuple(base_rows), "lev_rows": tuple(lev_rows)}
 
 
-@when(
-    "VolatilityTargetingStrategy runs across those anomalies and subsequent recovery"
-)
+@when("VolatilityTargetingStrategy runs across those anomalies and subsequent recovery")
 def when_vt_runs_anomalies(anom_ctx):
     vt = _require_vt()
     pmd = PortfolioMarketData(
@@ -314,6 +330,7 @@ def when_vt_runs_anomalies(anom_ctx):
         calendar=tuple(anom_ctx["days"]),
         calendar_id="explicit-syn",
         currency="USD",
+        timezone="America/New_York",
         periods_per_year=252,
     )
     cfg = vt.VolatilityTargetingConfig(
@@ -333,7 +350,14 @@ def when_vt_runs_anomalies(anom_ctx):
     )
     anom_ctx["result"] = strat.run(
         pmd,
-        CommonEvaluationWindow(start=anom_ctx["days"][0], end=anom_ctx["days"][-1]),
+        CommonEvaluationWindow(
+            start=anom_ctx["days"][0],
+            end=anom_ctx["days"][-1],
+            training_cutoffs={
+                "SPY": anom_ctx["days"][0] - timedelta(days=1),
+                "SSO": anom_ctx["days"][0] - timedelta(days=1),
+            },
+        ),
     )
 
 
@@ -420,6 +444,7 @@ def when_vt_runs_corp_and_suspension(corp_ctx):
         calendar=tuple(corp_ctx["days"]),
         calendar_id="explicit-tw",
         currency="TWD",
+        timezone="Asia/Taipei",
         periods_per_year=252,
     )
     cfg = vt.VolatilityTargetingConfig(
@@ -446,7 +471,14 @@ def when_vt_runs_corp_and_suspension(corp_ctx):
     )
     corp_ctx["result"] = strat.run(
         pmd,
-        CommonEvaluationWindow(start=corp_ctx["days"][0], end=corp_ctx["days"][-1]),
+        CommonEvaluationWindow(
+            start=corp_ctx["days"][0],
+            end=corp_ctx["days"][-1],
+            training_cutoffs={
+                "0050.TW": corp_ctx["days"][0] - timedelta(days=1),
+                "00631L.TW": corp_ctx["days"][0] - timedelta(days=1),
+            },
+        ),
     )
 
 
@@ -457,11 +489,8 @@ def then_retained_dividend_cash_isolated(corp_ctx):
     res = corp_ctx["result"]
     final_snap = res.snapshots[-1]
     assert final_snap.diagnostics["retained_dividend_cash"] > 0.0
-    assert (
-        final_snap.diagnostics["allocatable_equity"]
-        == pytest.approx(
-            final_snap.total_equity - final_snap.diagnostics["retained_dividend_cash"]
-        )
+    assert final_snap.diagnostics["allocatable_equity"] == pytest.approx(
+        final_snap.total_equity - final_snap.diagnostics["retained_dividend_cash"]
     )
 
 
@@ -516,9 +545,7 @@ def given_runner_snapshots(tmp_path: Path):
     b_csv, b_man, b_mem = _write_verified_csv_snapshot(tmp_path, "SPY", base_rows)
     l_csv, l_man, l_mem = _write_verified_csv_snapshot(tmp_path, "SSO", lev_rows)
     cal_path = tmp_path / "calendar.json"
-    cal_path.write_text(
-        json.dumps([d.isoformat() for d in days]), encoding="utf-8"
-    )
+    cal_path.write_text(json.dumps([d.isoformat() for d in days]), encoding="utf-8")
     cal_sha = hashlib.sha256(cal_path.read_bytes()).hexdigest()
     return {
         "days": days,
@@ -688,6 +715,7 @@ def test_rejects_period_end_close_on_observed_union():
         calendar=tuple(days),
         calendar_id="observed-union",
         currency="USD",
+        timezone="America/New_York",
         periods_per_year=252,
     )
     cfg = vt.VolatilityTargetingConfig(
@@ -702,7 +730,17 @@ def test_rejects_period_end_close_on_observed_union():
     )
     strat = vt.VolatilityTargetingStrategy(allocation_config=cfg)
     with pytest.raises(ContractValidationError):
-        strat.run(pmd, CommonEvaluationWindow(start=days[0], end=days[-1]))
+        strat.run(
+            pmd,
+            CommonEvaluationWindow(
+                start=days[0],
+                end=days[-1],
+                training_cutoffs={
+                    "SPY": days[0] - timedelta(days=1),
+                    "SSO": days[0] - timedelta(days=1),
+                },
+            ),
+        )
 
 
 def test_rejects_non_empty_prediction_batch():
@@ -715,6 +753,7 @@ def test_rejects_non_empty_prediction_batch():
         calendar=tuple(days),
         calendar_id="explicit-syn",
         currency="USD",
+        timezone="America/New_York",
         periods_per_year=252,
     )
     cfg = vt.VolatilityTargetingConfig(
@@ -727,31 +766,24 @@ def test_rejects_non_empty_prediction_batch():
     )
     strat = vt.VolatilityTargetingStrategy(allocation_config=cfg)
     dummy_batch = PredictionBatch(
-        batch_id="b1",
-        method_id="always_up",
-        variant_id="baseline",
-        dataset_id="market-data-daily",
-        instrument="SPY",
-        decision_times=(),
         predictions=(
             Prediction(
                 prediction_id="p1",
                 method_id="always_up",
                 variant_id="baseline",
                 instrument="SPY",
-                observation_time=days[0],
                 decision_time=days[0],
-                target_time=days[1],
+                information_cutoff=days[0],
+                training_cutoff=days[0] - timedelta(days=1),
+                target_start=days[1],
+                target_end=days[2],
                 prediction_type="direction",
-                value=1,
-            ),
-        ),
-        reliabilities=(
-            ReliabilityEstimate(
-                prediction_id="p1",
-                method_id="always_up",
-                score=1.0,
-                unit="fixed",
+                prediction_value=1,
+                reliability=ReliabilityEstimate(
+                    name="p1",
+                    value=1.0,
+                    unit="fixed",
+                ),
             ),
         ),
         selections=(
@@ -765,7 +797,14 @@ def test_rejects_non_empty_prediction_batch():
     with pytest.raises(ContractValidationError):
         strat.run(
             pmd,
-            CommonEvaluationWindow(start=days[0], end=days[-1]),
+            CommonEvaluationWindow(
+                start=days[0],
+                end=days[-1],
+                training_cutoffs={
+                    "SPY": days[0] - timedelta(days=1),
+                    "SSO": days[0] - timedelta(days=1),
+                },
+            ),
             predictions={"SPY": dummy_batch},
         )
 
@@ -831,6 +870,7 @@ def test_parameter_hash_determinism_and_PortfolioEvaluator_compatibility():
         calendar=tuple(days),
         calendar_id="explicit-syn",
         currency="USD",
+        timezone="America/New_York",
         periods_per_year=252,
     )
     cfg = vt.VolatilityTargetingConfig(
@@ -842,8 +882,18 @@ def test_parameter_hash_determinism_and_PortfolioEvaluator_compatibility():
         leverage_multiple=2.0,
     )
     batch = vt.VolatilityTargetingStrategy(allocation_config=cfg).run(
-        pmd, CommonEvaluationWindow(start=days[0], end=days[-1])
+        pmd,
+        CommonEvaluationWindow(
+            start=days[0],
+            end=days[-1],
+            training_cutoffs={
+                "SPY": days[0] - timedelta(days=1),
+                "SSO": days[0] - timedelta(days=1),
+            },
+        ),
     )
-    metrics = PortfolioEvaluator().evaluate(batch)
+    metrics = {
+        item.name: item.value for item in PortfolioEvaluator().evaluate(batch).items
+    }
     assert metrics["final_equity"] > 0.0
     assert metrics["twr"] is not None

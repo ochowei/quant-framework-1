@@ -11,9 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 def _require_study_script():
     spec = importlib.util.find_spec("scripts.volatility_targeting_study")
-    assert spec is not None, (
-        "scripts.volatility_targeting_study is not implemented"
-    )
+    assert spec is not None, "scripts.volatility_targeting_study is not implemented"
     return importlib.import_module("scripts.volatility_targeting_study")
 
 
@@ -37,17 +35,20 @@ def test_volatility_targeting_study_matrix_and_dry_run():
         args.rebalance_frequencies,
     )
     assert len(combos) == 18  # 3 targets * 3 windows * 2 frequencies per profile
-    assert mod.main(
-        [
-            "--profile",
-            "all",
-            "--exploratory-union",
-            "--data-rights-confirmed",
-            "--execution-id",
-            "vt-test-dry",
-            "--dry-run",
-        ]
-    ) == 0
+    assert (
+        mod.main(
+            [
+                "--profile",
+                "all",
+                "--exploratory-union",
+                "--data-rights-confirmed",
+                "--execution-id",
+                "vt-test-dry",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
 
 
 def test_volatility_targeting_study_pairing_helpers():

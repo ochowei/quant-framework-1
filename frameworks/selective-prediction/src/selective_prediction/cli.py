@@ -31,6 +31,7 @@ def parser():
             "always-up",
             "regime-allocation",
             "periodic-rebalance",
+            "volatility-targeting",
         ],
     )
     cli.add_argument("--prices", type=Path)
@@ -98,6 +99,14 @@ def parser():
         default="auto",
     )
     cli.add_argument("--rebalance-tolerance", type=float, default=0.0)
+    cli.add_argument("--target-volatilities", type=float, nargs="+")
+    cli.add_argument("--lookback-windows", type=int, nargs="+")
+    cli.add_argument(
+        "--vt-frequencies",
+        nargs="+",
+        choices=["weekly", "monthly"],
+    )
+    cli.add_argument("--leverage-multiple", type=float, default=2.0)
     cli.add_argument("--contribution-amount", type=float, default=0.0)
     cli.add_argument("--contribution-day", type=int, default=1)
     cli.add_argument(
@@ -204,6 +213,32 @@ def main():
         if missing:
             cli.error(f"periodic-rebalance requires: {', '.join(missing)}")
         from .rebalance_runner import run_from_cli_args
+
+        try:
+            summary = run_from_cli_args(args, command=sys.argv)
+        except (KeyError, TypeError, ValueError, OSError, OverflowError) as error:
+            cli.error(str(error))
+        print(json.dumps(summary, indent=2, allow_nan=False))
+        return
+    if args.method == "volatility-targeting":
+        required_vt = (
+            "base_prices",
+            "base_manifest",
+            "base_instrument",
+            "leveraged_prices",
+            "leveraged_manifest",
+            "leveraged_instrument",
+            "start",
+            "end",
+        )
+        missing = [
+            f"--{name.replace('_', '-')}"
+            for name in required_vt
+            if getattr(args, name) is None
+        ]
+        if missing:
+            cli.error(f"volatility-targeting requires: {', '.join(missing)}")
+        from .volatility_targeting_runner import run_from_cli_args
 
         try:
             summary = run_from_cli_args(args, command=sys.argv)
