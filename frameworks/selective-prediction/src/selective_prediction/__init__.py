@@ -69,6 +69,8 @@ from .portfolio_strategy import (
     InstrumentCostConfig,
     MultiAssetBuyAndHoldStrategy,
     MultiAssetPortfolioStrategy,
+    PeriodicRebalanceConfig,
+    PeriodicRebalanceStrategy,
     RegimeAllocationConfig,
     RegimeAllocationStrategy,
 )
@@ -106,6 +108,8 @@ __all__ = [
     "MultiAssetPortfolioStrategy",
     "Outcome",
     "OutcomeBatch",
+    "PeriodicRebalanceConfig",
+    "PeriodicRebalanceStrategy",
     "PortfolioDecision",
     "PortfolioEvaluator",
     "PortfolioMarketData",

@@ -21,7 +21,6 @@ from .contracts import ContractValidationError, CorporateActionEvent, MarketData
 from .data import SnapshotDataInput
 from .portfolio_contracts import (
     CommonEvaluationWindow,
-    PortfolioDecision,
     PortfolioMarketData,
     PortfolioResultBatch,
 )
@@ -32,6 +31,7 @@ from .portfolio_strategy import (
     MultiAssetBuyAndHoldStrategy,
     RegimeAllocationConfig,
     RegimeAllocationStrategy,
+    run_independent_static_allocation,
 )
 from .regime import RegimeDetectorConfig, SmaBandRule
 
@@ -306,119 +306,14 @@ def _run_static_allocation(
     execution_config: ExecutionConfig,
 ) -> PortfolioResultBatch:
     """Compose independently funded B&H sleeves; never transfer cash between them."""
-    sleeves = {
-        inst: MultiAssetBuyAndHoldStrategy(
-            strategy_id=f"{strategy_id}:{inst}",
-            initial_capital=initial_capital * weight,
-            weights={inst: 1.0},
-            cash_flow_schedule=(
-                replace(
-                    cash_flow_schedule,
-                    contribution_amount=cash_flow_schedule.contribution_amount * weight,
-                )
-                if cash_flow_schedule is not None
-                else None
-            ),
-            execution_config=execution_config,
-        ).run(market_data, window)
-        for inst, weight in weights.items()
-    }
-    instruments = tuple(sleeves)
-    snapshots = []
-    decisions = []
-    for rows in zip(*(res.snapshots for res in sleeves.values()), strict=True):
-        day = rows[0].session_date
-        if any(row.session_date != day for row in rows):
-            raise ContractValidationError("static sleeve session mismatch")
-        equity = sum(row.total_equity for row in rows)
-        source_by_instrument = dict(zip(instruments, rows, strict=True))
-        positions = {}
-        for inst, empty in rows[0].positions.items():
-            pos = (
-                source_by_instrument[inst].positions[inst]
-                if inst in source_by_instrument
-                else empty
-            )
-            actual_weight = (
-                pos.quantity * pos.market_price / equity
-                if equity > 0 and pos.market_price is not None
-                else 0.0
-            )
-            positions[inst] = replace(
-                pos, target_weight=weights.get(inst, 0.0), actual_weight=actual_weight
-            )
-        exposure = sum(abs(pos.actual_weight) for pos in positions.values())
-        invested = sum(row.cumulative_invested_capital or 0.0 for row in rows)
-        snapshots.append(
-            replace(
-                rows[0],
-                snapshot_id=f"{strategy_id}:{market_data.portfolio_id}:{day}",
-                strategy_id=strategy_id,
-                cash=sum(row.cash for row in rows),
-                collateral_reserved=sum(row.collateral_reserved for row in rows),
-                positions=positions,
-                gross_exposure=exposure,
-                net_exposure=sum(pos.actual_weight for pos in positions.values()),
-                total_equity=equity,
-                turnover=(
-                    sum(row.turnover * row.total_equity for row in rows) / equity
-                    if equity > 0
-                    else 0.0
-                ),
-                transaction_cost=sum(row.transaction_cost for row in rows),
-                max_gross_exposure=max(1.0, exposure),
-                external_cash_flow=sum(row.external_cash_flow for row in rows),
-                cumulative_invested_capital=invested,
-                dividend_income=sum(row.dividend_income for row in rows),
-                diagnostics={
-                    "rebalancing": "none",
-                    "funding": "independent_sleeves",
-                    "valuation": rows[0].diagnostics.get("valuation", {}),
-                },
-            )
-        )
-        first = len(snapshots) == 1
-        decisions.append(
-            PortfolioDecision(
-                decision_id=f"{strategy_id}:dec:{day}",
-                portfolio_id=market_data.portfolio_id,
-                strategy_id=strategy_id,
-                decision_date=day,
-                target_weights={
-                    inst: weights.get(inst, 0.0) if first else pos.actual_weight
-                    for inst, pos in positions.items()
-                },
-                reasons={
-                    inst: "initial_allocation" if first else "hold_no_rebalance"
-                    for inst in positions
-                },
-            )
-        )
-    trades = tuple(
-        sorted(
-            (
-                replace(trade, strategy_id=strategy_id)
-                for result in sleeves.values()
-                for trade in result.trades
-            ),
-            key=lambda trade: (trade.execution_date, trade.instrument, trade.trade_id),
-        )
-    )
-    return PortfolioResultBatch(
-        portfolio_id=market_data.portfolio_id,
-        strategy_id=strategy_id,
-        initial_capital=initial_capital,
-        currency=market_data.currency,
-        periods_per_year=market_data.periods_per_year,
-        decisions=tuple(decisions),
-        trades=trades,
-        snapshots=tuple(snapshots),
-        assumptions={
-            "rebalancing": "none",
-            "funding": "independent_sleeves",
-            "initial_weights": dict(weights),
-            "contribution_weights": dict(weights),
-        },
+    return run_independent_static_allocation(
+        strategy_id,
+        weights,
+        market_data,
+        window,
+        initial_capital,
+        cash_flow_schedule,
+        execution_config,
     )
 
 

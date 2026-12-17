@@ -175,7 +175,7 @@ jobs:
               args+=(--calendar "$calendar" --calendar-sha256 "$CALENDAR_SHA256" --data-rights-confirmed)
               ;;
           esac
-          uv run --locked python scripts/three_state_regime_reproduction.py "${args[@]}"
+          uv run --locked python -m scripts.three_state_regime_reproduction "${args[@]}"
           if [[ "$MODE" == dry_run ]]; then
             printf '## Dry run\n\nCommand validated; no market data was processed and no performance results were generated.\n' >> "$GITHUB_STEP_SUMMARY"
           fi
