@@ -18,7 +18,8 @@ Feature: Causal volatility targeting strategy and study execution
     Given a base signal series containing warmup sessions, zero-volatility segments, and missing expected-session prices
     When VolatilityTargetingStrategy runs across those anomalies and subsequent recovery
     Then warmup, zero-volatility, and missing sessions retain the prior valid target exposure or 1x fallback
-    And normal exposure sizing resumes automatically once consecutive valid returns recover
+    And normal exposure sizing resumes automatically only after L consecutive valid returns following a missing session
+    And normal market closures and zero-volatility sessions do not reset the consecutive return buffer
 
   @SP-061
   Scenario: Retained cash dividends, split-aware raw close, active-target DCA, and pending target replacement
@@ -27,10 +28,11 @@ Feature: Causal volatility targeting strategy and study execution
     Then cash dividends remain isolated in retained dividend cash outside allocatable equity
     And non-rebalance DCA inflows allocate using the currently active target weights rather than an unexecuted pending target
     And a newer rebalance decision replaces an unexecuted pending target while recording the replaced decision date
+    And diagnostics explicitly separate candidate, pending, active, and actual nominal exposure
 
   @SP-062
   Scenario: Volatility targeting comparison runner evaluates parameter combinations with continuous Research and Out-of-Sample periods
     Given verified synthetic base and leveraged Snapshot inputs across Research and Out-of-Sample windows
     When the volatility targeting runner executes dynamic parameter combinations and baselines
     Then Research, Out-of-Sample, and Full Simulation Period metrics and baseline comparisons are reported against 100/0 base Buy and Hold
-    And volatility targeting diagnostics distinguish allocatable target exposure, actual total-equity nominal exposure, and portfolio gross exposure
+    And volatility targeting diagnostics distinguish candidate, active, and actual nominal exposure from portfolio gross exposure
