@@ -1587,6 +1587,10 @@ def run_independent_static_allocation(
         raise ContractValidationError(
             "independent static allocation requires at least one positive weight"
         )
+    if sum(positive_weights.values()) > 1.0 + 1e-9:
+        raise ContractValidationError(
+            "independent static allocation cannot exceed available funding"
+        )
     sleeves = {
         inst: MultiAssetBuyAndHoldStrategy(
             strategy_id=f"{strategy_id}:{inst}",
@@ -2477,7 +2481,11 @@ class PeriodicRebalanceStrategy:
                     deploy_amount > 0.0
                     and any(w > 0.0 for w in target_weights.values())
                 )
-                if needs_rebalance:
+                if pending_targets is not None:
+                    # Fixed targets are unchanged across periods. An outstanding
+                    # rebalance retains its original decision date until completion.
+                    reason_code = f"periodic_rebalance:{freq}:deferred_retry"
+                elif needs_rebalance:
                     pending_targets = dict(target_weights)
                     pending_decision_date = day
                     pending_reason = f"periodic_rebalance:{freq}"
