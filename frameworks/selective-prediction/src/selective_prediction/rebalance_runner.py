@@ -639,6 +639,16 @@ def run_periodic_rebalance_study(
         curve = evaluator.equity_curve(res)
         for row, snapshot in zip(curve, res.snapshots, strict=True):
             diag = snapshot.diagnostics or {}
+            row["base_actual_weight"] = (
+                snapshot.positions[base_instrument].actual_weight
+                if base_instrument in snapshot.positions
+                else 0.0
+            )
+            row["leveraged_actual_weight"] = (
+                snapshot.positions[leveraged_instrument].actual_weight
+                if leveraged_instrument in snapshot.positions
+                else 0.0
+            )
             row["retained_dividend_cash"] = diag.get("retained_dividend_cash", 0.0)
             row["pending_inflow_cash"] = diag.get("pending_inflow_cash", 0.0)
             row["tradable_cash"] = diag.get("tradable_cash", snapshot.cash)

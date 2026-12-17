@@ -37,3 +37,24 @@ static_rebalancing_study.py:
     locator: https://finance.yahoo.com/quote/UPRO/history/
     type: documentation
     relation: data-source-documentation
+volatility_targeting_study.py:
+  - title: TWSE official daily trading history
+    locator: https://www.twse.com.tw/exchangeReport/STOCK_DAY
+    type: documentation
+    relation: data-source-documentation
+  - title: Yahoo Finance SPY historical data
+    locator: https://finance.yahoo.com/quote/SPY/history/
+    type: documentation
+    relation: data-source-documentation
+  - title: Yahoo Finance SSO historical data
+    locator: https://finance.yahoo.com/quote/SSO/history/
+    type: documentation
+    relation: data-source-documentation
+  - title: Yahoo Finance UPRO historical data
+    locator: https://finance.yahoo.com/quote/UPRO/history/
+    type: documentation
+    relation: data-source-documentation
+  - title: Vanguard VOO historical data reference
+    locator: https://investor.vanguard.com/investment-products/etfs/profile/voo
+    type: documentation
+    relation: data-source-documentation
