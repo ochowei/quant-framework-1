@@ -412,6 +412,7 @@ def run_gradual_sma_study(
     sig_loader = SnapshotDataInput(signal_manifest, dataset_id=dataset_id)
     sig_close = sig_loader.load(
         signal_prices,
+        member=signal_member,
         instrument=signal_instrument,
         price_field=price_column,
         include_actions=False,
@@ -421,6 +422,7 @@ def run_gradual_sma_study(
     base_loader = SnapshotDataInput(base_manifest, dataset_id=dataset_id)
     base_close = base_loader.load(
         base_prices,
+        member=base_member,
         instrument=base_instrument,
         price_field=price_column,
         include_actions=include_actions,
@@ -431,6 +433,7 @@ def run_gradual_sma_study(
     )
     base_open = base_loader.load(
         base_prices,
+        member=base_member,
         instrument=base_instrument,
         price_field=execution_price_column,
         include_actions=False,
@@ -440,6 +443,7 @@ def run_gradual_sma_study(
     lev_loader = SnapshotDataInput(leveraged_manifest, dataset_id=dataset_id)
     lev_close = lev_loader.load(
         leveraged_prices,
+        member=leveraged_member,
         instrument=leveraged_instrument,
         price_field=price_column,
         include_actions=include_actions,
@@ -450,6 +454,7 @@ def run_gradual_sma_study(
     )
     lev_open = lev_loader.load(
         leveraged_prices,
+        member=leveraged_member,
         instrument=leveraged_instrument,
         price_field=execution_price_column,
         include_actions=False,
