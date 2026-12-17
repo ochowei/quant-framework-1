@@ -48,23 +48,440 @@ from libs.market_study_profiles import (
     validate_common_study_args,
     validate_profile_dates,
 )
-from scripts.volatility_targeting_study import (
-    LEVERAGE_MULTIPLES,
-    _build_static_command,
-    _build_three_state_command,
-    _build_vt_command,
-    _common_cli_flags,
-    _compute_actual_nominal_exposure_from_equity_csv,
-    _pair_nearest_static,
-    _pareto_frontier,
-    _run_voo_benchmark,
-)
 
 ASSET = "gradual_sma_study"
 DEFAULT_SMA_PAIRS: tuple[tuple[int, int], ...] = ((10, 250), (20, 200))
 DEFAULT_BANDWIDTHS: tuple[float, ...] = (0.02, 0.05, 0.10)
 DEFAULT_POLICY_MODES: tuple[str, ...] = ("gradual", "discrete")
 DEFAULT_GSA_FREQUENCIES: tuple[str, ...] = ("daily", "weekly", "monthly")
+LEVERAGE_MULTIPLES = {"tw_2x": 2.0, "spy_2x": 2.0, "spy_3x": 3.0}
+
+
+def _common_cli_flags(
+    args: argparse.Namespace,
+    profile: MarketProfile,
+    *,
+    buy_fee: float,
+    sell_fee: float,
+    sell_tax: float,
+) -> list[str]:
+    end_date = args.end if args.end is not None else profile.coverage_end
+    flags = [
+        "--price-column",
+        "Close",
+        "--execution-price-column",
+        "Open",
+        "--dataset-id",
+        DATASET,
+        "--currency",
+        profile.currency,
+        "--timezone",
+        profile.timezone,
+        "--adjustment-semantics",
+        profile.adjustment_semantics,
+        "--signal-split-mode",
+        profile.signal_split_mode,
+        "--initial-capital",
+        str(args.initial_capital),
+        "--contribution-amount",
+        str(args.contribution_amount),
+        "--contribution-day",
+        str(args.contribution_day),
+        "--buy-fee-bps",
+        str(buy_fee),
+        "--sell-fee-bps",
+        str(sell_fee),
+        "--sell-tax-bps",
+        str(sell_tax),
+        "--min-fee",
+        str(args.min_fee),
+        "--slippage-bps",
+        str(args.slippage_bps),
+        "--dividend-mode",
+        args.dividend_mode,
+        "--start",
+        args.start.isoformat(),
+        "--end",
+        end_date.isoformat(),
+    ]
+    if profile.apply_splits:
+        flags.append("--apply-splits")
+    if not args.fixed_period:
+        flags.extend(
+            [
+                "--research-start",
+                args.research_start.isoformat(),
+                "--research-end",
+                args.research_end.isoformat(),
+            ]
+        )
+    if args.calendar is not None:
+        flags.extend(
+            [
+                "--calendar",
+                str(args.calendar),
+                "--calendar-sha256",
+                str(args.calendar_sha256),
+                "--calendar-mode",
+                "explicit",
+            ]
+        )
+    else:
+        flags.extend(["--calendar-mode", "observed_union"])
+    return flags
+
+
+def _build_vt_command(
+    args: argparse.Namespace,
+    profile_name: str,
+    profile: MarketProfile,
+    out_dir: Path,
+    *,
+    buy_fee: float,
+    sell_fee: float,
+    sell_tax: float,
+) -> list[str]:
+    specs = build_profile_snapshot_specs(args.repo_root, profile, dataset=DATASET)
+    cmd = [
+        "uv",
+        "run",
+        "--locked",
+        "selective-prediction",
+        "volatility-targeting",
+        "--signal-prices",
+        str(specs["signal"]["prices"]),
+        "--signal-manifest",
+        str(specs["signal"]["manifest"]),
+        "--signal-member",
+        str(specs["signal"]["member"]),
+        "--signal-instrument",
+        str(specs["signal"]["instrument"]),
+        "--base-prices",
+        str(specs["base"]["prices"]),
+        "--base-manifest",
+        str(specs["base"]["manifest"]),
+        "--base-member",
+        str(specs["base"]["member"]),
+        "--base-instrument",
+        str(specs["base"]["instrument"]),
+        "--leveraged-prices",
+        str(specs["leveraged"]["prices"]),
+        "--leveraged-manifest",
+        str(specs["leveraged"]["manifest"]),
+        "--leveraged-member",
+        str(specs["leveraged"]["member"]),
+        "--leveraged-instrument",
+        str(specs["leveraged"]["instrument"]),
+        "--leverage-multiple",
+        str(LEVERAGE_MULTIPLES[profile_name]),
+        "--target-volatilities",
+        *[str(v) for v in args.target_volatilities],
+        "--lookback-windows",
+        *[str(w) for w in args.lookback_windows],
+        "--vt-frequencies",
+        *args.rebalance_frequencies,
+        "--rebalance-timing",
+        args.rebalance_timing,
+        "--rebalance-tolerance",
+        str(args.rebalance_tolerance),
+        "--output",
+        str(out_dir),
+    ]
+    cmd.extend(
+        _common_cli_flags(
+            args, profile, buy_fee=buy_fee, sell_fee=sell_fee, sell_tax=sell_tax
+        )
+    )
+    return cmd
+
+
+def _build_static_command(
+    args: argparse.Namespace,
+    profile: MarketProfile,
+    out_dir: Path,
+    *,
+    buy_fee: float,
+    sell_fee: float,
+    sell_tax: float,
+) -> list[str]:
+    specs = build_profile_snapshot_specs(args.repo_root, profile, dataset=DATASET)
+    cmd = [
+        "uv",
+        "run",
+        "--locked",
+        "selective-prediction",
+        "periodic-rebalance",
+        "--base-prices",
+        str(specs["base"]["prices"]),
+        "--base-manifest",
+        str(specs["base"]["manifest"]),
+        "--base-member",
+        str(specs["base"]["member"]),
+        "--base-instrument",
+        str(specs["base"]["instrument"]),
+        "--leveraged-prices",
+        str(specs["leveraged"]["prices"]),
+        "--leveraged-manifest",
+        str(specs["leveraged"]["manifest"]),
+        "--leveraged-member",
+        str(specs["leveraged"]["member"]),
+        "--leveraged-instrument",
+        str(specs["leveraged"]["instrument"]),
+        "--allocations",
+        "100/0",
+        "75/25",
+        "50/50",
+        "25/75",
+        "0/100",
+        "--rebalance-frequencies",
+        "none",
+        "monthly",
+        "quarterly",
+        "semiannual",
+        "annual",
+        "--rebalance-timing",
+        args.rebalance_timing,
+        "--rebalance-tolerance",
+        str(args.rebalance_tolerance),
+        "--output",
+        str(out_dir),
+    ]
+    cmd.extend(
+        _common_cli_flags(
+            args, profile, buy_fee=buy_fee, sell_fee=sell_fee, sell_tax=sell_tax
+        )
+    )
+    return cmd
+
+
+def _build_three_state_command(
+    args: argparse.Namespace,
+    profile: MarketProfile,
+    out_dir: Path,
+    *,
+    buy_fee: float,
+    sell_fee: float,
+    sell_tax: float,
+) -> list[str]:
+    specs = build_profile_snapshot_specs(args.repo_root, profile, dataset=DATASET)
+    cmd = [
+        "uv",
+        "run",
+        "--locked",
+        "selective-prediction",
+        "regime-allocation",
+        "--signal-prices",
+        str(specs["signal"]["prices"]),
+        "--signal-manifest",
+        str(specs["signal"]["manifest"]),
+        "--signal-member",
+        str(specs["signal"]["member"]),
+        "--signal-instrument",
+        str(specs["signal"]["instrument"]),
+        "--base-prices",
+        str(specs["base"]["prices"]),
+        "--base-manifest",
+        str(specs["base"]["manifest"]),
+        "--base-member",
+        str(specs["base"]["member"]),
+        "--base-instrument",
+        str(specs["base"]["instrument"]),
+        "--leveraged-prices",
+        str(specs["leveraged"]["prices"]),
+        "--leveraged-manifest",
+        str(specs["leveraged"]["manifest"]),
+        "--leveraged-member",
+        str(specs["leveraged"]["member"]),
+        "--leveraged-instrument",
+        str(specs["leveraged"]["instrument"]),
+        "--sma-windows",
+        "10",
+        "250",
+        "--buffer-pct",
+        "0.02",
+        "--output",
+        str(out_dir),
+    ]
+    cmd.extend(
+        _common_cli_flags(
+            args, profile, buy_fee=buy_fee, sell_fee=sell_fee, sell_tax=sell_tax
+        )
+    )
+    return cmd
+
+
+def _compute_actual_nominal_exposure_from_equity_csv(
+    eq_csv: Path,
+    *,
+    leverage_multiple: float,
+    period_start: str | None = None,
+    period_end: str | None = None,
+) -> float | None:
+    if not eq_csv.is_file():
+        return None
+    exposures: list[float] = []
+    with eq_csv.open("r", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            d_str = row.get("session") or row.get("date")
+            if not d_str:
+                continue
+            if period_start is not None and d_str < period_start:
+                continue
+            if period_end is not None and d_str > period_end:
+                continue
+            w_base = float(row["base_actual_weight"])
+            w_lev = float(row["leveraged_actual_weight"])
+            exposures.append(w_base + leverage_multiple * w_lev)
+    if not exposures:
+        return None
+    return sum(exposures) / len(exposures)
+
+
+def _pair_nearest_static(
+    gsa_row: dict[str, Any],
+    static_rows: list[dict[str, Any]],
+    *,
+    key: str,
+    tolerance: float,
+) -> dict[str, Any]:
+    val = gsa_row.get(key)
+    if val is None or not static_rows:
+        return {
+            "matched_strategy": None,
+            "matched_strategy_within_tolerance": None,
+            "vt_value": val,
+            "matched_value": None,
+            "diff": None,
+            "within_tolerance": False,
+            "paired_within_tolerance": False,
+        }
+    candidates = [r for r in static_rows if r.get(key) is not None]
+    if not candidates:
+        return {
+            "matched_strategy": None,
+            "matched_strategy_within_tolerance": None,
+            "vt_value": val,
+            "matched_value": None,
+            "diff": None,
+            "within_tolerance": False,
+            "paired_within_tolerance": False,
+        }
+    best = min(candidates, key=lambda r: abs(float(r[key]) - float(val)))
+    diff = float(val) - float(best[key])
+    in_tol = abs(diff) <= tolerance
+    return {
+        "matched_strategy": best["strategy"],
+        "matched_strategy_within_tolerance": best["strategy"] if in_tol else None,
+        "vt_value": float(val),
+        "matched_value": float(best[key]),
+        "diff": diff,
+        "within_tolerance": in_tol,
+        "paired_within_tolerance": in_tol,
+        "vt_annualized_twr": gsa_row.get("annualized_twr"),
+        "matched_annualized_twr": best.get("annualized_twr"),
+        "vt_mdd": gsa_row.get("mdd"),
+        "matched_mdd": best.get("mdd"),
+    }
+
+
+def _pareto_frontier(rows: list[dict[str, Any]]) -> list[str]:
+    valid = [
+        r
+        for r in rows
+        if r.get("annualized_twr") is not None and r.get("mdd") is not None
+    ]
+    frontier: list[str] = []
+    for r in valid:
+        twr_r = float(r["annualized_twr"])
+        mdd_r = float(r["mdd"])
+        dominated = any(
+            float(o["annualized_twr"]) >= twr_r
+            and float(o["mdd"]) >= mdd_r
+            and (float(o["annualized_twr"]) > twr_r or float(o["mdd"]) > mdd_r)
+            for o in valid
+            if o["strategy"] != r["strategy"]
+        )
+        if not dominated:
+            frontier.append(str(r["strategy"]))
+    return frontier
+
+
+def _run_voo_benchmark(
+    args: argparse.Namespace,
+    *,
+    buy_fee: float,
+    sell_fee: float,
+    out_dir: Path,
+) -> dict[str, dict[str, Any]]:
+    from datetime import date
+
+    root = args.repo_root
+    voo_csv = (
+        root
+        / "datasets"
+        / DATASET
+        / "files"
+        / "user-supplied-voo-20261208"
+        / "etfs"
+        / "VOO.csv"
+    )
+    voo_manifest = (
+        root / "datasets" / DATASET / "snapshots" / "user-supplied-voo-20261208.yaml"
+    )
+    end_date = args.end if args.end is not None else date(2026, 12, 7)
+    code = f"""
+import json
+from datetime import date, timedelta
+from pathlib import Path
+from selective_prediction.data import SnapshotDataInput
+from selective_prediction.portfolio_contracts import CommonEvaluationWindow, PortfolioMarketData
+from selective_prediction.portfolio_evaluation import PortfolioEvaluator
+from selective_prediction.portfolio_strategy import CashFlowScheduleConfig, ExecutionConfig, MultiAssetBuyAndHoldStrategy
+
+voo_csv = Path({str(voo_csv)!r})
+voo_man = Path({str(voo_manifest)!r})
+loader = SnapshotDataInput(voo_man, dataset_id={DATASET!r})
+close_md = loader.load(voo_csv, instrument="VOO", price_field="Close", include_actions=True, price_unit="USD", adjustment_semantics="split_adjusted", require_split_actions=False, require_dividend_actions=True)
+open_md = loader.load(voo_csv, instrument="VOO", price_field="Open", include_actions=False, price_unit="USD", adjustment_semantics="split_adjusted")
+sim_start = date.fromisoformat({args.research_start.isoformat()!r}) if not {args.fixed_period!r} else date.fromisoformat({args.start.isoformat()!r})
+end_d = date.fromisoformat({end_date.isoformat()!r})
+cal = tuple(obs.session_date for obs in close_md.observations if sim_start <= obs.session_date <= end_d)
+pmd = PortfolioMarketData(portfolio_id="voo-bh", assets={{"VOO": close_md}}, execution_prices={{"VOO": open_md}}, calendar=cal, calendar_id="observed-union", currency="USD", timezone="America/New_York", periods_per_year=252)
+win = CommonEvaluationWindow(start=sim_start, end=end_d, training_cutoffs={{"VOO": sim_start - timedelta(days=1)}})
+exec_cfg = ExecutionConfig(fee_bps={buy_fee}, buy_fee_bps={buy_fee}, sell_fee_bps={sell_fee}, min_fee={args.min_fee}, sell_tax_bps=0.0, slippage_bps={args.slippage_bps}, dividend_mode={args.dividend_mode!r}, apply_splits=False)
+cf_cfg = CashFlowScheduleConfig(contribution_amount={args.contribution_amount}, frequency="monthly", day_of_month={args.contribution_day}, non_trading_day_rule="next_trading_day") if {args.contribution_amount} > 0 else None
+batch = MultiAssetBuyAndHoldStrategy(strategy_id="voo_buy_and_hold", initial_capital={args.initial_capital}, weights={{"VOO": 1.0}}, execution_config=exec_cfg, cash_flow_schedule=cf_cfg).run(pmd, win)
+ev = PortfolioEvaluator()
+periods = [("full", None, None)] if {args.fixed_period!r} else [("research", date.fromisoformat({args.research_start.isoformat()!r}), date.fromisoformat({args.research_end.isoformat()!r})), ("oos", date.fromisoformat({args.start.isoformat()!r}), end_d), ("full", date.fromisoformat({args.research_start.isoformat()!r}), end_d)]
+out = {{}}
+for pname, ps, pe in periods:
+    m = {{item.name: item.value for item in ev.evaluate(batch, period_start=ps, period_end=pe).items}}
+    p_snaps = [s for s in batch.snapshots if (ps is None or s.session_date >= ps) and (pe is None or s.session_date <= pe)]
+    last_diag = p_snaps[-1].diagnostics if p_snaps else {{}}
+    m["retained_dividend_cash_ratio"] = (
+        float(last_diag.get("retained_dividend_cash", 0.0)) / p_snaps[-1].total_equity
+        if p_snaps and p_snaps[-1].total_equity > 0
+        else 0.0
+    )
+    m["mean_actual_nominal_exposure"] = (
+        sum(s.positions["VOO"].actual_weight for s in p_snaps) / len(p_snaps)
+        if p_snaps
+        else None
+    )
+    out[pname] = m
+print(json.dumps(out))
+"""
+    framework_dir = root / "frameworks" / "selective-prediction"
+    proc = subprocess.run(
+        ["uv", "run", "--locked", "python", "-c", code],
+        cwd=framework_dir,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "voo_metrics.json").write_text(proc.stdout, encoding="utf-8")
+    return json.loads(proc.stdout)
 
 
 def _parse_sma_pair(raw: str) -> tuple[int, int]:
