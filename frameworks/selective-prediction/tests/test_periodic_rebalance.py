@@ -1034,3 +1034,83 @@ def test_periodic_rebalance_cli_and_parameter_hash(tmp_path):
     with (out_dir / "static_50_50_monthly_trades.csv").open(newline="") as handle:
         trades = list(csv.DictReader(handle))
     assert any(row["reason"].startswith("periodic_rebalance") for row in trades)
+
+
+def _cross_period_halt_case():
+    days = tuple(
+        date.fromisoformat(day)
+        for day in (
+            "2025-01-02",
+            "2025-01-31",
+            "2025-02-03",
+            "2025-02-28",
+            "2025-03-03",
+            "2025-03-04",
+        )
+    )
+    market_data = PortfolioMarketData(
+        portfolio_id="cross-period-halt",
+        assets={
+            "A": _md(
+                "A",
+                tuple(
+                    (day, 100.0 if i == 0 else 150.0, 0.0, 1.0)
+                    for i, day in enumerate(days)
+                ),
+            ),
+            "B": _md(
+                "B",
+                tuple(
+                    (day, 100.0, 0.0, 1.0)
+                    for i, day in enumerate(days)
+                    if i not in (2, 3)
+                ),
+            ),
+        },
+        calendar=days,
+        calendar_id="explicit-cal",
+        timezone="UTC",
+        currency="USD",
+    )
+    window = CommonEvaluationWindow(
+        start=days[0],
+        end=days[-1],
+        training_cutoffs={"A": date(2024, 12, 31), "B": date(2024, 12, 31)},
+    )
+    return market_data, window, days
+
+
+@pytest.mark.requirement("SP-059")
+def test_none_rejects_unfunded_sleeve_allocation():
+    config, strategy = _require_periodic_rebalance()
+    market_data, window, _ = _cross_period_halt_case()
+    with pytest.raises(ContractValidationError):
+        strategy(
+            initial_capital=10000.0,
+            allocation_config=config(
+                target_weights={"A": 0.75, "B": 0.75},
+                max_gross_exposure=1.5,
+                rebalance_frequency="none",
+            ),
+        ).run(market_data, window)
+
+
+@pytest.mark.requirement("SP-059")
+def test_deferred_periodic_trade_keeps_original_date_across_boundary():
+    config, strategy = _require_periodic_rebalance()
+    market_data, window, days = _cross_period_halt_case()
+    result = strategy(
+        initial_capital=10000.0,
+        allocation_config=config(
+            target_weights={"A": 0.5, "B": 0.5},
+            rebalance_frequency="monthly",
+        ),
+    ).run(market_data, window)
+    resumed = [
+        trade
+        for trade in result.trades
+        if trade.instrument == "B" and trade.execution_date == days[4]
+    ]
+    assert len(resumed) == 1
+    assert resumed[0].decision_date == days[1]
+    assert resumed[0].notional == pytest.approx(1250.0)
