@@ -377,13 +377,32 @@ def then_anomalies_retain_fallback(anom_ctx):
 
 
 @then(
-    "normal exposure sizing resumes automatically once consecutive valid returns recover"
+    "normal exposure sizing resumes automatically only after L consecutive valid returns following a missing session"
 )
 def then_recovery_resumes(anom_ctx):
     res = anom_ctx["result"]
+    # Missing session at idx=18; recovery requires L=5 consecutive returns (6 valid prices: idx 19..24)
+    for idx in range(19, 24):
+        assert res.snapshots[idx].diagnostics["fallback_reason"] == "warmup"
+    assert res.snapshots[24].diagnostics["fallback_reason"] is None
     last_snap = res.snapshots[-1]
     assert last_snap.diagnostics["fallback_reason"] is None
     assert last_snap.diagnostics["estimated_volatility"] > 0.0
+
+
+@then(
+    "normal market closures and zero-volatility sessions do not reset the consecutive return buffer"
+)
+def then_closures_and_zero_vol_do_not_reset(anom_ctx):
+    res = anom_ctx["result"]
+    # idx 5..12 are zero-volatility after L=5 warmup; buffer stays full so fallback_reason is zero_volatility
+    assert res.snapshots[10].diagnostics["fallback_reason"] == "zero_volatility"
+    # Weekends (normal closures) between trading days do not trigger missing_or_invalid_price
+    assert all(
+        s.diagnostics["fallback_reason"] != "missing_or_invalid_price"
+        for i, s in enumerate(res.snapshots)
+        if i != 18
+    )
 
 
 @scenario(
@@ -520,6 +539,20 @@ def then_pending_replacement_recorded(corp_ctx):
     )
 
 
+@then(
+    "diagnostics explicitly separate candidate, pending, active, and actual nominal exposure"
+)
+def then_four_state_diagnostics_separated(corp_ctx):
+    res = corp_ctx["result"]
+    for snap in res.snapshots:
+        diag = snap.diagnostics
+        assert "candidate_target_nominal_exposure" in diag
+        assert "pending_target_nominal_exposure" in diag
+        assert "active_target_nominal_exposure" in diag
+        assert "actual_nominal_exposure" in diag
+        assert "is_rebalance_decision_day" in diag
+
+
 @scenario(
     FEATURE,
     "Volatility targeting comparison runner evaluates parameter combinations with continuous Research and Out-of-Sample periods",
@@ -611,7 +644,7 @@ def then_runner_reports_three_periods(runner_ctx):
 
 
 @then(
-    "volatility targeting diagnostics distinguish allocatable target exposure, actual total-equity nominal exposure, and portfolio gross exposure"
+    "volatility targeting diagnostics distinguish candidate, active, and actual nominal exposure from portfolio gross exposure"
 )
 def then_runner_diagnostics_present(runner_ctx):
     summary = runner_ctx["summary"]
@@ -620,8 +653,11 @@ def then_runner_diagnostics_present(runner_ctx):
     ]
     assert len(vt_entries) == 6  # 2 strategies x 3 periods
     for row in vt_entries:
-        assert "mean_target_nominal_exposure" in row
+        assert "mean_candidate_target_nominal_exposure" in row
+        assert "mean_active_target_nominal_exposure" in row
         assert "mean_actual_nominal_exposure" in row
+        assert "exposure_deviation_vs_active" in row
+        assert "exposure_deviation_vs_candidate" in row
         assert "mean_gross_exposure" in row
         assert "retained_dividend_cash_ratio" in row
         assert "clipped_ratio" in row
@@ -906,3 +942,91 @@ def test_parameter_hash_determinism_and_PortfolioEvaluator_compatibility():
     }
     assert metrics["final_equity"] > 0.0
     assert metrics["twr"] is not None
+
+
+@pytest.mark.requirement("SP-061")
+def test_r03_missing_price_resets_return_buffer_and_requires_L_plus_1_consecutive_prices():
+    vt = _require_vt()
+    days = _trading_days(date(2024, 1, 2), 20)
+    rows = []
+    for idx, d in enumerate(days):
+        if idx == 8:
+            continue  # Missing expected trading session after L=5 is already filled
+        p = 100.0 + (idx * 1.1 if idx % 2 == 0 else -idx * 0.4)
+        rows.append((d, p, 0.0, 0.0))
+    est = vt.CausalVolatilityEstimator(
+        signal_instrument="SPY",
+        target_volatility=0.15,
+        lookback_window=5,
+        leverage_multiple=2.0,
+    )
+    res = est.estimate_series(_md("SPY", tuple(rows)), session_dates=tuple(days))
+    # Before missing day (idx 7): warmed up with 5 valid returns
+    assert res[days[7]].fallback_reason is None
+    assert res[days[7]].valid_return_count == 5
+    # Missing day (idx 8): buffer reset
+    assert res[days[8]].fallback_reason == "missing_or_invalid_price"
+    assert res[days[8]].valid_return_count == 0
+    # First valid price after gap (idx 9): 0 consecutive returns -> warmup
+    assert res[days[9]].fallback_reason == "warmup"
+    assert res[days[9]].valid_return_count == 0
+    # idx 10..13 (1..4 returns): still warmup (< L=5)
+    for k_idx in range(10, 14):
+        assert res[days[k_idx]].fallback_reason == "warmup"
+        assert res[days[k_idx]].valid_return_count == k_idx - 9
+    # idx 14 (6th consecutive valid price = L=5 consecutive valid returns): recovers!
+    assert res[days[14]].fallback_reason is None
+    assert res[days[14]].valid_return_count == 5
+    assert res[days[14]].estimated_volatility > 0.0
+
+
+@pytest.mark.requirement("SP-061")
+def test_r02_four_state_target_exposure_semantics():
+    vt = _require_vt()
+    days = _trading_days(date(2024, 1, 2), 30)
+    b_rows = tuple(
+        (d, 100.0 + (i % 2) * 1.5 + i * 0.1, 0.0, 0.0) for i, d in enumerate(days)
+    )
+    l_rows = tuple(
+        (d, 50.0 + (i % 2) * 1.5 + i * 0.1, 0.0, 0.0) for i, d in enumerate(days)
+    )
+    pmd = PortfolioMarketData(
+        portfolio_id="vt-r02",
+        assets={"SPY": _md("SPY", b_rows), "SSO": _md("SSO", l_rows)},
+        calendar=tuple(days),
+        calendar_id="explicit-syn",
+        currency="USD",
+        timezone="America/New_York",
+        periods_per_year=252,
+    )
+    cfg = vt.VolatilityTargetingConfig(
+        signal_instrument="SPY",
+        base_instrument="SPY",
+        leveraged_instrument="SSO",
+        target_volatility=0.15,
+        lookback_window=5,
+        leverage_multiple=2.0,
+        rebalance_frequency="monthly",
+        rebalance_timing="period_end_close",
+    )
+    batch = vt.VolatilityTargetingStrategy(allocation_config=cfg).run(
+        pmd,
+        CommonEvaluationWindow(
+            start=days[0],
+            end=days[-1],
+            training_cutoffs={
+                "SPY": days[0] - timedelta(days=1),
+                "SSO": days[0] - timedelta(days=1),
+            },
+        ),
+    )
+    # Non-rebalance day before first month end (e.g., idx 6):
+    # candidate target is computed, but active_target stays 1.0 and decision is hold_no_rebalance
+    s6 = batch.snapshots[6]
+    d6 = batch.decisions[6]
+    assert s6.diagnostics["is_rebalance_decision_day"] is False
+    assert s6.diagnostics["pending_target_nominal_exposure"] is None
+    assert s6.diagnostics["active_target_nominal_exposure"] == pytest.approx(1.0)
+    assert s6.diagnostics["candidate_target_nominal_exposure"] != pytest.approx(1.0)
+    assert d6.reasons["SPY"] == "hold_no_rebalance"
+    assert d6.target_weights == {"SPY": 1.0, "SSO": 0.0}
