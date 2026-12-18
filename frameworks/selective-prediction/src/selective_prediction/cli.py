@@ -32,6 +32,7 @@ def parser():
             "regime-allocation",
             "periodic-rebalance",
             "volatility-targeting",
+            "gradual-sma",
         ],
     )
     cli.add_argument("--prices", type=Path)
@@ -105,6 +106,18 @@ def parser():
         "--vt-frequencies",
         nargs="+",
         choices=["weekly", "monthly"],
+    )
+    cli.add_argument("--gsa-sma-pairs", nargs="+")
+    cli.add_argument("--gsa-bandwidths", type=float, nargs="+")
+    cli.add_argument(
+        "--gsa-policies",
+        nargs="+",
+        choices=["gradual", "discrete"],
+    )
+    cli.add_argument(
+        "--gsa-frequencies",
+        nargs="+",
+        choices=["daily", "weekly", "monthly"],
     )
     cli.add_argument("--leverage-multiple", type=float, default=2.0)
     cli.add_argument("--contribution-amount", type=float, default=0.0)
@@ -239,6 +252,32 @@ def main():
         if missing:
             cli.error(f"volatility-targeting requires: {', '.join(missing)}")
         from .volatility_targeting_runner import run_from_cli_args
+
+        try:
+            summary = run_from_cli_args(args, command=sys.argv)
+        except (KeyError, TypeError, ValueError, OSError, OverflowError) as error:
+            cli.error(str(error))
+        print(json.dumps(summary, indent=2, allow_nan=False))
+        return
+    if args.method == "gradual-sma":
+        required_gsa = (
+            "base_prices",
+            "base_manifest",
+            "base_instrument",
+            "leveraged_prices",
+            "leveraged_manifest",
+            "leveraged_instrument",
+            "start",
+            "end",
+        )
+        missing = [
+            f"--{name.replace('_', '-')}"
+            for name in required_gsa
+            if getattr(args, name) is None
+        ]
+        if missing:
+            cli.error(f"gradual-sma requires: {', '.join(missing)}")
+        from .gradual_sma_runner import run_from_cli_args
 
         try:
             summary = run_from_cli_args(args, command=sys.argv)
