@@ -1,0 +1,200 @@
+name: Reusable Research Workflow
+
+on:
+  workflow_call:
+    inputs:
+      study_id:
+        description: "Registered study identifier in tools/research_workflow.py"
+        type: string
+        required: true
+      profile:
+        description: "Market profile (tw_2x, spy_2x, spy_3x, or all where supported)"
+        type: string
+        required: true
+      mode:
+        description: "Execution mode: dry_run, exploratory_union, or explicit_calendar"
+        type: string
+        required: false
+        default: dry_run
+      data_rights_confirmed:
+        description: "Operator attestation of rights to execute using selected data"
+        type: boolean
+        required: false
+        default: false
+      publish_results_confirmed:
+        description: "Operator attestation of rights to share outputs and logs publicly"
+        type: boolean
+        required: false
+        default: false
+      calendar_path:
+        description: "Explicit calendar JSON path relative to repository root"
+        type: string
+        required: false
+        default: ""
+      calendar_sha256:
+        description: "Explicit calendar SHA-256 (64 hex digits)"
+        type: string
+        required: false
+        default: ""
+      fixed_period:
+        description: "Use single fixed period instead of Research/OOS split"
+        type: boolean
+        required: false
+        default: false
+      research_start:
+        description: "Research start (YYYY-MM-DD; blank = Script default)"
+        type: string
+        required: false
+        default: ""
+      research_end:
+        description: "Research end (YYYY-MM-DD; blank = Script default)"
+        type: string
+        required: false
+        default: ""
+      oos_start:
+        description: "Historical evaluation start (YYYY-MM-DD; blank = Script default)"
+        type: string
+        required: false
+        default: ""
+      end:
+        description: "Evaluation end (YYYY-MM-DD; blank = profile common coverage end)"
+        type: string
+        required: false
+        default: ""
+      initial_capital:
+        description: "Initial capital in selected profile currency"
+        type: string
+        required: false
+        default: "100000"
+      monthly_contribution:
+        description: "Monthly contribution in selected profile currency"
+        type: string
+        required: false
+        default: "10000"
+      contribution_day:
+        description: "Monthly contribution day of month (1..28)"
+        type: string
+        required: false
+        default: "1"
+      buy_fee_bps:
+        description: "Buy fee override in bps (blank = profile default)"
+        type: string
+        required: false
+        default: ""
+      sell_fee_bps:
+        description: "Sell fee override in bps (blank = profile default)"
+        type: string
+        required: false
+        default: ""
+      sell_tax_bps:
+        description: "Sell tax override in bps (blank = profile default)"
+        type: string
+        required: false
+        default: ""
+      min_fee:
+        description: "Minimum fee per trade in profile currency"
+        type: string
+        required: false
+        default: "0"
+      slippage_bps:
+        description: "Execution slippage in bps"
+        type: string
+        required: false
+        default: "0"
+      dividend_mode:
+        description: "Dividend accounting mode"
+        type: string
+        required: false
+        default: cash
+      study_params_json:
+        description: "JSON-encoded caller inputs validated against study allowlist"
+        type: string
+        required: false
+        default: "{}"
+      retention_days:
+        description: "Exploratory Artifact retention days (1-90)"
+        type: number
+        required: false
+        default: 30
+      artifact_prefix:
+        description: "Optional Artifact name prefix (defaults to study registry prefix)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      REW_STUDY_ID: ${{ inputs.study_id }}
+      REW_PROFILE: ${{ inputs.profile }}
+      REW_MODE: ${{ inputs.mode }}
+      REW_DATA_RIGHTS_CONFIRMED: ${{ inputs.data_rights_confirmed }}
+      REW_PUBLISH_RESULTS_CONFIRMED: ${{ inputs.publish_results_confirmed }}
+      REW_CALENDAR_PATH: ${{ inputs.calendar_path }}
+      REW_CALENDAR_SHA256: ${{ inputs.calendar_sha256 }}
+      REW_FIXED_PERIOD: ${{ inputs.fixed_period }}
+      REW_RESEARCH_START: ${{ inputs.research_start }}
+      REW_RESEARCH_END: ${{ inputs.research_end }}
+      REW_OOS_START: ${{ inputs.oos_start }}
+      REW_END: ${{ inputs.end }}
+      REW_INITIAL_CAPITAL: ${{ inputs.initial_capital }}
+      REW_MONTHLY_CONTRIBUTION: ${{ inputs.monthly_contribution }}
+      REW_CONTRIBUTION_DAY: ${{ inputs.contribution_day }}
+      REW_BUY_FEE_BPS: ${{ inputs.buy_fee_bps }}
+      REW_SELL_FEE_BPS: ${{ inputs.sell_fee_bps }}
+      REW_SELL_TAX_BPS: ${{ inputs.sell_tax_bps }}
+      REW_MIN_FEE: ${{ inputs.min_fee }}
+      REW_SLIPPAGE_BPS: ${{ inputs.slippage_bps }}
+      REW_DIVIDEND_MODE: ${{ inputs.dividend_mode }}
+      REW_STUDY_PARAMS_JSON: ${{ inputs.study_params_json }}
+      REW_RETENTION_DAYS: ${{ inputs.retention_days }}
+      REW_ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
+    steps:
+      - name: Check execution and publication authorization
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$REW_MODE" in
+            dry_run) ;;
+            exploratory_union|explicit_calendar)
+              if [[ "$REW_DATA_RIGHTS_CONFIRMED" != true || "$REW_PUBLISH_RESULTS_CONFIRMED" != true ]]; then
+                echo "::error::Verify both data-use and public-output rights before execution."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::Unsupported execution mode: $REW_MODE"
+              exit 1
+              ;;
+          esac
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13.5"
+          enable-cache: false
+      - name: Install locked root environment
+        run: |
+          uv sync --locked
+          uv run --locked python -c "import sys; assert sys.version_info[:3] == (3, 13, 5); print(sys.version)"
+      - name: Validate, execute study, verify outputs, and write summary
+        id: execute
+        shell: bash
+        run: uv run --locked python -m tools.research_workflow run
+      - name: Upload exploratory study artifact
+        if: ${{ success() && steps.execute.outputs.executed == 'true' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.execute.outputs.artifact_name }}
+          path: ${{ steps.execute.outputs.output_dir }}/
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}

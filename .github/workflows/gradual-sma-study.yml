@@ -1,0 +1,147 @@
+name: Gradual SMA Allocation Study
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Target profile or 'all' (180 gradual/discrete + controls)"
+        type: choice
+        options:
+          - all
+          - tw_2x
+          - spy_2x
+          - spy_3x
+        default: all
+      mode:
+        description: "Dry run, exploratory date union, or explicit calendar (single profile only)"
+        type: choice
+        options:
+          - dry_run
+          - exploratory_union
+          - explicit_calendar
+        default: dry_run
+      data_rights_confirmed:
+        description: "I have verified rights to execute using the selected data"
+        type: boolean
+        default: false
+      publish_results_confirmed:
+        description: "I have verified rights to share results and logs on this public repository"
+        type: boolean
+        default: false
+      calendar_path:
+        description: "Explicit calendar JSON path relative to repository (single profile only)"
+        type: string
+        required: false
+      calendar_sha256:
+        description: "Explicit calendar SHA-256 (64 hex digits)"
+        type: string
+        required: false
+      fixed_period:
+        description: "Use single fixed window instead of Research/OOS split"
+        type: boolean
+        default: false
+      research_start:
+        description: "Research start (YYYY-MM-DD; blank = 2015-01-05)"
+        type: string
+        required: false
+      research_end:
+        description: "Research end (YYYY-MM-DD; blank = 2026-04-09)"
+        type: string
+        required: false
+      oos_start:
+        description: "Historical OOS start (YYYY-MM-DD; blank = 2026-04-10)"
+        type: string
+        required: false
+      end:
+        description: "Evaluation end (blank = profile common coverage end)"
+        type: string
+        required: false
+      initial_capital:
+        description: "Initial capital in profile currency"
+        type: string
+        default: "100000"
+      monthly_contribution:
+        description: "Monthly contribution in profile currency"
+        type: string
+        default: "10000"
+      buy_fee_bps:
+        description: "Buy fee bps override (blank = Taiwan 14.25, US 0)"
+        type: string
+        required: false
+      sell_fee_bps:
+        description: "Sell fee bps override (blank = Taiwan 14.25, US 0)"
+        type: string
+        required: false
+      sell_tax_bps:
+        description: "Sell tax bps override (blank = Taiwan 10, US 0)"
+        type: string
+        required: false
+      dividend_mode:
+        description: "Dividend accounting mode"
+        type: choice
+        options:
+          - cash
+          - reinvest
+          - none
+        default: cash
+      sma_pairs:
+        description: "Space-separated FAST/SLOW SMA pairs (e.g. 10/250 20/200)"
+        type: string
+        default: "10/250 20/200"
+      bandwidths:
+        description: "Space-separated trend score bandwidths (e.g. 0.02 0.05 0.10)"
+        type: string
+        default: "0.02 0.05 0.10"
+      policy_modes:
+        description: "Space-separated policy modes (gradual discrete)"
+        type: string
+        default: "gradual discrete"
+      rebalance_frequencies:
+        description: "Space-separated frequencies (daily weekly monthly)"
+        type: string
+        default: "daily weekly monthly"
+      rebalance_timing:
+        description: "Rebalance boundary timing convention"
+        type: choice
+        options:
+          - auto
+          - period_end_close
+          - causal_period_boundary
+        default: auto
+      rebalance_tolerance:
+        description: "Minimum nominal exposure diff tolerance before rebalancing"
+        type: string
+        default: "0.0"
+      controls:
+        description: "Space-separated controls (static us_10bps three_state vt voo) or 'none'"
+        type: string
+        default: "static us_10bps three_state vt voo"
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    uses: ./.github/workflows/reusable-research-study.yml
+    with:
+      study_id: gradual_sma
+      profile: ${{ inputs.profile }}
+      mode: ${{ inputs.mode }}
+      data_rights_confirmed: ${{ inputs.data_rights_confirmed }}
+      publish_results_confirmed: ${{ inputs.publish_results_confirmed }}
+      calendar_path: ${{ inputs.calendar_path }}
+      calendar_sha256: ${{ inputs.calendar_sha256 }}
+      fixed_period: ${{ inputs.fixed_period }}
+      research_start: ${{ inputs.research_start }}
+      research_end: ${{ inputs.research_end }}
+      oos_start: ${{ inputs.oos_start }}
+      end: ${{ inputs.end }}
+      initial_capital: ${{ inputs.initial_capital }}
+      monthly_contribution: ${{ inputs.monthly_contribution }}
+      buy_fee_bps: ${{ inputs.buy_fee_bps }}
+      sell_fee_bps: ${{ inputs.sell_fee_bps }}
+      sell_tax_bps: ${{ inputs.sell_tax_bps }}
+      dividend_mode: ${{ inputs.dividend_mode }}
+      study_params_json: ${{ toJSON(inputs) }}
+      retention_days: 30
+      artifact_prefix: gradual-sma

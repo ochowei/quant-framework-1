@@ -34,3 +34,7 @@ Record the four logical gates (Readiness, Pre-execution, Post-execution, Preserv
 ## Stop conditions
 
 Block formal execution on missing necessary source bytes, integrity mismatch, unavailable environment, unapproved method/scope or unresolved information timing needed by the study. Never fabricate evidence, claim unexecuted checks passed, perform live trading as verification, or change external data/notes without authorization. Report any partial execution accurately.
+
+## Manual GitHub Actions research workflows
+
+For exploratory manual runs on GitHub Actions, trigger the study's `workflow_dispatch` workflow (default `dry_run`; real runs require confirming both `data_rights_confirmed` and `publish_results_confirmed`) under `specs/repository/research-execution-workflow.md` (`REW-001`–`REW-006`). When onboarding a future research Script for manual Actions execution, register its allowlisted inputs, command mapping, output verification, and summary renderer in `tools/research_workflow.py` and add a thin `workflow_dispatch` caller YAML delegating to `.github/workflows/reusable-research-study.yml` rather than duplicating workflow boilerplate. Actions Summaries and 30-day Artifacts remain exploratory outputs and MUST NOT replace formal `EXP-011`–`EXP-013` / `RESULT-001`–`RESULT-008` preservation.
