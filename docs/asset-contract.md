@@ -14,6 +14,7 @@ The normative repository contracts are the Specs below. This page is a navigatio
 | Output preservation and immutable indexes | [Result](../specs/repository/result.md) |
 | Audit, tests, CI and pre-PR checks | [Verification](../specs/repository/verification.md) |
 | Human authorization and plan governance | [Governance](../specs/repository/governance.md) |
+| Manual research execution workflows | [Research execution workflow](../specs/repository/research-execution-workflow.md) |
 | Fixed Treasury reproduction | [Experiment Spec](../specs/experiments/treasury-debt-reproduction.md) |
 
 ## Historical provenance
