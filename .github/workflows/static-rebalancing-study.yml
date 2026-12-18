@@ -1,4 +1,4 @@
-name: Static Rebalancing Study
+name: Research 01 — Static Rebalancing
 
 on:
   workflow_dispatch:

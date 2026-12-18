@@ -1,4 +1,4 @@
-name: Gradual SMA Allocation Study
+name: Research 03 — Gradual SMA Allocation
 
 on:
   workflow_dispatch:

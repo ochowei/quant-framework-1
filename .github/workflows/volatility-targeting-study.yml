@@ -1,4 +1,4 @@
-name: Volatility Targeting Study
+name: Research 02 — Volatility Targeting
 
 on:
   workflow_dispatch:
