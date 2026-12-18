@@ -36,7 +36,7 @@ def _sha256_bytes(data: bytes) -> str:
 
 def _write_csv(path: Path, rows: list[dict[str, Any]]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fieldnames = list(rows[0].keys())
+    fieldnames = list(dict.fromkeys(key for row in rows for key in row))
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
@@ -330,28 +330,32 @@ def _create_vt_fixture(
         )
 
     if any(p in ("spy_2x", "spy_3x") for p in profiles):
-        voo_dir = out / "primary" / "voo"
-        voo_dir.mkdir(parents=True, exist_ok=True)
         voo_periods = {
             "research": _metric_stub(annualized_twr=0.125, mdd=-0.32, sharpe=0.72),
             "oos": _metric_stub(annualized_twr=0.11, mdd=-0.08, sharpe=1.1),
             "full": _metric_stub(annualized_twr=0.1235, mdd=-0.3242, sharpe=0.71),
         }
-        (voo_dir / "voo_metrics.json").write_text(
-            json.dumps(voo_periods), encoding="utf-8"
+        voo_cost_scenarios = (
+            ("primary", "us_10bps") if include_us_10bps else ("primary",)
         )
-        for pname, m in voo_periods.items():
-            metric_rows.append(
-                {
-                    "profile": "us_voo",
-                    "cost_scenario": "primary",
-                    "strategy": "voo_buy_and_hold",
-                    "kind": "voo_benchmark",
-                    "period": pname,
-                    "mean_actual_nominal_exposure": 0.954,
-                    **m,
-                }
+        for voo_scen in voo_cost_scenarios:
+            voo_dir = out / voo_scen / "voo"
+            voo_dir.mkdir(parents=True, exist_ok=True)
+            (voo_dir / "voo_metrics.json").write_text(
+                json.dumps(voo_periods), encoding="utf-8"
             )
+            for pname, m in voo_periods.items():
+                metric_rows.append(
+                    {
+                        "profile": "us_voo",
+                        "cost_scenario": voo_scen,
+                        "strategy": "voo_buy_and_hold",
+                        "kind": "voo_benchmark",
+                        "period": pname,
+                        "mean_actual_nominal_exposure": 0.954,
+                        **m,
+                    }
+                )
 
     for cost_scen, prof in scenarios:
         base_out = out / cost_scen / prof
