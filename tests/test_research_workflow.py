@@ -1371,6 +1371,126 @@ def test_output_integrity_verification_and_manifest_across_studies(tmp_path: Pat
     with pytest.raises(mod.OutputIntegrityError):
         mod.verify_study_outputs(bad_req, bad_ts)
 
+    # All consumed snapshot members must appear in workflow_manifest.json (REW-004)
+    ts_prov_req = mod.validate_request(
+        {
+            "study_id": "three_state_regime",
+            "profile": "tw_2x",
+            "mode": "exploratory_union",
+            "data_rights_confirmed": True,
+            "publish_results_confirmed": True,
+        },
+        repo_root=ROOT,
+        execution_id="prov-ts-1",
+    )
+    ts_prov_out = _create_three_state_fixture(tmp_path, "prov-ts-1")
+    ts_prov_ver = mod.verify_study_outputs(ts_prov_req, ts_prov_out)
+    ts_prov_cmd, _ = mod.build_script_command(ts_prov_req, repo_root=ROOT)
+    ts_prov_manifest = json.loads(
+        mod.write_workflow_manifest(
+            ts_prov_req, ts_prov_out, ts_prov_ver, command=ts_prov_cmd, repo_root=ROOT
+        ).read_text(encoding="utf-8")
+    )
+    ts_members = {entry["member"]: entry for entry in ts_prov_manifest["snapshots"]}
+    assert {"etfs/0050.TW.csv", "etfs/00631L.TW.csv"}.issubset(ts_members)
+    assert all(
+        len(str(ts_members[m]["member_sha256"])) == 64
+        for m in ("etfs/0050.TW.csv", "etfs/00631L.TW.csv")
+    )
+
+    st_prov_req = mod.validate_request(
+        {
+            "study_id": "static_rebalancing",
+            "profile": "all",
+            "mode": "exploratory_union",
+            "data_rights_confirmed": True,
+            "publish_results_confirmed": True,
+        },
+        repo_root=ROOT,
+        execution_id="prov-st-1",
+    )
+    st_prov_out = _create_static_fixture(
+        tmp_path, "prov-st-1", profiles=("tw_2x", "spy_2x", "spy_3x")
+    )
+    st_prov_ver = mod.verify_study_outputs(st_prov_req, st_prov_out)
+    st_prov_cmd, _ = mod.build_script_command(st_prov_req, repo_root=ROOT)
+    st_prov_manifest = json.loads(
+        mod.write_workflow_manifest(
+            st_prov_req, st_prov_out, st_prov_ver, command=st_prov_cmd, repo_root=ROOT
+        ).read_text(encoding="utf-8")
+    )
+    st_members = {entry["member"]: entry for entry in st_prov_manifest["snapshots"]}
+    expected_st = {
+        "etfs/0050.TW.csv",
+        "etfs/00631L.TW.csv",
+        "etfs/SPY.csv",
+        "etfs/SSO.csv",
+        "etfs/UPRO.csv",
+    }
+    assert expected_st.issubset(st_members)
+    assert all(len(str(st_members[m]["member_sha256"])) == 64 for m in expected_st)
+
+    vt_prov_req = mod.validate_request(
+        {
+            "study_id": "volatility_targeting",
+            "profile": "all",
+            "mode": "exploratory_union",
+            "data_rights_confirmed": True,
+            "publish_results_confirmed": True,
+        },
+        repo_root=ROOT,
+        execution_id="prov-vt-all-1",
+    )
+    vt_prov_out = _create_vt_fixture(
+        tmp_path,
+        "prov-vt-all-1",
+        profiles=("tw_2x", "spy_2x", "spy_3x"),
+        include_us_10bps=True,
+    )
+    vt_prov_ver = mod.verify_study_outputs(vt_prov_req, vt_prov_out)
+    vt_prov_cmd, _ = mod.build_script_command(vt_prov_req, repo_root=ROOT)
+    vt_prov_manifest = json.loads(
+        mod.write_workflow_manifest(
+            vt_prov_req, vt_prov_out, vt_prov_ver, command=vt_prov_cmd, repo_root=ROOT
+        ).read_text(encoding="utf-8")
+    )
+    vt_members = {entry["member"]: entry for entry in vt_prov_manifest["snapshots"]}
+    expected_vt = expected_st | {"etfs/VOO.csv"}
+    assert expected_vt.issubset(vt_members)
+    assert all(len(str(vt_members[m]["member_sha256"])) == 64 for m in expected_vt)
+
+    vt_none_req = mod.validate_request(
+        {
+            "study_id": "volatility_targeting",
+            "profile": "spy_2x",
+            "mode": "exploratory_union",
+            "data_rights_confirmed": True,
+            "publish_results_confirmed": True,
+            "study_params_json": json.dumps({"controls": "none"}),
+        },
+        repo_root=ROOT,
+        execution_id="prov-vt-none-1",
+    )
+    vt_none_out = _create_vt_fixture(
+        tmp_path, "prov-vt-none-1", profiles=("spy_2x",), include_us_10bps=False
+    )
+    vt_none_ver = mod.verify_study_outputs(vt_none_req, vt_none_out)
+    vt_none_cmd, _ = mod.build_script_command(vt_none_req, repo_root=ROOT)
+    vt_none_manifest = json.loads(
+        mod.write_workflow_manifest(
+            vt_none_req,
+            vt_none_out,
+            vt_none_ver,
+            command=vt_none_cmd,
+            repo_root=ROOT,
+        ).read_text(encoding="utf-8")
+    )
+    vt_none_members = {
+        entry["member"]: entry for entry in vt_none_manifest["snapshots"]
+    }
+    assert {"etfs/SPY.csv", "etfs/SSO.csv"}.issubset(vt_none_members)
+    assert "etfs/VOO.csv" not in vt_none_members
+
 
 @pytest.mark.requirement("REW-005")
 def test_actions_summary_rendering_for_all_studies_and_failure(tmp_path: Path):
