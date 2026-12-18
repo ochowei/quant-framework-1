@@ -55,6 +55,10 @@ on:
         description: "Monthly contribution in selected currency (TWD or USD)"
         type: number
         default: 10000
+      fixed_period:
+        description: "Use single fixed window instead of Research/OOS split"
+        type: boolean
+        default: false
       research_start:
         description: "Research start (YYYY-MM-DD; blank = 2015-01-05)"
         type: string
@@ -83,197 +87,39 @@ on:
         description: "Sell tax bps (blank = Taiwan 10, US 0)"
         type: string
         required: false
+      dividend_mode:
+        description: "Dividend accounting mode (cash or reinvest)"
+        type: choice
+        options:
+          - cash
+          - reinvest
+        default: cash
 
 permissions:
   contents: read
 
 jobs:
   study:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      PROFILE: ${{ inputs.profile }}
-      MODE: ${{ inputs.mode }}
-      RESEARCH_START: ${{ inputs.research_start }}
-      RESEARCH_END: ${{ inputs.research_end }}
-      OOS_START: ${{ inputs.oos_start }}
-      END: ${{ inputs.end }}
-      BUY_FEE_BPS: ${{ inputs.buy_fee_bps }}
-      SELL_FEE_BPS: ${{ inputs.sell_fee_bps }}
-      SELL_TAX_BPS: ${{ inputs.sell_tax_bps }}
-      DATA_RIGHTS_CONFIRMED: ${{ inputs.data_rights_confirmed }}
-      PUBLISH_RESULTS_CONFIRMED: ${{ inputs.publish_results_confirmed }}
-      CALENDAR_PATH: ${{ inputs.calendar_path }}
-      CALENDAR_SHA256: ${{ inputs.calendar_sha256 }}
-      SHORT_SMA: ${{ inputs.short_sma }}
-      LONG_SMA: ${{ inputs.long_sma }}
-      BUFFER_PCT: ${{ inputs.buffer_pct }}
-      INITIAL_CAPITAL: ${{ inputs.initial_capital }}
-      MONTHLY_CONTRIBUTION: ${{ inputs.monthly_contribution }}
-    steps:
-      - name: Check execution and publication authorization
-        shell: bash
-        run: |
-          set -euo pipefail
-          case "$MODE" in
-            dry_run) ;;
-            exploratory_union|explicit_calendar)
-              if [[ "$DATA_RIGHTS_CONFIRMED" != true || "$PUBLISH_RESULTS_CONFIRMED" != true ]]; then
-                echo "::error::Verify both data-use and public-output rights before execution."
-                exit 1
-              fi
-              ;;
-            *) exit 1 ;;
-          esac
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-      - uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.13.5"
-          enable-cache: false
-      - name: Install locked root environment
-        run: uv sync --locked
-      - name: Run study script
-        shell: bash
-        run: |
-          set -euo pipefail
-          execution_id="github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          args=(
-            --profile "$PROFILE"
-            --execution-id "$execution_id"
-            --sma-windows "$SHORT_SMA" "$LONG_SMA"
-            --buffer-pct "$BUFFER_PCT"
-            --initial-capital "$INITIAL_CAPITAL"
-            --contribution-amount "$MONTHLY_CONTRIBUTION"
-          )
-          if [[ -n "$RESEARCH_START" ]]; then args+=(--research-start "$RESEARCH_START"); fi
-          if [[ -n "$RESEARCH_END" ]]; then args+=(--research-end "$RESEARCH_END"); fi
-          if [[ -n "$OOS_START" ]]; then args+=(--start "$OOS_START"); fi
-          if [[ -n "$END" ]]; then args+=(--end "$END"); fi
-          if [[ -n "$BUY_FEE_BPS" ]]; then args+=(--buy-fee-bps "$BUY_FEE_BPS"); fi
-          if [[ -n "$SELL_FEE_BPS" ]]; then args+=(--sell-fee-bps "$SELL_FEE_BPS"); fi
-          if [[ -n "$SELL_TAX_BPS" ]]; then args+=(--sell-tax-bps "$SELL_TAX_BPS"); fi
-          case "$MODE" in
-            dry_run)
-              args+=(--exploratory-union --dry-run)
-              ;;
-            exploratory_union)
-              args+=(--exploratory-union --data-rights-confirmed)
-              ;;
-            explicit_calendar)
-              if [[ -z "$CALENDAR_PATH" || -z "$CALENDAR_SHA256" ]]; then
-                echo "::error::Explicit calendar requires a repository-relative path and SHA-256."
-                exit 1
-              fi
-              calendar="$(realpath -e -- "$GITHUB_WORKSPACE/$CALENDAR_PATH")"
-              if [[ "$calendar" != "$GITHUB_WORKSPACE/"* || ! -f "$calendar" ]]; then
-                echo "::error::Calendar must be a file inside the checked-out repository."
-                exit 1
-              fi
-              args+=(--calendar "$calendar" --calendar-sha256 "$CALENDAR_SHA256" --data-rights-confirmed)
-              ;;
-          esac
-          uv run --locked python -m scripts.three_state_regime_reproduction "${args[@]}"
-          if [[ "$MODE" == dry_run ]]; then
-            printf '## Dry run\n\nCommand validated; no market data was processed and no performance results were generated.\n' >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - name: Show strategy performance
-        if: ${{ success() && inputs.mode != 'dry_run' }}
-        shell: bash
-        run: |
-          uv run --locked python - <<'PY'
-          import csv
-          import json
-          import os
-          from pathlib import Path
-
-          output = Path("outputs/local/three_state_regime_reproduction") / (
-              f"github-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
-          )
-          run = json.loads((output / "run.json").read_text(encoding="utf-8"))
-          with (output / "metrics.csv").open(encoding="utf-8", newline="") as handle:
-              rows = list(csv.DictReader(handle))
-          comparison = json.loads((output / "comparison.json").read_text(encoding="utf-8"))
-          script_run = json.loads((output / "script_run.json").read_text(encoding="utf-8"))
-          currency = script_run["currency"]
-          fields = [
-              ("final_equity", f"Final equity ({currency})", ",.2f"),
-              ("total_invested_capital", f"Invested capital ({currency})", ",.2f"),
-              ("investment_pnl", f"Investment PnL ({currency})", ",.2f"),
-              ("twr", "TWR", ".2%"),
-              ("annualized_twr", "Annualized TWR", ".2%"),
-              ("xirr", "XIRR", ".2%"),
-              ("mdd", "MDD", ".2%"),
-              ("annualized_volatility", "Annualized volatility", ".2%"),
-              ("sharpe", "Sharpe", ".3f"),
-              ("calmar", "Calmar", ".3f"),
-              ("trade_count", "Trades", ",.0f"),
-              ("turnover", "Turnover (sum)", ",.3f"),
-              ("total_transaction_cost", f"Transaction costs ({currency})", ",.2f"),
-          ]
-          strategies = {
-              "base_buy_and_hold": f"{run['base_instrument']} 100/0",
-              "static_75_25_buy_and_hold": "75/25 B&H",
-              "static_50_50_buy_and_hold": "50/50 B&H",
-              "static_25_75_buy_and_hold": "25/75 B&H",
-              "leveraged_buy_and_hold": f"{run['leveraged_instrument']} 0/100",
-              "three_state_regime": "Three-state",
-          }
-          period_labels = {
-              "research": "Research",
-              "out_of_sample": "Out-of-sample (historical partition)",
-              "full": "Full period",
-          }
-
-          def display(value, fmt):
-              return "N/A" if value == "" else format(float(value), fmt)
-
-          lines = [
-              "## Three-state regime study",
-              "",
-              "**Exploration only.** Not verified PIT, prior freeze, or exact reproduction.",
-              "",
-              f"- Commit: `{os.environ['GITHUB_SHA']}`",
-              f"- Mode: {os.environ['MODE']}",
-              f"- Profile: {script_run['profile']} ({currency})",
-              f"- Signal: {run['signal_instrument']}; allocation: {run['base_instrument']} / {run['leveraged_instrument']} / Cash",
-              f"- Costs (bps): buy {run['costs']['buy_fee_bps']}; sell {run['costs']['sell_fee_bps']}; sell tax {run['costs']['sell_tax_bps']}",
-              f"- SMA: {run['sma_windows']}; buffer: {run['buffer_pct']}",
-              f"- Initial capital: {run['initial_capital']}; contribution: {run['contribution_amount']}",
-              f"- Freeze status: {run['freeze_status']}",
-              "- Static percentages are base/leveraged initial funding and each contribution; independent sleeves, no rebalancing or cash transfers.",
-              "- Portfolio risk and return metrics are evaluated on aggregate daily equity, not averaged sleeve metrics.",
-              "",
-          ]
-          if os.environ["MODE"] == "exploratory_union":
-              lines += ["**Calendar warning:** observed union does not prove complete market sessions.", ""]
-          for period, block in comparison["periods"].items():
-              subset = [row for row in rows if row["period"] == period]
-              by_strategy = {row["strategy"]: row for row in subset}
-              if len(subset) != len(strategies) or set(by_strategy) != set(strategies):
-                  raise ValueError(f"Unexpected strategies in period {period}")
-              window = block["window"]
-              lines += [
-                  f"### {period_labels.get(period, period)} ({window['start']} to {window['end']})",
-                  "",
-                  "| Metric | " + " | ".join(strategies.values()) + " |",
-                  "| --- | ---: | ---: | ---: |",
-              ]
-              for key, label, fmt in fields:
-                  values = [display(by_strategy[name][key], fmt) for name in strategies]
-                  lines.append("| " + " | ".join([label, *values]) + " |")
-              lines.append("")
-          lines += ["All metrics are from the Framework; only display rounding is applied. Download the artifact for complete unrounded metrics, equity, trades and provenance.", ""]
-          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as handle:
-              handle.write("\n".join(lines))
-          PY
-      - name: Upload study results
-        if: ${{ success() && inputs.mode != 'dry_run' }}
-        uses: actions/upload-artifact@v6
-        with:
-          name: three-state-regime-${{ github.run_id }}-${{ github.run_attempt }}
-          path: outputs/local/three_state_regime_reproduction/github-${{ github.run_id }}-${{ github.run_attempt }}/
-          if-no-files-found: error
-          retention-days: 30
+    uses: ./.github/workflows/reusable-research-study.yml
+    with:
+      study_id: three_state_regime
+      profile: ${{ inputs.profile }}
+      mode: ${{ inputs.mode }}
+      data_rights_confirmed: ${{ inputs.data_rights_confirmed }}
+      publish_results_confirmed: ${{ inputs.publish_results_confirmed }}
+      calendar_path: ${{ inputs.calendar_path }}
+      calendar_sha256: ${{ inputs.calendar_sha256 }}
+      fixed_period: ${{ inputs.fixed_period }}
+      research_start: ${{ inputs.research_start }}
+      research_end: ${{ inputs.research_end }}
+      oos_start: ${{ inputs.oos_start }}
+      end: ${{ inputs.end }}
+      initial_capital: ${{ format('{0}', inputs.initial_capital) }}
+      monthly_contribution: ${{ format('{0}', inputs.monthly_contribution) }}
+      buy_fee_bps: ${{ inputs.buy_fee_bps }}
+      sell_fee_bps: ${{ inputs.sell_fee_bps }}
+      sell_tax_bps: ${{ inputs.sell_tax_bps }}
+      dividend_mode: ${{ inputs.dividend_mode }}
+      study_params_json: ${{ toJSON(inputs) }}
+      retention_days: 30
+      artifact_prefix: three-state-regime

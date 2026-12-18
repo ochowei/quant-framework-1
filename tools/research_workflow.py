@@ -1,0 +1,2246 @@
+"""Unified validation, execution, provenance, and summary runner for manual study workflows."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+import os
+import platform
+import re
+import shlex
+import subprocess
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from libs.market_study_profiles import (
+    DATASET,
+    PROFILES,
+    build_profile_snapshot_specs,
+    validate_profile_dates,
+)
+
+EXECUTION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
+ARTIFACT_PREFIX_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+ALLOCATION_RE = re.compile(r"^(\d{1,3})/(\d{1,3})$")
+SMA_PAIR_RE = re.compile(r"^(\d+)[/:](\d+)$")
+
+VALID_MODES = ("dry_run", "exploratory_union", "explicit_calendar")
+REBALANCE_TIMINGS = ("auto", "period_end_close", "causal_period_boundary")
+STATIC_FREQUENCIES = ("none", "monthly", "quarterly", "semiannual", "annual")
+VT_FREQUENCIES = ("weekly", "monthly")
+VT_CONTROLS = ("static", "us_10bps", "three_state", "voo")
+GSA_POLICY_MODES = ("gradual", "discrete")
+GSA_FREQUENCIES = ("daily", "weekly", "monthly")
+GSA_CONTROLS = ("static", "us_10bps", "three_state", "vt", "voo")
+
+COMMON_INPUT_KEYS = frozenset(
+    {
+        "study_id",
+        "profile",
+        "mode",
+        "data_rights_confirmed",
+        "publish_results_confirmed",
+        "calendar_path",
+        "calendar_sha256",
+        "fixed_period",
+        "research_start",
+        "research_end",
+        "oos_start",
+        "end",
+        "initial_capital",
+        "monthly_contribution",
+        "contribution_day",
+        "buy_fee_bps",
+        "sell_fee_bps",
+        "sell_tax_bps",
+        "min_fee",
+        "slippage_bps",
+        "dividend_mode",
+        "retention_days",
+        "artifact_prefix",
+    }
+)
+
+
+class WorkflowValidationError(ValueError):
+    """Raised when workflow inputs or rights preconditions fail validation."""
+
+
+class OutputIntegrityError(ValueError):
+    """Raised when study outputs are missing, malformed, or fail checksum checks."""
+
+
+class _RaisingArgParser(argparse.ArgumentParser):
+    """Adapter allowing reuse of libs.market_study_profiles date validators."""
+
+    def error(self, message: str) -> None:  # pragma: no cover - trivial delegation
+        raise WorkflowValidationError(message)
+
+
+@dataclass(frozen=True)
+class StudySpec:
+    """Registered manual research study specification."""
+
+    study_id: str
+    title: str
+    script_module: str
+    asset: str
+    artifact_prefix: str
+    allowed_profiles: tuple[str, ...]
+    dividend_choices: tuple[str, ...]
+    allowed_param_keys: frozenset[str]
+    uses_voo: bool
+
+
+STUDY_REGISTRY: dict[str, StudySpec] = {
+    "three_state_regime": StudySpec(
+        study_id="three_state_regime",
+        title="Three-State Regime Study",
+        script_module="scripts.three_state_regime_reproduction",
+        asset="three_state_regime_reproduction",
+        artifact_prefix="three-state-regime",
+        allowed_profiles=("tw_2x", "spy_2x", "spy_3x"),
+        dividend_choices=("cash", "reinvest"),
+        allowed_param_keys=frozenset({"short_sma", "long_sma", "buffer_pct"}),
+        uses_voo=False,
+    ),
+    "static_rebalancing": StudySpec(
+        study_id="static_rebalancing",
+        title="Static Rebalancing Study",
+        script_module="scripts.static_rebalancing_study",
+        asset="static_rebalancing_study",
+        artifact_prefix="static-rebalancing",
+        allowed_profiles=("all", "tw_2x", "spy_2x", "spy_3x"),
+        dividend_choices=("none", "cash", "reinvest"),
+        allowed_param_keys=frozenset(
+            {
+                "allocations",
+                "rebalance_frequencies",
+                "rebalance_timing",
+                "rebalance_tolerance",
+            }
+        ),
+        uses_voo=False,
+    ),
+    "volatility_targeting": StudySpec(
+        study_id="volatility_targeting",
+        title="Volatility Targeting Study",
+        script_module="scripts.volatility_targeting_study",
+        asset="volatility_targeting_study",
+        artifact_prefix="volatility-targeting",
+        allowed_profiles=("all", "tw_2x", "spy_2x", "spy_3x"),
+        dividend_choices=("none", "cash", "reinvest"),
+        allowed_param_keys=frozenset(
+            {
+                "target_volatilities",
+                "lookback_windows",
+                "rebalance_frequencies",
+                "rebalance_timing",
+                "rebalance_tolerance",
+                "controls",
+            }
+        ),
+        uses_voo=True,
+    ),
+    "gradual_sma": StudySpec(
+        study_id="gradual_sma",
+        title="Gradual SMA Allocation Study",
+        script_module="scripts.gradual_sma_study",
+        asset="gradual_sma_study",
+        artifact_prefix="gradual-sma",
+        allowed_profiles=("all", "tw_2x", "spy_2x", "spy_3x"),
+        dividend_choices=("none", "cash", "reinvest"),
+        allowed_param_keys=frozenset(
+            {
+                "sma_pairs",
+                "bandwidths",
+                "policy_modes",
+                "rebalance_frequencies",
+                "rebalance_timing",
+                "rebalance_tolerance",
+                "controls",
+            }
+        ),
+        uses_voo=True,
+    ),
+}
+
+
+@dataclass(frozen=True)
+class ValidatedRequest:
+    """Validated, typed request ready for safe Script execution."""
+
+    study_id: str
+    spec: StudySpec
+    profile: str
+    mode: str
+    data_rights_confirmed: bool
+    publish_results_confirmed: bool
+    calendar: Path | None
+    calendar_rel: str | None
+    calendar_sha256: str | None
+    fixed_period: bool
+    research_start: date
+    research_end: date
+    oos_start: date | None
+    end: date | None
+    initial_capital: float
+    monthly_contribution: float
+    contribution_day: int
+    buy_fee_bps: float | None
+    sell_fee_bps: float | None
+    sell_tax_bps: float | None
+    min_fee: float
+    slippage_bps: float
+    dividend_mode: str
+    study_params: dict[str, Any]
+    execution_id: str
+    retention_days: int
+    artifact_prefix: str
+
+
+def _clean_str(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _parse_bool(value: Any, *, default: bool, field: str) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text == "":
+            return default
+        if text == "true":
+            return True
+        if text == "false":
+            return False
+    raise WorkflowValidationError(f"{field} must be a boolean ('true' or 'false')")
+
+
+def _parse_int(value: Any, *, default: int | None, field: str) -> int:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if default is None:
+            raise WorkflowValidationError(f"{field} is required")
+        return default
+    if isinstance(value, bool):
+        raise WorkflowValidationError(f"{field} must be an integer")
+    try:
+        if isinstance(value, float) and not value.is_integer():
+            raise ValueError("non-integer float")
+        parsed = int(value) if not isinstance(value, str) else int(value.strip())
+    except ValueError as exc:
+        raise WorkflowValidationError(f"{field} must be a valid integer") from exc
+    return parsed
+
+
+def _parse_float(value: Any, *, default: float | None, field: str) -> float | None:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    if isinstance(value, bool):
+        raise WorkflowValidationError(f"{field} must be a number")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise WorkflowValidationError(f"{field} must be a finite number") from exc
+    if not math.isfinite(parsed):
+        raise WorkflowValidationError(f"{field} must be finite")
+    return parsed
+
+
+def _parse_optional_date(value: Any, field: str) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    text = _clean_str(value)
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError as exc:
+        raise WorkflowValidationError(
+            f"{field} must be an ISO date (YYYY-MM-DD), got {text!r}"
+        ) from exc
+
+
+def _tokenize(value: Any, *, default_tokens: Sequence[str], field: str) -> list[str]:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return list(default_tokens)
+    if isinstance(value, (list, tuple)):
+        tokens = [_clean_str(item) for item in value if _clean_str(item)]
+    elif isinstance(value, str):
+        tokens = [tok for tok in re.split(r"[\s,]+", value.strip()) if tok]
+    else:
+        raise WorkflowValidationError(f"{field} must be a space-separated string")
+    if not tokens:
+        raise WorkflowValidationError(f"{field} must not be empty")
+    return list(dict.fromkeys(tokens))
+
+
+def _resolve_repo_calendar(
+    repo_root: Path, raw_path: str, raw_sha: str
+) -> tuple[Path, str]:
+    if not raw_path or not raw_sha:
+        raise WorkflowValidationError(
+            "Explicit calendar requires both calendar_path and calendar_sha256"
+        )
+    if not SHA256_RE.fullmatch(raw_sha):
+        raise WorkflowValidationError("calendar_sha256 must be 64 hexadecimal digits")
+    rel = Path(raw_path)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise WorkflowValidationError(
+            "calendar_path must be relative inside the checked-out repository"
+        )
+    root_resolved = repo_root.resolve()
+    candidate = root_resolved
+    for part in rel.parts:
+        candidate = candidate / part
+        if candidate.is_symlink():
+            raise WorkflowValidationError(
+                "calendar_path must not traverse or reference symlinks"
+            )
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(root_resolved) or resolved == root_resolved:
+        raise WorkflowValidationError(
+            "calendar_path must resolve inside the checked-out repository"
+        )
+    if not resolved.is_file():
+        raise WorkflowValidationError(
+            f"calendar_path does not exist as a regular file: {raw_path}"
+        )
+    actual_sha = hashlib.sha256(resolved.read_bytes()).hexdigest()
+    expected_sha = raw_sha.lower()
+    if actual_sha != expected_sha:
+        raise WorkflowValidationError(
+            f"Calendar SHA-256 mismatch: expected {expected_sha}, got {actual_sha}"
+        )
+    return resolved, expected_sha
+
+
+def _parse_controls(
+    raw_value: Any, *, allowed: tuple[str, ...], field: str
+) -> tuple[str, ...]:
+    if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
+        return allowed
+    tokens = _tokenize(raw_value, default_tokens=allowed, field=field)
+    lowered = [tok.lower() for tok in tokens]
+    if lowered == ["none"]:
+        return ()
+    if "none" in lowered:
+        raise WorkflowValidationError(
+            f"{field} cannot combine 'none' with other control names"
+        )
+    invalid = [tok for tok in lowered if tok not in allowed]
+    if invalid:
+        raise WorkflowValidationError(
+            f"{field} contains unsupported controls {invalid}; allowed: {list(allowed)} or ['none']"
+        )
+    return tuple(dict.fromkeys(lowered))
+
+
+def _validate_study_specific_params(
+    spec: StudySpec, raw: Mapping[str, Any], study_params: Mapping[str, Any]
+) -> dict[str, Any]:
+    def get_param(key: str) -> Any:
+        if key in study_params and study_params[key] not in (None, ""):
+            return study_params[key]
+        return raw.get(key)
+
+    if spec.study_id == "three_state_regime":
+        short_sma = _parse_int(get_param("short_sma"), default=10, field="short_sma")
+        long_sma = _parse_int(get_param("long_sma"), default=250, field="long_sma")
+        buffer_pct = _parse_float(
+            get_param("buffer_pct"), default=0.02, field="buffer_pct"
+        )
+        assert buffer_pct is not None
+        if not 0 < short_sma < long_sma:
+            raise WorkflowValidationError("require 0 < short_sma < long_sma")
+        if not 0.0 <= buffer_pct < 1.0:
+            raise WorkflowValidationError("buffer_pct must be in [0, 1)")
+        return {
+            "short_sma": short_sma,
+            "long_sma": long_sma,
+            "buffer_pct": buffer_pct,
+        }
+
+    if spec.study_id == "static_rebalancing":
+        alloc_tokens = _tokenize(
+            get_param("allocations"),
+            default_tokens=("100/0", "75/25", "50/50", "25/75", "0/100"),
+            field="allocations",
+        )
+        for tok in alloc_tokens:
+            m = ALLOCATION_RE.fullmatch(tok)
+            if not m or int(m.group(1)) + int(m.group(2)) != 100:
+                raise WorkflowValidationError(
+                    f"invalid allocation {tok!r}; expected BASE/LEV summing to 100"
+                )
+        freqs = _tokenize(
+            get_param("rebalance_frequencies"),
+            default_tokens=STATIC_FREQUENCIES,
+            field="rebalance_frequencies",
+        )
+        bad_freqs = [f for f in freqs if f not in STATIC_FREQUENCIES]
+        if bad_freqs:
+            raise WorkflowValidationError(
+                f"invalid rebalance_frequencies {bad_freqs}; allowed: {list(STATIC_FREQUENCIES)}"
+            )
+        timing = _clean_str(get_param("rebalance_timing")) or "auto"
+        if timing not in REBALANCE_TIMINGS:
+            raise WorkflowValidationError(
+                f"invalid rebalance_timing {timing!r}; allowed: {list(REBALANCE_TIMINGS)}"
+            )
+        tol = _parse_float(
+            get_param("rebalance_tolerance"), default=0.0, field="rebalance_tolerance"
+        )
+        assert tol is not None
+        if tol < 0.0:
+            raise WorkflowValidationError("rebalance_tolerance must be nonnegative")
+        return {
+            "allocations": tuple(alloc_tokens),
+            "rebalance_frequencies": tuple(freqs),
+            "rebalance_timing": timing,
+            "rebalance_tolerance": tol,
+        }
+
+    if spec.study_id == "volatility_targeting":
+        vol_tokens = _tokenize(
+            get_param("target_volatilities"),
+            default_tokens=("0.10", "0.15", "0.20"),
+            field="target_volatilities",
+        )
+        vols: list[float] = []
+        for tok in vol_tokens:
+            v = _parse_float(tok, default=None, field="target_volatilities")
+            if v is None or v <= 0.0:
+                raise WorkflowValidationError(
+                    f"target_volatilities entries must be positive, got {tok!r}"
+                )
+            if v not in vols:
+                vols.append(v)
+        win_tokens = _tokenize(
+            get_param("lookback_windows"),
+            default_tokens=("20", "60", "120"),
+            field="lookback_windows",
+        )
+        wins: list[int] = []
+        for tok in win_tokens:
+            w = _parse_int(tok, default=None, field="lookback_windows")
+            if w < 2:
+                raise WorkflowValidationError(
+                    f"lookback_windows entries must be >= 2, got {w}"
+                )
+            if w not in wins:
+                wins.append(w)
+        freqs = _tokenize(
+            get_param("rebalance_frequencies"),
+            default_tokens=VT_FREQUENCIES,
+            field="rebalance_frequencies",
+        )
+        bad_freqs = [f for f in freqs if f not in VT_FREQUENCIES]
+        if bad_freqs:
+            raise WorkflowValidationError(
+                f"invalid VT rebalance_frequencies {bad_freqs}; allowed: {list(VT_FREQUENCIES)}"
+            )
+        timing = _clean_str(get_param("rebalance_timing")) or "auto"
+        if timing not in REBALANCE_TIMINGS:
+            raise WorkflowValidationError(
+                f"invalid rebalance_timing {timing!r}; allowed: {list(REBALANCE_TIMINGS)}"
+            )
+        tol = _parse_float(
+            get_param("rebalance_tolerance"), default=0.0, field="rebalance_tolerance"
+        )
+        assert tol is not None
+        if tol < 0.0:
+            raise WorkflowValidationError("rebalance_tolerance must be nonnegative")
+        controls = _parse_controls(
+            get_param("controls"), allowed=VT_CONTROLS, field="controls"
+        )
+        return {
+            "target_volatilities": tuple(vols),
+            "lookback_windows": tuple(wins),
+            "rebalance_frequencies": tuple(freqs),
+            "rebalance_timing": timing,
+            "rebalance_tolerance": tol,
+            "controls": controls,
+        }
+
+    # gradual_sma
+    pair_tokens = _tokenize(
+        get_param("sma_pairs"),
+        default_tokens=("10/250", "20/200"),
+        field="sma_pairs",
+    )
+    pairs: list[str] = []
+    for tok in pair_tokens:
+        m = SMA_PAIR_RE.fullmatch(tok)
+        if not m:
+            raise WorkflowValidationError(
+                f"invalid sma_pair {tok!r}; expected FAST/SLOW"
+            )
+        fast, slow = int(m.group(1)), int(m.group(2))
+        if fast < 1 or slow <= fast:
+            raise WorkflowValidationError(
+                f"sma_pairs require 1 <= fast < slow, got {tok!r}"
+            )
+        norm = f"{fast}/{slow}"
+        if norm not in pairs:
+            pairs.append(norm)
+    bw_tokens = _tokenize(
+        get_param("bandwidths"),
+        default_tokens=("0.02", "0.05", "0.10"),
+        field="bandwidths",
+    )
+    bws: list[float] = []
+    for tok in bw_tokens:
+        bw = _parse_float(tok, default=None, field="bandwidths")
+        if bw is None or bw <= 0.0:
+            raise WorkflowValidationError(
+                f"bandwidths entries must be positive, got {tok!r}"
+            )
+        if bw not in bws:
+            bws.append(bw)
+    policies = _tokenize(
+        get_param("policy_modes"),
+        default_tokens=GSA_POLICY_MODES,
+        field="policy_modes",
+    )
+    bad_pols = [p for p in policies if p not in GSA_POLICY_MODES]
+    if bad_pols:
+        raise WorkflowValidationError(
+            f"invalid policy_modes {bad_pols}; allowed: {list(GSA_POLICY_MODES)}"
+        )
+    freqs = _tokenize(
+        get_param("rebalance_frequencies"),
+        default_tokens=GSA_FREQUENCIES,
+        field="rebalance_frequencies",
+    )
+    bad_freqs = [f for f in freqs if f not in GSA_FREQUENCIES]
+    if bad_freqs:
+        raise WorkflowValidationError(
+            f"invalid GSA rebalance_frequencies {bad_freqs}; allowed: {list(GSA_FREQUENCIES)}"
+        )
+    timing = _clean_str(get_param("rebalance_timing")) or "auto"
+    if timing not in REBALANCE_TIMINGS:
+        raise WorkflowValidationError(
+            f"invalid rebalance_timing {timing!r}; allowed: {list(REBALANCE_TIMINGS)}"
+        )
+    tol = _parse_float(
+        get_param("rebalance_tolerance"), default=0.0, field="rebalance_tolerance"
+    )
+    assert tol is not None
+    if tol < 0.0:
+        raise WorkflowValidationError("rebalance_tolerance must be nonnegative")
+    controls = _parse_controls(
+        get_param("controls"), allowed=GSA_CONTROLS, field="controls"
+    )
+    return {
+        "sma_pairs": tuple(pairs),
+        "bandwidths": tuple(bws),
+        "policy_modes": tuple(policies),
+        "rebalance_frequencies": tuple(freqs),
+        "rebalance_timing": timing,
+        "rebalance_tolerance": tol,
+        "controls": controls,
+    }
+
+
+def validate_request(
+    raw: Mapping[str, Any],
+    *,
+    repo_root: Path,
+    execution_id: str | None = None,
+) -> ValidatedRequest:
+    """Validate workflow inputs against strict per-study allowlists and repository boundaries."""
+    study_id = _clean_str(raw.get("study_id"))
+    if study_id not in STUDY_REGISTRY:
+        raise WorkflowValidationError(
+            f"Unsupported study_id {study_id!r}; expected one of {sorted(STUDY_REGISTRY)}"
+        )
+    spec = STUDY_REGISTRY[study_id]
+
+    profile = _clean_str(raw.get("profile"))
+    if profile not in spec.allowed_profiles:
+        raise WorkflowValidationError(
+            f"Unsupported profile {profile!r} for {study_id}; allowed: {list(spec.allowed_profiles)}"
+        )
+
+    mode = _clean_str(raw.get("mode")) or "dry_run"
+    if mode not in VALID_MODES:
+        raise WorkflowValidationError(
+            f"Unsupported mode {mode!r}; allowed: {list(VALID_MODES)}"
+        )
+
+    raw_params = raw.get("study_params_json")
+    if raw_params is None or (isinstance(raw_params, str) and not raw_params.strip()):
+        study_params: dict[str, Any] = {}
+    elif isinstance(raw_params, Mapping):
+        study_params = dict(raw_params)
+    elif isinstance(raw_params, str):
+        try:
+            loaded = json.loads(raw_params)
+        except json.JSONDecodeError as exc:
+            raise WorkflowValidationError(
+                f"study_params_json must be valid JSON: {exc}"
+            ) from exc
+        if not isinstance(loaded, dict):
+            raise WorkflowValidationError("study_params_json must decode to an object")
+        study_params = loaded
+    else:
+        raise WorkflowValidationError("study_params_json must be a JSON string or dict")
+
+    allowed_keys = COMMON_INPUT_KEYS | spec.allowed_param_keys
+    unknown_keys = sorted(set(study_params) - allowed_keys)
+    if unknown_keys:
+        raise WorkflowValidationError(
+            f"Unsupported input parameter(s) for {study_id}: {unknown_keys}"
+        )
+
+    def common_val(key: str) -> Any:
+        if key in raw and raw[key] not in (None, ""):
+            return raw[key]
+        return study_params.get(key)
+
+    data_rights = _parse_bool(
+        common_val("data_rights_confirmed"),
+        default=False,
+        field="data_rights_confirmed",
+    )
+    publish_rights = _parse_bool(
+        common_val("publish_results_confirmed"),
+        default=False,
+        field="publish_results_confirmed",
+    )
+    if mode != "dry_run" and (not data_rights or not publish_rights):
+        raise WorkflowValidationError(
+            "Verify both data_rights_confirmed and publish_results_confirmed before non-dry-run execution."
+        )
+
+    fixed_period = _parse_bool(
+        common_val("fixed_period"), default=False, field="fixed_period"
+    )
+    research_start = _parse_optional_date(
+        common_val("research_start"), "research_start"
+    ) or date(2015, 1, 5)
+    research_end = _parse_optional_date(
+        common_val("research_end"), "research_end"
+    ) or date(2026, 4, 9)
+    oos_start = _parse_optional_date(common_val("oos_start"), "oos_start")
+    end = _parse_optional_date(common_val("end"), "end")
+
+    eff_start = (
+        oos_start
+        if oos_start is not None
+        else (research_start if fixed_period else date(2026, 4, 10))
+    )
+    selected_profiles = tuple(PROFILES) if profile == "all" else (profile,)
+    date_parser = _RaisingArgParser()
+    for prof_name in selected_profiles:
+        prof = PROFILES[prof_name]
+        prof_end = end if end is not None else prof.coverage_end
+        validate_profile_dates(
+            date_parser,
+            prof_name,
+            prof,
+            fixed_period=fixed_period,
+            research_start=research_start,
+            research_end=research_end,
+            start=eff_start,
+            end=prof_end,
+        )
+
+    initial_capital = _parse_float(
+        common_val("initial_capital"), default=100000.0, field="initial_capital"
+    )
+    monthly_contribution = _parse_float(
+        common_val("monthly_contribution"),
+        default=10000.0,
+        field="monthly_contribution",
+    )
+    assert initial_capital is not None and monthly_contribution is not None
+    if initial_capital <= 0.0:
+        raise WorkflowValidationError("initial_capital must be positive")
+    if monthly_contribution < 0.0:
+        raise WorkflowValidationError("monthly_contribution must be nonnegative")
+
+    contribution_day = _parse_int(
+        common_val("contribution_day"), default=1, field="contribution_day"
+    )
+    if not 1 <= contribution_day <= 28:
+        raise WorkflowValidationError("contribution_day must be in 1..28")
+
+    buy_fee_bps = _parse_float(
+        common_val("buy_fee_bps"), default=None, field="buy_fee_bps"
+    )
+    sell_fee_bps = _parse_float(
+        common_val("sell_fee_bps"), default=None, field="sell_fee_bps"
+    )
+    sell_tax_bps = _parse_float(
+        common_val("sell_tax_bps"), default=None, field="sell_tax_bps"
+    )
+    for fee_name, fee_val in (
+        ("buy_fee_bps", buy_fee_bps),
+        ("sell_fee_bps", sell_fee_bps),
+        ("sell_tax_bps", sell_tax_bps),
+    ):
+        if fee_val is not None and fee_val < 0.0:
+            raise WorkflowValidationError(f"{fee_name} must be nonnegative")
+
+    min_fee = _parse_float(common_val("min_fee"), default=0.0, field="min_fee")
+    slippage_bps = _parse_float(
+        common_val("slippage_bps"), default=0.0, field="slippage_bps"
+    )
+    assert min_fee is not None and slippage_bps is not None
+    if min_fee < 0.0 or slippage_bps < 0.0:
+        raise WorkflowValidationError("min_fee and slippage_bps must be nonnegative")
+
+    dividend_mode = _clean_str(common_val("dividend_mode")) or "cash"
+    if dividend_mode not in spec.dividend_choices:
+        raise WorkflowValidationError(
+            f"Unsupported dividend_mode {dividend_mode!r} for {study_id}; allowed: {list(spec.dividend_choices)}"
+        )
+
+    cal_raw = _clean_str(common_val("calendar_path"))
+    cal_sha_raw = _clean_str(common_val("calendar_sha256"))
+    if profile == "all" and (mode == "explicit_calendar" or cal_raw or cal_sha_raw):
+        raise WorkflowValidationError(
+            "Explicit calendar applies to a single profile and cannot be combined with profile='all'"
+        )
+    calendar_resolved: Path | None = None
+    calendar_sha: str | None = None
+    if mode == "explicit_calendar" or cal_raw or cal_sha_raw:
+        calendar_resolved, calendar_sha = _resolve_repo_calendar(
+            repo_root, cal_raw, cal_sha_raw
+        )
+
+    resolved_exec_id = _clean_str(execution_id or raw.get("execution_id"))
+    if not resolved_exec_id or not EXECUTION_ID_RE.fullmatch(resolved_exec_id):
+        raise WorkflowValidationError(
+            f"Invalid execution_id {resolved_exec_id!r}; must be safe single path component"
+        )
+
+    retention_days = _parse_int(
+        common_val("retention_days"), default=30, field="retention_days"
+    )
+    if not 1 <= retention_days <= 90:
+        raise WorkflowValidationError("retention_days must be between 1 and 90")
+
+    artifact_prefix = _clean_str(common_val("artifact_prefix")) or spec.artifact_prefix
+    if not ARTIFACT_PREFIX_RE.fullmatch(artifact_prefix):
+        raise WorkflowValidationError(f"Invalid artifact_prefix {artifact_prefix!r}")
+
+    validated_study_params = _validate_study_specific_params(spec, raw, study_params)
+
+    return ValidatedRequest(
+        study_id=study_id,
+        spec=spec,
+        profile=profile,
+        mode=mode,
+        data_rights_confirmed=data_rights,
+        publish_results_confirmed=publish_rights,
+        calendar=calendar_resolved,
+        calendar_rel=cal_raw or None,
+        calendar_sha256=calendar_sha,
+        fixed_period=fixed_period,
+        research_start=research_start,
+        research_end=research_end,
+        oos_start=oos_start,
+        end=end,
+        initial_capital=initial_capital,
+        monthly_contribution=monthly_contribution,
+        contribution_day=contribution_day,
+        buy_fee_bps=buy_fee_bps,
+        sell_fee_bps=sell_fee_bps,
+        sell_tax_bps=sell_tax_bps,
+        min_fee=min_fee,
+        slippage_bps=slippage_bps,
+        dividend_mode=dividend_mode,
+        study_params=validated_study_params,
+        execution_id=resolved_exec_id,
+        retention_days=retention_days,
+        artifact_prefix=artifact_prefix,
+    )
+
+
+def build_script_command(
+    req: ValidatedRequest, *, repo_root: Path
+) -> tuple[list[str], Path]:
+    """Build exact subprocess argv delegating execution to the target research Script."""
+    root_resolved = repo_root.resolve()
+    output_dir = root_resolved / "outputs" / "local" / req.spec.asset / req.execution_id
+    cmd: list[str] = [
+        "uv",
+        "run",
+        "--locked",
+        "python",
+        "-m",
+        req.spec.script_module,
+        "--repo-root",
+        str(root_resolved),
+        "--profile",
+        req.profile,
+        "--execution-id",
+        req.execution_id,
+        "--initial-capital",
+        str(req.initial_capital),
+        "--contribution-amount",
+        str(req.monthly_contribution),
+        "--contribution-day",
+        str(req.contribution_day),
+        "--min-fee",
+        str(req.min_fee),
+        "--slippage-bps",
+        str(req.slippage_bps),
+        "--dividend-mode",
+        req.dividend_mode,
+    ]
+    if req.fixed_period:
+        cmd.append("--fixed-period")
+    else:
+        cmd.extend(
+            [
+                "--research-start",
+                req.research_start.isoformat(),
+                "--research-end",
+                req.research_end.isoformat(),
+            ]
+        )
+    if req.oos_start is not None:
+        cmd.extend(["--start", req.oos_start.isoformat()])
+    if req.end is not None:
+        cmd.extend(["--end", req.end.isoformat()])
+    if req.buy_fee_bps is not None:
+        cmd.extend(["--buy-fee-bps", str(req.buy_fee_bps)])
+    if req.sell_fee_bps is not None:
+        cmd.extend(["--sell-fee-bps", str(req.sell_fee_bps)])
+    if req.sell_tax_bps is not None:
+        cmd.extend(["--sell-tax-bps", str(req.sell_tax_bps)])
+
+    sp = req.study_params
+    if req.study_id == "three_state_regime":
+        cmd.extend(
+            [
+                "--sma-windows",
+                str(sp["short_sma"]),
+                str(sp["long_sma"]),
+                "--buffer-pct",
+                str(sp["buffer_pct"]),
+            ]
+        )
+    elif req.study_id == "static_rebalancing":
+        cmd.extend(
+            [
+                "--allocations",
+                *sp["allocations"],
+                "--rebalance-frequencies",
+                *sp["rebalance_frequencies"],
+                "--rebalance-timing",
+                sp["rebalance_timing"],
+                "--rebalance-tolerance",
+                str(sp["rebalance_tolerance"]),
+            ]
+        )
+    elif req.study_id == "volatility_targeting":
+        cmd.extend(
+            [
+                "--target-volatilities",
+                *(str(v) for v in sp["target_volatilities"]),
+                "--lookback-windows",
+                *(str(w) for w in sp["lookback_windows"]),
+                "--rebalance-frequencies",
+                *sp["rebalance_frequencies"],
+                "--rebalance-timing",
+                sp["rebalance_timing"],
+                "--rebalance-tolerance",
+                str(sp["rebalance_tolerance"]),
+            ]
+        )
+        controls = set(sp["controls"])
+        if "static" not in controls:
+            cmd.append("--skip-static-controls")
+        if "us_10bps" not in controls:
+            cmd.append("--skip-us-cost-sensitivity")
+        if "three_state" not in controls:
+            cmd.append("--skip-three-state")
+        if "voo" not in controls:
+            cmd.append("--skip-voo")
+    elif req.study_id == "gradual_sma":
+        cmd.extend(
+            [
+                "--sma-pairs",
+                *sp["sma_pairs"],
+                "--bandwidths",
+                *(str(b) for b in sp["bandwidths"]),
+                "--policy-modes",
+                *sp["policy_modes"],
+                "--rebalance-frequencies",
+                *sp["rebalance_frequencies"],
+                "--rebalance-timing",
+                sp["rebalance_timing"],
+                "--rebalance-tolerance",
+                str(sp["rebalance_tolerance"]),
+            ]
+        )
+        controls = set(sp["controls"])
+        if "static" not in controls:
+            cmd.append("--skip-static-controls")
+        if "us_10bps" not in controls:
+            cmd.append("--skip-us-cost-sensitivity")
+        if "three_state" not in controls:
+            cmd.append("--skip-three-state")
+        if "vt" not in controls:
+            cmd.append("--skip-vt")
+        if "voo" not in controls:
+            cmd.append("--skip-voo")
+
+    if req.calendar is not None:
+        assert req.calendar_sha256 is not None
+        cmd.extend(
+            [
+                "--calendar",
+                str(req.calendar),
+                "--calendar-sha256",
+                req.calendar_sha256,
+            ]
+        )
+    else:
+        cmd.append("--exploratory-union")
+
+    if req.mode == "dry_run":
+        cmd.append("--dry-run")
+    else:
+        cmd.append("--data-rights-confirmed")
+    return cmd, output_dir
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(65536):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _read_json(path: Path) -> Any:
+    if not path.is_file():
+        raise OutputIntegrityError(f"Missing required JSON output: {path}")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise OutputIntegrityError(f"Invalid JSON output {path}: {exc}") from exc
+
+
+def _read_csv_rows(path: Path) -> list[dict[str, str]]:
+    if not path.is_file():
+        raise OutputIntegrityError(f"Missing required CSV output: {path}")
+    try:
+        with path.open("r", encoding="utf-8", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+    except (OSError, csv.Error) as exc:
+        raise OutputIntegrityError(f"Invalid CSV output {path}: {exc}") from exc
+    if not rows:
+        raise OutputIntegrityError(f"CSV output is empty: {path}")
+    return rows
+
+
+def _require_nonempty_csv(path: Path) -> None:
+    if not path.is_file() or path.stat().st_size == 0:
+        raise OutputIntegrityError(f"Missing or empty CSV artifact: {path}")
+
+
+def _selected_profiles(req: ValidatedRequest) -> tuple[str, ...]:
+    return tuple(PROFILES) if req.profile == "all" else (req.profile,)
+
+
+def _expected_cost_scenarios(req: ValidatedRequest) -> list[tuple[str, str]]:
+    selected = _selected_profiles(req)
+    controls = set(req.study_params.get("controls", ()))
+    scenarios = [("primary", prof) for prof in selected]
+    if "us_10bps" in controls:
+        scenarios.extend(
+            [("us_10bps", prof) for prof in selected if prof in ("spy_2x", "spy_3x")]
+        )
+    return scenarios
+
+
+def verify_study_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, Any]:
+    """Verify completeness, row consistency, and internal SHA-256 integrity of outputs."""
+    if not output_dir.is_dir():
+        raise OutputIntegrityError(f"Study output directory missing: {output_dir}")
+
+    subruns: dict[str, Any] = {}
+    if req.study_id == "three_state_regime":
+        run_doc = _read_json(output_dir / "run.json")
+        comp_doc = _read_json(output_dir / "comparison.json")
+        script_run = _read_json(output_dir / "script_run.json")
+        metrics_rows = _read_csv_rows(output_dir / "metrics.csv")
+        expected_strats = {
+            "base_buy_and_hold",
+            "static_75_25_buy_and_hold",
+            "static_50_50_buy_and_hold",
+            "static_25_75_buy_and_hold",
+            "leveraged_buy_and_hold",
+            "three_state_regime",
+        }
+        periods = comp_doc.get("periods", {})
+        if not periods:
+            raise OutputIntegrityError("comparison.json contains no evaluation periods")
+        for pname, block in periods.items():
+            if set(block.get("metrics", {})) != expected_strats:
+                raise OutputIntegrityError(
+                    f"Unexpected strategies in comparison.json period {pname}"
+                )
+        if len(metrics_rows) != len(expected_strats) * len(periods):
+            raise OutputIntegrityError(
+                f"metrics.csv row count {len(metrics_rows)} != {len(expected_strats) * len(periods)}"
+            )
+        for strat in sorted(expected_strats):
+            _require_nonempty_csv(output_dir / f"{strat}_equity.csv")
+            _require_nonempty_csv(output_dir / f"{strat}_trades.csv")
+        subruns[req.profile] = {
+            "parameter_hash": run_doc.get("parameter_hash"),
+            "selective_prediction_version": run_doc.get("selective_prediction_version"),
+            "periods": list(periods),
+            "script_profile": script_run.get("profile"),
+        }
+        row_count = len(metrics_rows)
+        comp_count = 0
+
+    elif req.study_id == "static_rebalancing":
+        summary_doc = _read_json(output_dir / "summary.json")
+        script_run = _read_json(output_dir / "script_run.json")
+        metrics_rows = _read_csv_rows(output_dir / "metrics.csv")
+        comp_rows = _read_csv_rows(output_dir / "comparisons.csv")
+        selected = _selected_profiles(req)
+        if summary_doc.get("total_profiles") != len(selected):
+            raise OutputIntegrityError("summary.json total_profiles mismatch")
+        if summary_doc.get("metric_rows") != len(metrics_rows):
+            raise OutputIntegrityError("summary.json metric_rows mismatch")
+        if summary_doc.get("comparison_rows") != len(comp_rows):
+            raise OutputIntegrityError("summary.json comparison_rows mismatch")
+        total_combos = 0
+        for prof in selected:
+            pdir = output_dir / "profiles" / prof
+            run_doc = _read_json(pdir / "run.json")
+            comp_doc = _read_json(pdir / "comparison.json")
+            matrix = comp_doc.get("matrix", {})
+            if not matrix:
+                raise OutputIntegrityError(
+                    f"Empty matrix in {pdir / 'comparison.json'}"
+                )
+            total_combos += len(matrix)
+            for strat in matrix:
+                _require_nonempty_csv(pdir / f"{strat}_equity.csv")
+                _require_nonempty_csv(pdir / f"{strat}_trades.csv")
+            subruns[prof] = {
+                "parameter_hash": run_doc.get("parameter_hash"),
+                "selective_prediction_version": run_doc.get(
+                    "selective_prediction_version"
+                ),
+                "combinations": len(matrix),
+            }
+        if summary_doc.get("total_combinations") != total_combos:
+            raise OutputIntegrityError(
+                f"summary.json total_combinations {summary_doc.get('total_combinations')} != {total_combos}"
+            )
+        if script_run.get("profiles") != list(selected):
+            raise OutputIntegrityError("script_run.json profile list mismatch")
+        row_count = len(metrics_rows)
+        comp_count = len(comp_rows)
+
+    elif req.study_id == "volatility_targeting":
+        summary_doc = _read_json(output_dir / "summary.json")
+        _read_json(output_dir / "pairing_diagnostics.json")
+        metrics_path = output_dir / "metrics.csv"
+        comp_path = output_dir / "comparisons.csv"
+        metrics_rows = _read_csv_rows(metrics_path)
+        comp_rows = _read_csv_rows(comp_path)
+        actual_metrics_sha = _sha256_file(metrics_path)
+        if summary_doc.get("metrics_csv_sha256") != actual_metrics_sha:
+            raise OutputIntegrityError(
+                "summary.json metrics_csv_sha256 does not match metrics.csv"
+            )
+        actual_comp_sha = _sha256_file(comp_path)
+        if summary_doc.get("comparisons_csv_sha256") != actual_comp_sha:
+            raise OutputIntegrityError(
+                "summary.json comparisons_csv_sha256 does not match comparisons.csv"
+            )
+        if summary_doc.get("row_count") != len(metrics_rows):
+            raise OutputIntegrityError("summary.json row_count mismatch")
+        if summary_doc.get("comparison_count") != len(comp_rows):
+            raise OutputIntegrityError("summary.json comparison_count mismatch")
+        controls = set(req.study_params["controls"])
+        scenarios = _expected_cost_scenarios(req)
+        for cost_scen, prof in scenarios:
+            base_out = output_dir / cost_scen / prof
+            vt_dir = base_out / "vt"
+            vt_run = _read_json(vt_dir / "run.json")
+            _read_json(vt_dir / "comparison.json")
+            _read_csv_rows(vt_dir / "metrics.csv")
+            eq_files = sorted((vt_dir / "equity").glob("*.csv"))
+            tr_files = sorted((vt_dir / "trades").glob("*.csv"))
+            if not eq_files or not tr_files:
+                raise OutputIntegrityError(f"Missing VT equity/trade CSVs in {vt_dir}")
+            for csv_path in eq_files + tr_files:
+                _require_nonempty_csv(csv_path)
+            if "static" in controls:
+                _read_json(base_out / "static" / "comparison.json")
+            if "three_state" in controls:
+                _read_json(base_out / "three_state" / "comparison.json")
+            subruns[f"{cost_scen}:{prof}"] = {
+                "parameter_hash": vt_run.get("parameter_hash"),
+                "selective_prediction_version": vt_run.get(
+                    "selective_prediction_version"
+                ),
+            }
+        if "voo" in controls and any(
+            p in ("spy_2x", "spy_3x") for p in _selected_profiles(req)
+        ):
+            _read_json(output_dir / "primary" / "voo" / "voo_metrics.json")
+            if "us_10bps" in controls:
+                _read_json(output_dir / "us_10bps" / "voo" / "voo_metrics.json")
+        row_count = len(metrics_rows)
+        comp_count = len(comp_rows)
+
+    else:  # gradual_sma
+        summary_doc = _read_json(output_dir / "summary.json")
+        pairing_path = output_dir / "pairing_diagnostics.json"
+        _read_json(pairing_path)
+        metrics_path = output_dir / "metrics.csv"
+        comp_path = output_dir / "comparisons.csv"
+        metrics_rows = _read_csv_rows(metrics_path)
+        comp_rows = _read_csv_rows(comp_path)
+        if summary_doc.get("metrics_csv_sha256") != _sha256_file(metrics_path):
+            raise OutputIntegrityError(
+                "summary.json metrics_csv_sha256 does not match metrics.csv"
+            )
+        if summary_doc.get("comparisons_csv_sha256") != _sha256_file(comp_path):
+            raise OutputIntegrityError(
+                "summary.json comparisons_csv_sha256 does not match comparisons.csv"
+            )
+        if summary_doc.get("pairing_diagnostics_json_sha256") != _sha256_file(
+            pairing_path
+        ):
+            raise OutputIntegrityError(
+                "summary.json pairing_diagnostics_json_sha256 does not match pairing_diagnostics.json"
+            )
+        if summary_doc.get("row_count") != len(metrics_rows):
+            raise OutputIntegrityError("summary.json row_count mismatch")
+        if summary_doc.get("comparison_count") != len(comp_rows):
+            raise OutputIntegrityError("summary.json comparison_count mismatch")
+        controls = set(req.study_params["controls"])
+        scenarios = _expected_cost_scenarios(req)
+        for cost_scen, prof in scenarios:
+            base_out = output_dir / cost_scen / prof
+            gsa_dir = base_out / "gsa"
+            gsa_run = _read_json(gsa_dir / "run.json")
+            _read_json(gsa_dir / "comparison.json")
+            _read_csv_rows(gsa_dir / "metrics.csv")
+            eq_files = sorted(gsa_dir.glob("*_equity.csv"))
+            tr_files = sorted(gsa_dir.glob("*_trades.csv"))
+            if not eq_files or not tr_files:
+                raise OutputIntegrityError(
+                    f"Missing GSA equity/trade CSVs in {gsa_dir}"
+                )
+            for csv_path in eq_files + tr_files:
+                _require_nonempty_csv(csv_path)
+            if "static" in controls:
+                _read_json(base_out / "static" / "comparison.json")
+            if "three_state" in controls:
+                _read_json(base_out / "three_state" / "comparison.json")
+            if "vt" in controls:
+                _read_json(base_out / "vt" / "comparison.json")
+            subruns[f"{cost_scen}:{prof}"] = {
+                "parameter_hash": gsa_run.get("parameter_hash"),
+                "selective_prediction_version": gsa_run.get(
+                    "selective_prediction_version"
+                ),
+            }
+        if "voo" in controls and any(
+            p in ("spy_2x", "spy_3x") for p in _selected_profiles(req)
+        ):
+            _read_json(output_dir / "primary" / "voo" / "voo_metrics.json")
+            if "us_10bps" in controls:
+                _read_json(output_dir / "us_10bps" / "voo" / "voo_metrics.json")
+        row_count = len(metrics_rows)
+        comp_count = len(comp_rows)
+
+    top_files: dict[str, dict[str, Any]] = {}
+    for name in (
+        "metrics.csv",
+        "comparisons.csv",
+        "comparison.json",
+        "pairing_diagnostics.json",
+        "summary.json",
+        "run.json",
+        "script_run.json",
+    ):
+        fpath = output_dir / name
+        if fpath.is_file():
+            top_files[name] = {
+                "sha256": _sha256_file(fpath),
+                "bytes": fpath.stat().st_size,
+            }
+    total_files = sum(1 for p in output_dir.rglob("*") if p.is_file())
+    return {
+        "study_id": req.study_id,
+        "row_count": row_count,
+        "comparison_count": comp_count,
+        "total_output_files": total_files,
+        "output_files": top_files,
+        "subruns": subruns,
+    }
+
+
+def _collect_snapshot_provenance(
+    req: ValidatedRequest, repo_root: Path
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    seen_manifests: set[Path] = set()
+    for prof_name in _selected_profiles(req):
+        specs = build_profile_snapshot_specs(
+            repo_root, PROFILES[prof_name], dataset=DATASET
+        )
+        for role in ("base", "leveraged"):
+            spec = specs[role]
+            manifest_path = Path(str(spec["manifest"]))
+            prices_path = Path(str(spec["prices"]))
+            if not manifest_path.is_file():
+                continue
+            key = manifest_path.resolve()
+            if key in seen_manifests:
+                continue
+            seen_manifests.add(key)
+            manifest_data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+            records.append(
+                {
+                    "dataset": DATASET,
+                    "snapshot_id": spec["snapshot"],
+                    "manifest_path": str(manifest_path.relative_to(repo_root)),
+                    "manifest_sha256": _sha256_file(manifest_path),
+                    "declared_sha256": manifest_data.get("sha256"),
+                    "member": spec["member"],
+                    "member_sha256": (
+                        _sha256_file(prices_path) if prices_path.is_file() else None
+                    ),
+                    "point_in_time": manifest_data.get("validation", {}).get(
+                        "point_in_time"
+                    ),
+                }
+            )
+    if req.spec.uses_voo and any(
+        p in ("spy_2x", "spy_3x") for p in _selected_profiles(req)
+    ):
+        voo_manifest = (
+            repo_root
+            / "datasets"
+            / DATASET
+            / "snapshots"
+            / "user-supplied-voo-20261208.yaml"
+        )
+        voo_prices = (
+            repo_root
+            / "datasets"
+            / DATASET
+            / "files"
+            / "user-supplied-voo-20261208"
+            / "etfs"
+            / "VOO.csv"
+        )
+        if voo_manifest.is_file() and voo_manifest.resolve() not in seen_manifests:
+            manifest_data = yaml.safe_load(voo_manifest.read_text(encoding="utf-8"))
+            records.append(
+                {
+                    "dataset": DATASET,
+                    "snapshot_id": "user-supplied-voo-20261208",
+                    "manifest_path": str(voo_manifest.relative_to(repo_root)),
+                    "manifest_sha256": _sha256_file(voo_manifest),
+                    "declared_sha256": manifest_data.get("sha256"),
+                    "member": "etfs/VOO.csv",
+                    "member_sha256": (
+                        _sha256_file(voo_prices) if voo_prices.is_file() else None
+                    ),
+                    "point_in_time": manifest_data.get("validation", {}).get(
+                        "point_in_time"
+                    ),
+                }
+            )
+    return records
+
+
+def _git_metadata(repo_root: Path) -> tuple[str | None, bool | None]:
+    if not (repo_root / ".git").exists():
+        return None, None
+    commit_proc = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    status_proc = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    commit = commit_proc.stdout.strip() if commit_proc.returncode == 0 else None
+    clean = (
+        not bool(status_proc.stdout.strip()) if status_proc.returncode == 0 else None
+    )
+    return commit, clean
+
+
+def write_workflow_manifest(
+    req: ValidatedRequest,
+    output_dir: Path,
+    verification: Mapping[str, Any],
+    *,
+    command: Sequence[str],
+    repo_root: Path,
+    env: Mapping[str, str] | None = None,
+) -> Path:
+    """Exclusively create workflow_manifest.json without mutating existing outputs."""
+    env_map = env if env is not None else os.environ
+    git_commit, worktree_clean = _git_metadata(repo_root)
+    script_rel = Path(*req.spec.script_module.split(".")).with_suffix(".py")
+    script_path = repo_root / script_rel
+    root_lock = repo_root / "uv.lock"
+    fw_lock = repo_root / "frameworks" / "selective-prediction" / "uv.lock"
+
+    run_id = env_map.get("GITHUB_RUN_ID")
+    run_attempt = env_map.get("GITHUB_RUN_ATTEMPT")
+    repo_slug = env_map.get("GITHUB_REPOSITORY")
+    server_url = env_map.get("GITHUB_SERVER_URL", "https://github.com")
+    run_url = (
+        f"{server_url}/{repo_slug}/actions/runs/{run_id}"
+        if repo_slug and run_id
+        else None
+    )
+
+    limitations = [
+        "Exploratory workflow execution; not a formal registered result index (RESULT-003).",
+        "Dataset snapshot point_in_time availability remains unverified.",
+        "Historical out_of_sample / oos partition is not an independent prospective holdout.",
+        "US primary 0 bps fee/tax defaults are scenario modeling assumptions (10 bps sensitivity evaluated where applicable).",
+    ]
+    if req.mode == "exploratory_union":
+        limitations.append(
+            "exploratory_union calendar cannot detect simultaneous missing sessions across all instruments."
+        )
+
+    manifest_payload = {
+        "schema_version": 1,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "study_id": req.study_id,
+        "asset": req.spec.asset,
+        "execution_id": req.execution_id,
+        "classification": "exploration",
+        "repository_commit": env_map.get("GITHUB_SHA") or git_commit,
+        "git_ref": env_map.get("GITHUB_REF"),
+        "worktree_clean_before_execution": worktree_clean,
+        "github_run_id": run_id,
+        "github_run_attempt": run_attempt,
+        "github_run_url": run_url,
+        "python_version": platform.python_version(),
+        "platform": platform.platform(),
+        "uv_lock_sha256": _sha256_file(root_lock) if root_lock.is_file() else None,
+        "framework_uv_lock_sha256": (
+            _sha256_file(fw_lock) if fw_lock.is_file() else None
+        ),
+        "script_sha256": _sha256_file(script_path) if script_path.is_file() else None,
+        "snapshots": _collect_snapshot_provenance(req, repo_root),
+        "inputs": {
+            "profile": req.profile,
+            "mode": req.mode,
+            "fixed_period": req.fixed_period,
+            "research_start": req.research_start.isoformat(),
+            "research_end": req.research_end.isoformat(),
+            "oos_start": req.oos_start.isoformat() if req.oos_start else None,
+            "end": req.end.isoformat() if req.end else None,
+            "initial_capital": req.initial_capital,
+            "monthly_contribution": req.monthly_contribution,
+            "contribution_day": req.contribution_day,
+            "buy_fee_bps": req.buy_fee_bps,
+            "sell_fee_bps": req.sell_fee_bps,
+            "sell_tax_bps": req.sell_tax_bps,
+            "min_fee": req.min_fee,
+            "slippage_bps": req.slippage_bps,
+            "dividend_mode": req.dividend_mode,
+            "calendar_path": req.calendar_rel,
+            "calendar_sha256": req.calendar_sha256,
+            "study_params": {
+                k: list(v) if isinstance(v, tuple) else v
+                for k, v in req.study_params.items()
+            },
+        },
+        "rights": {
+            "data_rights_confirmed": req.data_rights_confirmed,
+            "publish_results_confirmed": req.publish_results_confirmed,
+            "attestation": "operator_confirmed_not_independently_verified",
+        },
+        "artifact": {
+            "name": f"{req.artifact_prefix}-{req.execution_id}",
+            "retention_days": req.retention_days,
+        },
+        "command": list(command),
+        "subruns": verification["subruns"],
+        "row_count": verification["row_count"],
+        "comparison_count": verification["comparison_count"],
+        "total_output_files": verification["total_output_files"],
+        "output_files": verification["output_files"],
+        "limitations": limitations,
+    }
+    manifest_path = output_dir / "workflow_manifest.json"
+    with manifest_path.open("x", encoding="utf-8") as handle:
+        json.dump(manifest_payload, handle, indent=2, allow_nan=False)
+        handle.write("\n")
+    return manifest_path
+
+
+def _fmt(value: Any, fmt: str) -> str:
+    if value is None or value == "":
+        return "N/A"
+    return format(float(value), fmt)
+
+
+def _norm_period(period: str) -> str:
+    return "oos" if period in ("oos", "out_of_sample") else period
+
+
+def _period_label(period: str) -> str:
+    norm = _norm_period(period)
+    return {
+        "research": "Research",
+        "oos": "Out-of-sample (historical partition)",
+        "full": "Full period",
+    }.get(norm, period)
+
+
+def _render_three_state_summary(
+    req: ValidatedRequest,
+    output_dir: Path,
+    verification: Mapping[str, Any],
+    commit: str | None,
+) -> str:
+    run = _read_json(output_dir / "run.json")
+    rows = _read_csv_rows(output_dir / "metrics.csv")
+    comparison = _read_json(output_dir / "comparison.json")
+    script_run = _read_json(output_dir / "script_run.json")
+    currency = script_run["currency"]
+    fields = [
+        ("final_equity", f"Final equity ({currency})", ",.2f"),
+        ("total_invested_capital", f"Invested capital ({currency})", ",.2f"),
+        ("investment_pnl", f"Investment PnL ({currency})", ",.2f"),
+        ("twr", "TWR", ".2%"),
+        ("annualized_twr", "Annualized TWR", ".2%"),
+        ("xirr", "XIRR", ".2%"),
+        ("mdd", "MDD", ".2%"),
+        ("annualized_volatility", "Annualized volatility", ".2%"),
+        ("sharpe", "Sharpe", ".3f"),
+        ("calmar", "Calmar", ".3f"),
+        ("trade_count", "Trades", ",.0f"),
+        ("turnover", "Turnover (sum)", ",.3f"),
+        ("total_transaction_cost", f"Transaction costs ({currency})", ",.2f"),
+    ]
+    strategies = {
+        "base_buy_and_hold": f"{run['base_instrument']} 100/0",
+        "static_75_25_buy_and_hold": "75/25 B&H",
+        "static_50_50_buy_and_hold": "50/50 B&H",
+        "static_25_75_buy_and_hold": "25/75 B&H",
+        "leveraged_buy_and_hold": f"{run['leveraged_instrument']} 0/100",
+        "three_state_regime": "Three-state",
+    }
+    lines = [
+        "## Three-state regime study",
+        "",
+        "**Exploration only.** Not verified PIT, prior freeze, or exact reproduction.",
+        "",
+        f"- Execution ID: `{req.execution_id}`",
+        f"- Commit: `{commit or 'unknown'}`",
+        f"- Mode: `{req.mode}`",
+        f"- Profile: `{script_run['profile']}` ({currency})",
+        f"- Signal: {run['signal_instrument']}; allocation: {run['base_instrument']} / {run['leveraged_instrument']} / Cash",
+        f"- Costs (bps): buy {run['costs']['buy_fee_bps']}; sell {run['costs']['sell_fee_bps']}; sell tax {run['costs']['sell_tax_bps']}",
+        f"- SMA: {run['sma_windows']}; buffer: {run['buffer_pct']}",
+        f"- Initial capital: {run['initial_capital']}; contribution: {run['contribution_amount']}",
+        f"- Freeze status: {run['freeze_status']}",
+        "- Static percentages are base/leveraged initial funding and each contribution; independent sleeves, no rebalancing or cash transfers.",
+        "- Portfolio risk and return metrics are evaluated on aggregate daily equity, not averaged sleeve metrics.",
+        "",
+    ]
+    if req.mode == "exploratory_union":
+        lines += [
+            "**Calendar warning:** observed union does not prove complete market sessions.",
+            "",
+        ]
+    for period, block in comparison["periods"].items():
+        subset = [row for row in rows if row["period"] == period]
+        by_strategy = {row["strategy"]: row for row in subset}
+        window = block["window"]
+        lines += [
+            f"### {_period_label(period)} ({window['start']} to {window['end']})",
+            "",
+            "| Metric | " + " | ".join(strategies.values()) + " |",
+            "| --- | " + " | ".join(["---:"] * len(strategies)) + " |",
+        ]
+        for key, label, fmt in fields:
+            values = [_fmt(by_strategy[name].get(key), fmt) for name in strategies]
+            lines.append("| " + " | ".join([label, *values]) + " |")
+        lines.append("")
+    lines += [
+        "### Output Provenance",
+        "",
+        f"- Artifact retention: {req.retention_days} days (`{req.artifact_prefix}-{req.execution_id}`)",
+    ]
+    for fname, meta in verification["output_files"].items():
+        lines.append(f"- `{fname}` SHA-256: `{meta['sha256']}`")
+    lines += [
+        "",
+        "All metrics are from the Framework; only display rounding is applied. Download the artifact for complete unrounded metrics, equity, trades, and provenance.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _render_static_summary(
+    req: ValidatedRequest,
+    output_dir: Path,
+    verification: Mapping[str, Any],
+    commit: str | None,
+) -> str:
+    summary = _read_json(output_dir / "summary.json")
+    metric_rows = _read_csv_rows(output_dir / "metrics.csv")
+    comp_rows = _read_csv_rows(output_dir / "comparisons.csv")
+    comp_idx = {
+        (r["profile"], _norm_period(r["period"]), r["strategy"]): r for r in comp_rows
+    }
+
+    lines = [
+        f"## {req.spec.title}",
+        "",
+        "**Exploration only.** Not verified PIT, prior freeze, or formal registered result.",
+        "",
+        f"- Execution ID: `{req.execution_id}`",
+        f"- Commit: `{commit or 'unknown'}`",
+        f"- Mode: `{req.mode}` | Profile selection: `{req.profile}`",
+        f"- Total combinations: {summary['total_combinations']} across {summary['total_profiles']} profile(s)",
+        f"- Allocations: `{', '.join(req.study_params['allocations'])}`",
+        f"- Frequencies: `{', '.join(req.study_params['rebalance_frequencies'])}` | Timing: `{req.study_params['rebalance_timing']}`",
+        f"- Initial capital: {req.initial_capital} | Monthly contribution: {req.monthly_contribution} (day {req.contribution_day}) | Dividend: `{req.dividend_mode}`",
+        "",
+    ]
+    if req.mode == "exploratory_union":
+        lines += [
+            "**Calendar warning:** `exploratory_union` observed union cannot detect simultaneous missing market sessions; `spy_2x`/`spy_3x` assume 0 bps fees unless overridden.",
+            "",
+        ]
+
+    for prof in _selected_profiles(req):
+        prof_rows = [r for r in metric_rows if r["profile"] == prof]
+        currency = PROFILES[prof].currency
+        lines += [f"### Profile `{prof}` ({currency})", ""]
+        periods_seen = list(dict.fromkeys(_norm_period(r["period"]) for r in prof_rows))
+        for pname in periods_seen:
+            sub = [r for r in prof_rows if _norm_period(r["period"]) == pname]
+            ws = sub[0].get("window_start", "")
+            we = sub[0].get("window_end", "")
+            lines += [
+                f"#### {_period_label(pname)} ({ws} to {we})",
+                "",
+                "| Strategy | Alloc | Freq | Ann TWR | MDD | Sharpe | Calmar | XIRR | Final Equity | Trades | Costs | ΔTWR vs None | ΔMDD vs None |",
+                "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+            for r in sub:
+                c = comp_idx.get((prof, pname, r["strategy"]), {})
+                lines.append(
+                    "| "
+                    + " | ".join(
+                        [
+                            r["strategy"],
+                            r["allocation"],
+                            r["rebalance_frequency"],
+                            _fmt(r.get("annualized_twr"), ".2%"),
+                            _fmt(r.get("mdd"), ".2%"),
+                            _fmt(r.get("sharpe"), ".3f"),
+                            _fmt(r.get("calmar"), ".3f"),
+                            _fmt(r.get("xirr"), ".2%"),
+                            _fmt(r.get("final_equity"), ",.2f"),
+                            _fmt(r.get("trade_count"), ",.0f"),
+                            _fmt(r.get("total_transaction_cost"), ",.2f"),
+                            _fmt(c.get("excess_annualized_twr_vs_same_none"), "+.2%"),
+                            _fmt(c.get("delta_mdd_vs_same_none"), "+.2%"),
+                        ]
+                    )
+                    + " |"
+                )
+            lines.append("")
+
+    lines += ["### Output Provenance", ""]
+    lines.append(
+        f"- Artifact retention: {req.retention_days} days (`{req.artifact_prefix}-{req.execution_id}`)"
+    )
+    for fname, meta in verification["output_files"].items():
+        lines.append(f"- `{fname}` SHA-256: `{meta['sha256']}`")
+    lines += [
+        "",
+        "All metrics are taken directly from existing study outputs without recalculation. Download the artifact for full equity curves, trade logs, and run metadata.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _render_vt_summary(
+    req: ValidatedRequest,
+    output_dir: Path,
+    verification: Mapping[str, Any],
+    commit: str | None,
+) -> str:
+    summary = _read_json(output_dir / "summary.json")
+    metric_rows = _read_csv_rows(output_dir / "metrics.csv")
+    comp_rows = _read_csv_rows(output_dir / "comparisons.csv")
+    pairing = _read_json(output_dir / "pairing_diagnostics.json")
+
+    lines = [
+        f"## {req.spec.title}",
+        "",
+        "**Exploration only.** Post-hoc pairing diagnostics and historical OOS are not prospective validation.",
+        "",
+        f"- Execution ID: `{req.execution_id}`",
+        f"- Commit: `{commit or 'unknown'}`",
+        f"- Mode: `{req.mode}` | Profile selection: `{req.profile}`",
+        f"- Target volatilities: `{req.study_params['target_volatilities']}` | Lookbacks: `{req.study_params['lookback_windows']}` | Frequencies: `{req.study_params['rebalance_frequencies']}`",
+        f"- Controls enabled: `{', '.join(req.study_params['controls']) or 'none'}`",
+        f"- Metric rows: {summary['row_count']} | Comparison rows: {summary['comparison_count']} | Selective Prediction: `{summary.get('selective_prediction_version')}`",
+        "",
+    ]
+    if req.mode == "exploratory_union":
+        lines += [
+            "**Calendar & cost note:** `exploratory_union` observed union cannot detect simultaneous market-wide holidays; US primary assumes 0 bps costs alongside `us_10bps` sensitivity.",
+            "",
+        ]
+
+    for cost_scen, prof in _expected_cost_scenarios(req):
+        lines += [f"### `{cost_scen}` / `{prof}`", ""]
+        periods_seen = list(
+            dict.fromkeys(
+                _norm_period(r["period"])
+                for r in metric_rows
+                if r["profile"] == prof and r["cost_scenario"] == cost_scen
+            )
+        )
+        for pname in periods_seen:
+            vt_rows = [
+                r
+                for r in metric_rows
+                if r["profile"] == prof
+                and r["cost_scenario"] == cost_scen
+                and _norm_period(r["period"]) == pname
+                and r.get("kind") == "volatility_targeting"
+            ]
+            ref_rows = [
+                r
+                for r in metric_rows
+                if (
+                    (
+                        r["profile"] == prof
+                        and r["cost_scenario"] == cost_scen
+                        and r.get("kind") in ("baseline", "three_state_reference")
+                    )
+                    or (
+                        prof in ("spy_2x", "spy_3x")
+                        and r["profile"] == "us_voo"
+                        and r["cost_scenario"] == cost_scen
+                        and r.get("kind") == "voo_benchmark"
+                    )
+                )
+                and _norm_period(r["period"]) == pname
+            ]
+            static_refs = sorted(
+                [
+                    r
+                    for r in metric_rows
+                    if r["profile"] == prof
+                    and r["cost_scenario"] == cost_scen
+                    and _norm_period(r["period"]) == pname
+                    and r.get("kind") == "static_control"
+                ],
+                key=lambda r: (
+                    float(r["sharpe"]) if r.get("sharpe") not in (None, "") else -999.0
+                ),
+                reverse=True,
+            )[:2]
+            vt_sorted = sorted(
+                vt_rows,
+                key=lambda r: (
+                    float(r["sharpe"]) if r.get("sharpe") not in (None, "") else -999.0
+                ),
+                reverse=True,
+            )[:6]
+            display_rows = ref_rows + static_refs + vt_sorted
+            lines += [
+                f"#### {_period_label(pname)} (references + top {len(vt_sorted)} VT by Sharpe)",
+                "",
+                "| Strategy | Kind | Ann TWR | MDD | Sharpe | Calmar | XIRR | Final Equity | Actual Exp | Trades | Costs |",
+                "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+            for r in display_rows:
+                lines.append(
+                    "| "
+                    + " | ".join(
+                        [
+                            r["strategy"],
+                            r.get("kind", ""),
+                            _fmt(r.get("annualized_twr"), ".2%"),
+                            _fmt(r.get("mdd"), ".2%"),
+                            _fmt(r.get("sharpe"), ".3f"),
+                            _fmt(r.get("calmar"), ".3f"),
+                            _fmt(r.get("xirr"), ".2%"),
+                            _fmt(r.get("final_equity"), ",.2f"),
+                            (
+                                f"{float(r['mean_actual_nominal_exposure']):.3f}x"
+                                if r.get("mean_actual_nominal_exposure")
+                                not in (None, "")
+                                else "N/A"
+                            ),
+                            _fmt(r.get("trade_count"), ",.0f"),
+                            _fmt(r.get("total_transaction_cost"), ",.2f"),
+                        ]
+                    )
+                    + " |"
+                )
+            lines.append("")
+
+        diag = pairing.get(f"{cost_scen}:{prof}", {})
+        pairings_map = diag.get("pairings", {})
+        eq_exp_paired = sum(
+            1
+            for p in pairings_map.values()
+            if p.get("equal_exposure", {}).get("paired_within_tolerance")
+        )
+        eq_risk_paired = sum(
+            1
+            for p in pairings_map.values()
+            if p.get("equal_risk", {}).get("paired_within_tolerance")
+        )
+        voo_beats = sum(
+            1
+            for c in comp_rows
+            if c["profile"] == prof
+            and c["cost_scenario"] == cost_scen
+            and _norm_period(c["period"]) == "full"
+            and str(c.get("beats_voo_twr_and_mdd", "")).lower() == "true"
+        )
+        frontier = diag.get("pareto_frontier_vt_and_static", [])
+        lines += [
+            f"- {diag.get('note', 'Post-hoc diagnostic only; not a tradable ex-ante strategy.')}",
+            f"- Full-period equal-exposure paired (±0.10x): {eq_exp_paired}/{len(pairings_map)}",
+            f"- Full-period equal-risk paired (±1.5% vol): {eq_risk_paired}/{len(pairings_map)}",
+            f"- Beats VOO on both full-period TWR & |MDD|: {voo_beats}/{len(pairings_map)}"
+            if prof in ("spy_2x", "spy_3x") and "voo" in req.study_params["controls"]
+            else "- VOO comparison: N/A",
+            f"- Post-hoc Pareto frontier (VT + Static): `{', '.join(frontier) or 'none'}`",
+            "",
+        ]
+
+    lines += ["### Output Provenance", ""]
+    lines.append(
+        f"- Artifact retention: {req.retention_days} days (`{req.artifact_prefix}-{req.execution_id}`)"
+    )
+    for fname, meta in verification["output_files"].items():
+        lines.append(f"- `{fname}` SHA-256: `{meta['sha256']}`")
+    lines += [
+        "",
+        f"All metrics are read directly from `metrics.csv`, `comparisons.csv`, and `pairing_diagnostics.json` without recalculation. Download the artifact for the complete {summary['row_count']:,}-row matrix and all equity/trade CSVs.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _render_gsa_summary(
+    req: ValidatedRequest,
+    output_dir: Path,
+    verification: Mapping[str, Any],
+    commit: str | None,
+) -> str:
+    summary = _read_json(output_dir / "summary.json")
+    metric_rows = _read_csv_rows(output_dir / "metrics.csv")
+    comp_rows = _read_csv_rows(output_dir / "comparisons.csv")
+    pairing = _read_json(output_dir / "pairing_diagnostics.json")
+
+    lines = [
+        f"## {req.spec.title}",
+        "",
+        "**Exploration only.** Post-hoc pairing diagnostics and historical OOS are not prospective validation.",
+        "",
+        f"- Execution ID: `{req.execution_id}`",
+        f"- Commit: `{commit or 'unknown'}`",
+        f"- Mode: `{req.mode}` | Profile selection: `{req.profile}`",
+        f"- SMA pairs: `{req.study_params['sma_pairs']}` | Bandwidths: `{req.study_params['bandwidths']}` | Policies: `{req.study_params['policy_modes']}` | Frequencies: `{req.study_params['rebalance_frequencies']}`",
+        f"- Controls enabled: `{', '.join(req.study_params['controls']) or 'none'}`",
+        f"- Metric rows: {summary['row_count']} | Comparison rows: {summary['comparison_count']} | Selective Prediction: `{summary.get('selective_prediction_version')}`",
+        "",
+    ]
+    if req.mode == "exploratory_union":
+        lines += [
+            "**Calendar & cost note:** `exploratory_union` observed union cannot detect simultaneous market-wide holidays; US primary assumes 0 bps costs alongside `us_10bps` sensitivity.",
+            "",
+        ]
+
+    for cost_scen, prof in _expected_cost_scenarios(req):
+        lines += [f"### `{cost_scen}` / `{prof}`", ""]
+        periods_seen = list(
+            dict.fromkeys(
+                _norm_period(r["period"])
+                for r in metric_rows
+                if r["profile"] == prof and r["cost_scenario"] == cost_scen
+            )
+        )
+        for pname in periods_seen:
+            gsa_rows = [
+                r
+                for r in metric_rows
+                if r["profile"] == prof
+                and r["cost_scenario"] == cost_scen
+                and _norm_period(r["period"]) == pname
+                and r.get("kind") in ("sma_gradual", "sma_discrete")
+            ]
+            ref_rows = [
+                r
+                for r in metric_rows
+                if (
+                    (
+                        r["profile"] == prof
+                        and r["cost_scenario"] == cost_scen
+                        and r.get("kind")
+                        in ("baseline", "three_state_reference", "vt_reference")
+                    )
+                    or (
+                        prof in ("spy_2x", "spy_3x")
+                        and r["profile"] == "us_voo"
+                        and r["cost_scenario"] == cost_scen
+                        and r.get("kind") == "voo_benchmark"
+                    )
+                )
+                and _norm_period(r["period"]) == pname
+            ]
+            # Keep baseline/three_state + top 2 static + top 2 VT + top 6 SMA strategies
+            non_vt_refs = [r for r in ref_rows if r.get("kind") != "vt_reference"]
+            static_refs = sorted(
+                [
+                    r
+                    for r in metric_rows
+                    if r["profile"] == prof
+                    and r["cost_scenario"] == cost_scen
+                    and _norm_period(r["period"]) == pname
+                    and r.get("kind") == "static_control"
+                ],
+                key=lambda r: (
+                    float(r["sharpe"]) if r.get("sharpe") not in (None, "") else -999.0
+                ),
+                reverse=True,
+            )[:2]
+            vt_refs = sorted(
+                [r for r in ref_rows if r.get("kind") == "vt_reference"],
+                key=lambda r: (
+                    float(r["sharpe"]) if r.get("sharpe") not in (None, "") else -999.0
+                ),
+                reverse=True,
+            )[:2]
+            top_gsa = sorted(
+                gsa_rows,
+                key=lambda r: (
+                    float(r["sharpe"]) if r.get("sharpe") not in (None, "") else -999.0
+                ),
+                reverse=True,
+            )[:6]
+            display_rows = non_vt_refs + static_refs + vt_refs + top_gsa
+            lines += [
+                f"#### {_period_label(pname)} (references + top {len(top_gsa)} SMA paths by Sharpe)",
+                "",
+                "| Strategy | Kind | Ann TWR | MDD | Sharpe | Calmar | XIRR | Final Equity | Actual Exp | Trades | Costs |",
+                "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+            for r in display_rows:
+                lines.append(
+                    "| "
+                    + " | ".join(
+                        [
+                            r["strategy"],
+                            r.get("kind", ""),
+                            _fmt(r.get("annualized_twr"), ".2%"),
+                            _fmt(r.get("mdd"), ".2%"),
+                            _fmt(r.get("sharpe"), ".3f"),
+                            _fmt(r.get("calmar"), ".3f"),
+                            _fmt(r.get("xirr"), ".2%"),
+                            _fmt(r.get("final_equity"), ",.2f"),
+                            (
+                                f"{float(r['mean_actual_nominal_exposure']):.3f}x"
+                                if r.get("mean_actual_nominal_exposure")
+                                not in (None, "")
+                                else "N/A"
+                            ),
+                            _fmt(r.get("trade_count"), ",.0f"),
+                            _fmt(r.get("total_transaction_cost"), ",.2f"),
+                        ]
+                    )
+                    + " |"
+                )
+            lines.append("")
+
+        grad_full_comps = [
+            c
+            for c in comp_rows
+            if c["profile"] == prof
+            and c["cost_scenario"] == cost_scen
+            and _norm_period(c["period"]) == "full"
+            and c.get("kind") == "sma_gradual"
+        ]
+        twr_wins = sum(
+            1
+            for c in grad_full_comps
+            if c.get("excess_twr_vs_discrete") not in (None, "")
+            and float(c["excess_twr_vs_discrete"]) > 0
+        )
+        mdd_wins = sum(
+            1
+            for c in grad_full_comps
+            if c.get("mdd_diff_vs_discrete") not in (None, "")
+            and float(c["mdd_diff_vs_discrete"]) > 0
+        )
+        voo_beats = sum(
+            1
+            for c in grad_full_comps
+            if str(c.get("beats_voo_twr_and_mdd", "")).lower() == "true"
+        )
+        diag = pairing.get(f"{cost_scen}:{prof}", {})
+        pairings_map = diag.get("pairings", {})
+        eq_exp_paired = sum(
+            1
+            for p in pairings_map.values()
+            if p.get("equal_exposure", {}).get("paired_within_tolerance")
+        )
+        eq_risk_paired = sum(
+            1
+            for p in pairings_map.values()
+            if p.get("equal_risk", {}).get("paired_within_tolerance")
+        )
+        frontier = diag.get("pareto_frontier_gsa_and_static", [])
+        lines += [
+            f"- {diag.get('note', 'Post-hoc diagnostic only; not a tradable ex-ante strategy.')}",
+            f"- Gradual vs Matched Discrete (Full): TWR wins {twr_wins}/{len(grad_full_comps)}, MDD shallower {mdd_wins}/{len(grad_full_comps)}",
+            f"- Full-period equal-exposure paired (±0.10x): {eq_exp_paired}/{len(pairings_map)} | equal-risk (±1.5% vol): {eq_risk_paired}/{len(pairings_map)}",
+            f"- Beats VOO on both full-period TWR & |MDD|: {voo_beats}/{len(grad_full_comps)}"
+            if prof in ("spy_2x", "spy_3x") and "voo" in req.study_params["controls"]
+            else "- VOO comparison: N/A",
+            f"- Post-hoc Pareto frontier (GSA + Static): `{', '.join(frontier) or 'none'}`",
+            "",
+        ]
+
+    lines += ["### Output Provenance", ""]
+    lines.append(
+        f"- Artifact retention: {req.retention_days} days (`{req.artifact_prefix}-{req.execution_id}`)"
+    )
+    for fname, meta in verification["output_files"].items():
+        lines.append(f"- `{fname}` SHA-256: `{meta['sha256']}`")
+    lines += [
+        "",
+        f"All metrics are read directly from `metrics.csv`, `comparisons.csv`, and `pairing_diagnostics.json` without recalculation. Download the artifact for the complete {summary['row_count']:,}-row matrix and all equity/trade CSVs.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def render_study_summary(
+    req: ValidatedRequest,
+    output_dir: Path,
+    verification: Mapping[str, Any],
+    *,
+    manifest: Mapping[str, Any] | None = None,
+    repo_commit: str | None = None,
+) -> str:
+    """Render Markdown GitHub Actions summary strictly from verified study outputs."""
+    commit = repo_commit or (manifest.get("repository_commit") if manifest else None)
+    if req.study_id == "three_state_regime":
+        return _render_three_state_summary(req, output_dir, verification, commit)
+    if req.study_id == "static_rebalancing":
+        return _render_static_summary(req, output_dir, verification, commit)
+    if req.study_id == "volatility_targeting":
+        return _render_vt_summary(req, output_dir, verification, commit)
+    return _render_gsa_summary(req, output_dir, verification, commit)
+
+
+def render_dry_run_summary(req: ValidatedRequest, command: Sequence[str]) -> str:
+    """Render dry-run Markdown summary without market data or performance numbers."""
+    return "\n".join(
+        [
+            f"## Dry run — {req.spec.title}",
+            "",
+            "Command validated; no market data was processed and no performance results were generated.",
+            "",
+            f"- Execution ID: `{req.execution_id}`",
+            f"- Profile: `{req.profile}`",
+            f"- Resolved script command: `{shlex.join(command)}`",
+            "",
+        ]
+    )
+
+
+def render_failure_summary(
+    study_id: str, error_message: str, *, execution_id: str | None = None
+) -> str:
+    """Render a concise sanitized error summary without exposing secrets."""
+    safe_msg = re.sub(r"[\r\n]+", " ", error_message).strip()[:500]
+    title = (
+        STUDY_REGISTRY[study_id].title
+        if study_id in STUDY_REGISTRY
+        else study_id or "Research Workflow"
+    )
+    return "\n".join(
+        [
+            f"## Execution failed — {title}",
+            "",
+            f"- Execution ID: `{execution_id or 'unknown'}`",
+            f"- Error: `{safe_msg}`",
+            "",
+        ]
+    )
+
+
+def _append_text(path: Path | None, text: str) -> None:
+    if path is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(text)
+        if not text.endswith("\n"):
+            handle.write("\n")
+
+
+def _clean_subprocess_env(env: Mapping[str, str]) -> dict[str, str]:
+    cleaned = dict(env)
+    for key in (
+        "VIRTUAL_ENV",
+        "PYTHONHOME",
+        "UV_PROJECT_ENVIRONMENT",
+        "UV_WORKING_DIR",
+        "UV_PROJECT",
+    ):
+        cleaned.pop(key, None)
+    return cleaned
+
+
+def execute_workflow_request(
+    raw: Mapping[str, Any],
+    *,
+    repo_root: Path,
+    execution_id: str | None = None,
+    step_summary_path: Path | None = None,
+    github_output_path: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    runner: Callable[..., Any] = subprocess.run,
+) -> dict[str, Any]:
+    """Validate request, invoke Script, verify outputs, write manifest, and emit summary."""
+    env_map = env if env is not None else os.environ
+    study_id_raw = _clean_str(raw.get("study_id"))
+    exec_id_raw = _clean_str(execution_id or raw.get("execution_id"))
+    try:
+        req = validate_request(raw, repo_root=repo_root, execution_id=execution_id)
+        cmd, output_dir = build_script_command(req, repo_root=repo_root)
+        if req.mode == "dry_run":
+            runner(
+                cmd,
+                cwd=repo_root,
+                env=_clean_subprocess_env(env_map),
+                check=True,
+            )
+            _append_text(step_summary_path, render_dry_run_summary(req, cmd))
+            _append_text(
+                github_output_path,
+                "\n".join(
+                    [
+                        "executed=false",
+                        f"execution_id={req.execution_id}",
+                        "output_dir=",
+                        "artifact_name=",
+                    ]
+                ),
+            )
+            payload = {
+                "executed": False,
+                "mode": "dry_run",
+                "study_id": req.study_id,
+                "execution_id": req.execution_id,
+                "command": cmd,
+            }
+            print(json.dumps(payload, indent=2))
+            return payload
+
+        runner(
+            cmd,
+            cwd=repo_root,
+            env=_clean_subprocess_env(env_map),
+            check=True,
+        )
+        verification = verify_study_outputs(req, output_dir)
+        manifest_path = write_workflow_manifest(
+            req,
+            output_dir,
+            verification,
+            command=cmd,
+            repo_root=repo_root,
+            env=env_map,
+        )
+        manifest = _read_json(manifest_path)
+        summary_md = render_study_summary(
+            req, output_dir, verification, manifest=manifest
+        )
+        _append_text(step_summary_path, summary_md)
+        rel_output = str(output_dir.relative_to(repo_root.resolve()))
+        artifact_name = f"{req.artifact_prefix}-{req.execution_id}"
+        _append_text(
+            github_output_path,
+            "\n".join(
+                [
+                    "executed=true",
+                    f"execution_id={req.execution_id}",
+                    f"output_dir={rel_output}",
+                    f"artifact_name={artifact_name}",
+                ]
+            ),
+        )
+        payload = {
+            "executed": True,
+            "mode": req.mode,
+            "study_id": req.study_id,
+            "execution_id": req.execution_id,
+            "repository_commit": manifest.get("repository_commit"),
+            "output_dir": rel_output,
+            "artifact_name": artifact_name,
+            "row_count": verification["row_count"],
+            "comparison_count": verification["comparison_count"],
+            "total_output_files": verification["total_output_files"],
+            "output_files": verification["output_files"],
+            "manifest_sha256": _sha256_file(manifest_path),
+        }
+        print(json.dumps(payload, indent=2))
+        return payload
+    except (
+        WorkflowValidationError,
+        OutputIntegrityError,
+        OSError,
+        subprocess.CalledProcessError,
+    ) as exc:
+        _append_text(
+            step_summary_path,
+            render_failure_summary(
+                study_id_raw, str(exc), execution_id=exec_id_raw or None
+            ),
+        )
+        raise
+
+
+def _request_from_env(env: Mapping[str, str]) -> dict[str, Any]:
+    prefix = "REW_"
+    mapping: dict[str, Any] = {}
+    for key in (
+        "study_id",
+        "profile",
+        "mode",
+        "data_rights_confirmed",
+        "publish_results_confirmed",
+        "calendar_path",
+        "calendar_sha256",
+        "fixed_period",
+        "research_start",
+        "research_end",
+        "oos_start",
+        "end",
+        "initial_capital",
+        "monthly_contribution",
+        "contribution_day",
+        "buy_fee_bps",
+        "sell_fee_bps",
+        "sell_tax_bps",
+        "min_fee",
+        "slippage_bps",
+        "dividend_mode",
+        "study_params_json",
+        "retention_days",
+        "artifact_prefix",
+        "execution_id",
+    ):
+        env_key = f"{prefix}{key.upper()}"
+        if env_key in env:
+            mapping[key] = env[env_key]
+    if not mapping.get("execution_id"):
+        run_id = env.get("GITHUB_RUN_ID")
+        run_attempt = env.get("GITHUB_RUN_ATTEMPT")
+        if run_id and run_attempt:
+            mapping["execution_id"] = f"github-{run_id}-{run_attempt}"
+        else:
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            mapping["execution_id"] = f"local-{stamp}"
+    return mapping
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint for GitHub Actions reusable research workflow execution."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="subcommand", required=True)
+    run_parser = subparsers.add_parser("run", help="Execute from REW_* env vars")
+    run_parser.add_argument(
+        "--repo-root",
+        type=Path,
+        default=Path(os.environ.get("GITHUB_WORKSPACE") or Path.cwd()),
+    )
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.subcommand == "run":
+        raw = _request_from_env(os.environ)
+        step_summary = (
+            Path(os.environ["GITHUB_STEP_SUMMARY"])
+            if os.environ.get("GITHUB_STEP_SUMMARY")
+            else None
+        )
+        github_output = (
+            Path(os.environ["GITHUB_OUTPUT"])
+            if os.environ.get("GITHUB_OUTPUT")
+            else None
+        )
+        try:
+            execute_workflow_request(
+                raw,
+                repo_root=args.repo_root.resolve(),
+                step_summary_path=step_summary,
+                github_output_path=github_output,
+                env=os.environ,
+            )
+            return 0
+        except (
+            WorkflowValidationError,
+            OutputIntegrityError,
+            OSError,
+            subprocess.CalledProcessError,
+        ) as exc:
+            print(f"::error::{exc}", file=sys.stderr)
+            return 1
+    return 1  # pragma: no cover
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

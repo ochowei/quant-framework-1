@@ -45,3 +45,14 @@ Add assets as actual research needs arise. The Treasury reproduction is a descri
 The eight repo-local Skills live in .agents/skills/: manage-framework, manage-dataset, manage-lib, manage-script, audit-repo, manage-implementation-plan, manage-spec and run-experiment. Use the [agent entry point](AGENTS.md) for task routing. The complete manage-implementation-plan Skill remains the authoritative plan-document standard. The [contract index](docs/asset-contract.md) links the Specs and historical sources. Formal changes use a branch and PR; no automatic merge. Read-only audits need no PR. Use the locked checker and applicable tests described by audit-repo; manual checks of licensing, provenance, private information and research correctness remain necessary.
 
 For history-sensitive changes, use `uv run --locked python tools/check_repo.py --base <exact-base-commit>`. CI runs static structure/security checks, pinned result and Snapshot integrity checks, Change Audit, and static dependency checks. A missing base is not a verified Change Audit. Review actual data evidence and dynamic dependencies separately. See [verification](specs/repository/verification.md).
+
+## Manual research workflows
+
+Four manual `workflow_dispatch` workflows execute registered quantitative research Scripts via the shared `workflow_call` workflow [`.github/workflows/reusable-research-study.yml`](.github/workflows/reusable-research-study.yml) and [`tools/research_workflow.py`](tools/research_workflow.py) under [the research execution workflow contract](specs/repository/research-execution-workflow.md) (`REW-001`–`REW-006`):
+
+- `three-state-regime-study.yml` (`scripts.three_state_regime_reproduction`)
+- `static-rebalancing-study.yml` (`scripts.static_rebalancing_study`)
+- `volatility-targeting-study.yml` (`scripts.volatility_targeting_study`)
+- `gradual-sma-study.yml` (`scripts.gradual_sma_study`)
+
+Defaults run in `dry_run` without processing market data; real execution requires confirming both `data_rights_confirmed` and `publish_results_confirmed`. Summary tables and 30-day Artifacts hold exploratory results under `outputs/local/<asset>/<execution-id>/` and do not replace formal preservation in `outputs/index/`. To onboard a future research Script, register it in [`tools/research_workflow.py`](tools/research_workflow.py), add a thin `workflow_dispatch` caller workflow delegating to `.github/workflows/reusable-research-study.yml`, and add corresponding tests.
