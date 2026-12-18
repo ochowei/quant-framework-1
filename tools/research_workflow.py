@@ -1210,7 +1210,7 @@ def _collect_snapshot_provenance(
     req: ValidatedRequest, repo_root: Path
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
-    seen_manifests: set[Path] = set()
+    seen_members: set[tuple[Path, str]] = set()
     for prof_name in _selected_profiles(req):
         specs = build_profile_snapshot_specs(
             repo_root, PROFILES[prof_name], dataset=DATASET
@@ -1221,10 +1221,11 @@ def _collect_snapshot_provenance(
             prices_path = Path(str(spec["prices"]))
             if not manifest_path.is_file():
                 continue
-            key = manifest_path.resolve()
-            if key in seen_manifests:
+            member_name = str(spec["member"])
+            key = (manifest_path.resolve(), member_name)
+            if key in seen_members:
                 continue
-            seen_manifests.add(key)
+            seen_members.add(key)
             manifest_data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
             records.append(
                 {
@@ -1233,7 +1234,7 @@ def _collect_snapshot_provenance(
                     "manifest_path": str(manifest_path.relative_to(repo_root)),
                     "manifest_sha256": _sha256_file(manifest_path),
                     "declared_sha256": manifest_data.get("sha256"),
-                    "member": spec["member"],
+                    "member": member_name,
                     "member_sha256": (
                         _sha256_file(prices_path) if prices_path.is_file() else None
                     ),
@@ -1242,8 +1243,10 @@ def _collect_snapshot_provenance(
                     ),
                 }
             )
-    if req.spec.uses_voo and any(
-        p in ("spy_2x", "spy_3x") for p in _selected_profiles(req)
+    if (
+        req.spec.uses_voo
+        and "voo" in req.study_params.get("controls", ())
+        and any(p in ("spy_2x", "spy_3x") for p in _selected_profiles(req))
     ):
         voo_manifest = (
             repo_root
@@ -1261,7 +1264,9 @@ def _collect_snapshot_provenance(
             / "etfs"
             / "VOO.csv"
         )
-        if voo_manifest.is_file() and voo_manifest.resolve() not in seen_manifests:
+        voo_key = (voo_manifest.resolve(), "etfs/VOO.csv")
+        if voo_manifest.is_file() and voo_key not in seen_members:
+            seen_members.add(voo_key)
             manifest_data = yaml.safe_load(voo_manifest.read_text(encoding="utf-8"))
             records.append(
                 {
