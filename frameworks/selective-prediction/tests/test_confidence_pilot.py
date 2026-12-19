@@ -397,7 +397,9 @@ def then_run_json_discloses(bdd_state):
 def test_multi_quantile_matches_legacy_confidence_exact():
     fn = _import_confidence_multi_quantile()
     prices = _make_synthetic_prices("2016-01-01", "2020-06-30", seed=17)
-    legacy = confidence(prices, "SPY", "2020-01-02", "2020-06-30", seed=42, quantile=0.9)
+    legacy = confidence(
+        prices, "SPY", "2020-01-02", "2020-06-30", seed=42, quantile=0.9
+    )
     multi, _ = fn(
         prices,
         "SPY",

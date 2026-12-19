@@ -79,3 +79,12 @@ gradual_sma_study.py:
     locator: https://investor.vanguard.com/investment-products/etfs/profile/voo
     type: documentation
     relation: data-source-documentation
+confidence_pilot_study.py:
+  - title: Yahoo Finance SPY historical data
+    locator: https://finance.yahoo.com/quote/SPY/history/
+    type: documentation
+    relation: data-source-documentation
+  - title: Confidence-Based Selection
+    locator: https://doi.org/10.1007/978-3-030-37838-7_9
+    type: paper
+    relation: method-reference

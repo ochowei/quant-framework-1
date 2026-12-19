@@ -1628,7 +1628,7 @@ def test_confidence_pilot_workflow_registration_and_dry_run():
         execution_id="cp-dry-1",
         repo_root=ROOT,
     )
-    cmd = mod.build_script_command(req, repo_root=ROOT)
+    cmd, _ = mod.build_script_command(req, repo_root=ROOT)
     assert "scripts.confidence_pilot_study" in cmd
     assert "--output" in cmd
 
