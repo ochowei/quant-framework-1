@@ -518,3 +518,30 @@ def test_classification_metrics_balanced_accuracy_mcc_and_aurc():
     assert np.isclose(m["selective_risk"], 0.0)
     assert np.isclose(m["coverage"], 0.5)
     assert m["aurc"] is not None
+
+
+@pytest.mark.requirement("SP-066")
+def test_confidence_pilot_cli_requires_inputs(tmp_path):
+    from selective_prediction.cli import parser
+
+    cli = parser()
+    args = cli.parse_args(
+        [
+            "confidence-pilot",
+            "--prices",
+            str(tmp_path / "SPY.csv"),
+            "--manifest",
+            str(tmp_path / "manifest.yaml"),
+            "--instrument",
+            "SPY",
+            "--output",
+            str(tmp_path / "out"),
+        ]
+    )
+    assert args.method == "confidence-pilot"
+    assert args.price_column == "Close"
+    assert args.random_control_draws == 1000
+    assert args.random_control_seed == 20261219
+    assert args.bootstrap_resamples == 5000
+    assert args.bootstrap_seed == 20261220
+    assert args.primary_block_length == 20
