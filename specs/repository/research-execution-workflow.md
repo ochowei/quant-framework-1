@@ -24,7 +24,7 @@ Non-`dry_run` execution MUST reject any run unless both `data_rights_confirmed` 
 
 ### REW-003 — Study delegation without metric or strategy duplication
 
-The unified execution mechanism MUST assign a unique execution ID (`github-<run_id>-<run_attempt>` in Actions), delegate exclusively to existing registered research Scripts (`scripts.three_state_regime_reproduction`, `scripts.static_rebalancing_study`, `scripts.volatility_targeting_study`, `scripts.gradual_sma_study`, and future onboarded Scripts) whose defaults reproduce each study's original research matrix, and MUST NOT reimplement trading strategies, corporate-action handling, or portfolio performance metrics.
+The unified execution mechanism MUST assign a unique execution ID (`github-<run_id>-<run_attempt>` in Actions), delegate exclusively to existing registered research Scripts (`scripts.three_state_regime_reproduction`, `scripts.static_rebalancing_study`, `scripts.volatility_targeting_study`, `scripts.gradual_sma_study`, `scripts.confidence_pilot_study`, and future onboarded Scripts) whose defaults reproduce each study's original research matrix, and MUST NOT reimplement trading strategies, corporate-action handling, or portfolio performance metrics.
 
 ### REW-004 — Output integrity verification and unified provenance
 
@@ -40,7 +40,7 @@ Non-`dry_run` executions MUST upload only the isolated `outputs/local/<asset>/<e
 
 ## Acceptance Criteria
 
-- REW-001: Method: pytest — Verify the seven-workflow topology, `workflow_call`-only reusable trigger, `workflow_dispatch` entry points, minimal permissions, locked CPython 3.13.5 setup, no `${{ inputs.* }}` interpolation in `run:` scripts, and `Three-State Regime Study` input compatibility.
+- REW-001: Method: pytest — Verify the eight-workflow topology, `workflow_call`-only reusable trigger, `workflow_dispatch` entry points, minimal permissions, locked CPython 3.13.5 setup, no `${{ inputs.* }}` interpolation in `run:` scripts, and `Three-State Regime Study` input compatibility.
 - REW-002: Method: gherkin — Reject unauthorized non-dry-run executions, isolate dry-run execution without outputs or market-data processing, and reject out-of-repository calendars or invalid study parameters.
 - REW-002: Method: pytest — Exercise per-study input allowlists, numeric/date/calendar bounds, path traversal and symlink rejection, SHA-256 verification, and `shell=False` command vector construction.
 - REW-003: Method: pytest — Verify delegation to registered research Scripts with unique execution IDs, default matrix configurations, control skip-flag mapping, and absence of duplicate metric or strategy implementations.

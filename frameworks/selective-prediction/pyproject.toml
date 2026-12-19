@@ -98,4 +98,6 @@ markers = [
   "SP-062: volatility targeting study runner and CLI execution",
   "SP-063: causal SMA trend signal and gradual or discrete allocation strategy",
   "SP-064: gradual SMA allocation study runner and CLI execution",
+  "SP-065: confidence pilot shared stream, controls and statistical evaluation",
+  "SP-066: confidence pilot study runner and CLI execution",
 ]
