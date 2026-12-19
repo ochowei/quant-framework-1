@@ -57,6 +57,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bootstrap-resamples", type=int, default=5000)
     parser.add_argument("--bootstrap-seed", type=int, default=20261220)
     parser.add_argument("--primary-block-length", type=int, default=20)
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print resolved framework command without reading market data or writing outputs",
+    )
     return parser
 
 
@@ -69,7 +74,6 @@ def main(argv: list[str] | None = None) -> int:
     prices_path = (repo_root / args.prices).resolve()
     manifest_path = (repo_root / args.manifest).resolve()
     output_dir = args.output.resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
 
     cmd = [
         "uv",
@@ -112,6 +116,19 @@ def main(argv: list[str] | None = None) -> int:
         "--output",
         str(output_dir),
     ]
+    if args.dry_run:
+        print(
+            json.dumps(
+                {
+                    "dry_run": True,
+                    "asset": ASSET,
+                    "command": cmd,
+                },
+                indent=2,
+            )
+        )
+        return 0
+    output_dir.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(cmd, cwd=repo_root, check=False)
     if result.returncode != 0:
         return result.returncode

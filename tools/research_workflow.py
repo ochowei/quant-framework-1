@@ -877,6 +877,8 @@ def build_script_command(
             "--bootstrap-resamples",
             str(sp["bootstrap_resamples"]),
         ]
+        if req.mode == "dry_run":
+            cmd.append("--dry-run")
         return cmd, output_dir
     cmd: list[str] = [
         "uv",
