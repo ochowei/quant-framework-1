@@ -1035,6 +1035,7 @@ def test_workflow_topology_permissions_and_three_state_compatibility():
         "static-rebalancing-study.yml",
         "volatility-targeting-study.yml",
         "gradual-sma-study.yml",
+        "confidence-pilot-study.yml",
     }
     actual_files = {p.name for p in workflows_dir.glob("*.yml")}
     assert actual_files == expected_files
@@ -1066,6 +1067,7 @@ def test_workflow_topology_permissions_and_three_state_compatibility():
         "static-rebalancing-study.yml",
         "volatility-targeting-study.yml",
         "gradual-sma-study.yml",
+        "confidence-pilot-study.yml",
     )
     for fname in study_callers:
         wf = _load_workflow_yaml(fname)
@@ -1587,6 +1589,58 @@ def test_artifact_upload_policy_and_formal_result_isolation():
         "static-rebalancing-study.yml",
         "volatility-targeting-study.yml",
         "gradual-sma-study.yml",
+        "confidence-pilot-study.yml",
     ):
         wf = _load_workflow_yaml(fname)
         assert wf["permissions"] == {"contents": "read"}
+
+
+@pytest.mark.requirement("REW-001", "REW-002", "REW-003", "REW-004", "REW-005")
+def test_confidence_pilot_workflow_registration_and_dry_run():
+    mod = _require_workflow_tool()
+    assert "confidence_pilot" in mod.STUDY_REGISTRY
+    spec = mod.STUDY_REGISTRY["confidence_pilot"]
+    assert spec.script_module == "scripts.confidence_pilot_study"
+    assert spec.asset == "confidence_pilot_study"
+    assert spec.artifact_prefix == "confidence-pilot"
+    assert spec.uses_voo is False
+
+    wf = _load_workflow_yaml("confidence-pilot-study.yml")
+    assert wf["name"] == "Research 04 — Selective Prediction Confidence Pilot"
+    assert wf["on"]["workflow_dispatch"]["inputs"]["mode"]["default"] == "dry_run"
+    assert (
+        wf["on"]["workflow_dispatch"]["inputs"]["data_rights_confirmed"]["default"]
+        == "false"
+    )
+    assert (
+        wf["on"]["workflow_dispatch"]["inputs"]["publish_results_confirmed"]["default"]
+        == "false"
+    )
+
+    req = mod.validate_request(
+        {
+            "study_id": "confidence_pilot",
+            "profile": "spy",
+            "mode": "dry_run",
+            "data_rights_confirmed": False,
+            "publish_results_confirmed": False,
+        },
+        execution_id="cp-dry-1",
+        repo_root=ROOT,
+    )
+    cmd = mod.build_script_command(req, repo_root=ROOT)
+    assert "scripts.confidence_pilot_study" in cmd
+    assert "--output" in cmd
+
+    with pytest.raises(mod.WorkflowValidationError):
+        mod.validate_request(
+            {
+                "study_id": "confidence_pilot",
+                "profile": "spy",
+                "mode": "exploratory_union",
+                "data_rights_confirmed": False,
+                "publish_results_confirmed": False,
+            },
+            execution_id="cp-denied-1",
+            repo_root=ROOT,
+        )
