@@ -1,0 +1,68 @@
+name: Research 04 — Selective Prediction Confidence Pilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode (dry_run by default; exploratory_union requires rights confirmations)"
+        type: choice
+        options:
+          - dry_run
+          - exploratory_union
+        default: dry_run
+      data_rights_confirmed:
+        description: "I have verified rights to execute using the selected data"
+        type: boolean
+        default: false
+      publish_results_confirmed:
+        description: "I have verified rights to share results and logs on this public repository"
+        type: boolean
+        default: false
+      research_start:
+        description: "Research window start (YYYY-MM-DD; blank = 2015-01-01)"
+        type: string
+        required: false
+      research_end:
+        description: "Research window end (YYYY-MM-DD; blank = 2019-12-31)"
+        type: string
+        required: false
+      oos_start:
+        description: "Historical OOS start (YYYY-MM-DD; blank = 2020-01-01)"
+        type: string
+        required: false
+      end:
+        description: "Evaluation end (YYYY-MM-DD; blank = 2026-12-07)"
+        type: string
+        required: false
+      seed:
+        description: "Model random seed"
+        type: string
+        default: "42"
+      random_control_draws:
+        description: "Without-replacement random control draws"
+        type: string
+        default: "1000"
+      bootstrap_resamples:
+        description: "Circular moving-block bootstrap resamples"
+        type: string
+        default: "5000"
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    uses: ./.github/workflows/reusable-research-study.yml
+    with:
+      study_id: confidence_pilot
+      profile: spy
+      mode: ${{ inputs.mode }}
+      data_rights_confirmed: ${{ inputs.data_rights_confirmed }}
+      publish_results_confirmed: ${{ inputs.publish_results_confirmed }}
+      research_start: ${{ inputs.research_start }}
+      research_end: ${{ inputs.research_end }}
+      oos_start: ${{ inputs.oos_start }}
+      end: ${{ inputs.end }}
+      study_params_json: ${{ toJSON(inputs) }}
+      retention_days: 30
+      artifact_prefix: confidence-pilot

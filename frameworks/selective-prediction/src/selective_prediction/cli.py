@@ -33,6 +33,7 @@ def parser():
             "periodic-rebalance",
             "volatility-targeting",
             "gradual-sma",
+            "confidence-pilot",
         ],
     )
     cli.add_argument("--prices", type=Path)
@@ -140,6 +141,11 @@ def parser():
     )
     cli.add_argument("--device", default="cpu")
     cli.add_argument("--seed", type=int)
+    cli.add_argument("--random-control-draws", type=int, default=1000)
+    cli.add_argument("--random-control-seed", type=int, default=20261219)
+    cli.add_argument("--bootstrap-resamples", type=int, default=5000)
+    cli.add_argument("--bootstrap-seed", type=int, default=20261220)
+    cli.add_argument("--primary-block-length", type=int, default=20)
     cli.add_argument("--quantile", type=float, default=0.9)
     cli.add_argument("--iterations", type=int, default=500)
     cli.add_argument("--ensembles", type=int, default=100)
@@ -281,6 +287,35 @@ def main():
 
         try:
             summary = run_from_cli_args(args, command=sys.argv)
+        except (KeyError, TypeError, ValueError, OSError, OverflowError) as error:
+            cli.error(str(error))
+        print(json.dumps(summary, indent=2, allow_nan=False))
+        return
+    if args.method == "confidence-pilot":
+        for req_name in ("prices", "manifest", "instrument"):
+            if getattr(args, req_name) is None:
+                cli.error(f"--{req_name} is required for confidence-pilot")
+        from .confidence_pilot import run_confidence_pilot_study
+
+        try:
+            summary = run_confidence_pilot_study(
+                prices_path=args.prices,
+                manifest_path=args.manifest,
+                member=args.member,
+                instrument=args.instrument,
+                price_column=args.price_column,
+                research_start=str(args.research_start or "2015-01-01"),
+                research_end=str(args.research_end or "2019-12-31"),
+                oos_start=str(args.start or "2020-01-01"),
+                end=str(args.end or "2026-12-07"),
+                seed=int(args.seed if args.seed is not None else 42),
+                random_control_draws=int(args.random_control_draws),
+                random_control_seed=int(args.random_control_seed),
+                bootstrap_resamples=int(args.bootstrap_resamples),
+                bootstrap_seed=int(args.bootstrap_seed),
+                primary_block_length=int(args.primary_block_length),
+                output_dir=args.output,
+            )
         except (KeyError, TypeError, ValueError, OSError, OverflowError) as error:
             cli.error(str(error))
         print(json.dumps(summary, indent=2, allow_nan=False))
