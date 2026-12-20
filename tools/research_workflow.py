@@ -173,6 +173,23 @@ STUDY_REGISTRY: dict[str, StudySpec] = {
         ),
         uses_voo=True,
     ),
+    "confidence_pilot": StudySpec(
+        study_id="confidence_pilot",
+        title="Research 04 — Selective Prediction Confidence Pilot",
+        script_module="scripts.confidence_pilot_study",
+        asset="confidence_pilot_study",
+        artifact_prefix="confidence-pilot",
+        allowed_profiles=("spy",),
+        dividend_choices=("none", "cash"),
+        allowed_param_keys=frozenset(
+            {
+                "seed",
+                "random_control_draws",
+                "bootstrap_resamples",
+            }
+        ),
+        uses_voo=False,
+    ),
 }
 
 
@@ -559,6 +576,31 @@ def _validate_study_specific_params(
     }
 
 
+def _validate_confidence_pilot_params(
+    get_param: Callable[[str], Any],
+) -> dict[str, Any]:
+    seed = _parse_int(get_param("seed"), default=42, field="seed")
+    draws = _parse_int(
+        get_param("random_control_draws"),
+        default=1000,
+        field="random_control_draws",
+    )
+    resamples = _parse_int(
+        get_param("bootstrap_resamples"),
+        default=5000,
+        field="bootstrap_resamples",
+    )
+    if draws < 1 or draws > 20000:
+        raise WorkflowValidationError("random_control_draws must be in [1, 20000]")
+    if resamples < 1 or resamples > 50000:
+        raise WorkflowValidationError("bootstrap_resamples must be in [1, 50000]")
+    return {
+        "seed": seed,
+        "random_control_draws": draws,
+        "bootstrap_resamples": resamples,
+    }
+
+
 def validate_request(
     raw: Mapping[str, Any],
     *,
@@ -633,35 +675,51 @@ def validate_request(
     fixed_period = _parse_bool(
         common_val("fixed_period"), default=False, field="fixed_period"
     )
-    research_start = _parse_optional_date(
-        common_val("research_start"), "research_start"
-    ) or date(2015, 1, 5)
-    research_end = _parse_optional_date(
-        common_val("research_end"), "research_end"
-    ) or date(2026, 4, 9)
-    oos_start = _parse_optional_date(common_val("oos_start"), "oos_start")
-    end = _parse_optional_date(common_val("end"), "end")
-
-    eff_start = (
-        oos_start
-        if oos_start is not None
-        else (research_start if fixed_period else date(2026, 4, 10))
-    )
-    selected_profiles = tuple(PROFILES) if profile == "all" else (profile,)
-    date_parser = _RaisingArgParser()
-    for prof_name in selected_profiles:
-        prof = PROFILES[prof_name]
-        prof_end = end if end is not None else prof.coverage_end
-        validate_profile_dates(
-            date_parser,
-            prof_name,
-            prof,
-            fixed_period=fixed_period,
-            research_start=research_start,
-            research_end=research_end,
-            start=eff_start,
-            end=prof_end,
+    if study_id == "confidence_pilot":
+        research_start = _parse_optional_date(
+            common_val("research_start"), "research_start"
+        ) or date(2015, 1, 1)
+        research_end = _parse_optional_date(
+            common_val("research_end"), "research_end"
+        ) or date(2019, 12, 31)
+        oos_start = _parse_optional_date(common_val("oos_start"), "oos_start") or date(
+            2020, 1, 1
         )
+        end = _parse_optional_date(common_val("end"), "end") or date(2026, 12, 7)
+        if not (research_start <= research_end < oos_start <= end):
+            raise WorkflowValidationError(
+                "confidence_pilot dates must satisfy research_start <= research_end < oos_start <= end"
+            )
+    else:
+        research_start = _parse_optional_date(
+            common_val("research_start"), "research_start"
+        ) or date(2015, 1, 5)
+        research_end = _parse_optional_date(
+            common_val("research_end"), "research_end"
+        ) or date(2026, 4, 9)
+        oos_start = _parse_optional_date(common_val("oos_start"), "oos_start")
+        end = _parse_optional_date(common_val("end"), "end")
+
+        eff_start = (
+            oos_start
+            if oos_start is not None
+            else (research_start if fixed_period else date(2026, 4, 10))
+        )
+        selected_profiles = tuple(PROFILES) if profile == "all" else (profile,)
+        date_parser = _RaisingArgParser()
+        for prof_name in selected_profiles:
+            prof = PROFILES[prof_name]
+            prof_end = end if end is not None else prof.coverage_end
+            validate_profile_dates(
+                date_parser,
+                prof_name,
+                prof,
+                fixed_period=fixed_period,
+                research_start=research_start,
+                research_end=research_end,
+                start=eff_start,
+                end=prof_end,
+            )
 
     initial_capital = _parse_float(
         common_val("initial_capital"), default=100000.0, field="initial_capital"
@@ -743,7 +801,18 @@ def validate_request(
     if not ARTIFACT_PREFIX_RE.fullmatch(artifact_prefix):
         raise WorkflowValidationError(f"Invalid artifact_prefix {artifact_prefix!r}")
 
-    validated_study_params = _validate_study_specific_params(spec, raw, study_params)
+    if spec.study_id == "confidence_pilot":
+
+        def _get_cp_param(key: str) -> Any:
+            if key in raw and raw[key] not in (None, ""):
+                return raw[key]
+            return study_params.get(key)
+
+        validated_study_params = _validate_confidence_pilot_params(_get_cp_param)
+    else:
+        validated_study_params = _validate_study_specific_params(
+            spec, raw, study_params
+        )
 
     return ValidatedRequest(
         study_id=study_id,
@@ -782,6 +851,35 @@ def build_script_command(
     """Build exact subprocess argv delegating execution to the target research Script."""
     root_resolved = repo_root.resolve()
     output_dir = root_resolved / "outputs" / "local" / req.spec.asset / req.execution_id
+    if req.study_id == "confidence_pilot":
+        sp = req.study_params
+        cmd = [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "-m",
+            req.spec.script_module,
+            "--output",
+            str(output_dir),
+            "--research-start",
+            req.research_start.isoformat(),
+            "--research-end",
+            req.research_end.isoformat(),
+            "--oos-start",
+            (req.oos_start or date(2020, 1, 1)).isoformat(),
+            "--end",
+            (req.end or date(2026, 12, 7)).isoformat(),
+            "--seed",
+            str(sp["seed"]),
+            "--random-control-draws",
+            str(sp["random_control_draws"]),
+            "--bootstrap-resamples",
+            str(sp["bootstrap_resamples"]),
+        ]
+        if req.mode == "dry_run":
+            cmd.append("--dry-run")
+        return cmd, output_dir
     cmd: list[str] = [
         "uv",
         "run",
@@ -983,6 +1081,58 @@ def verify_study_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, A
         raise OutputIntegrityError(f"Study output directory missing: {output_dir}")
 
     subruns: dict[str, Any] = {}
+    if req.study_id == "confidence_pilot":
+        required_files = (
+            "predictions.csv",
+            "outcomes.csv",
+            "case_decisions.csv",
+            "calibration_scores.csv",
+            "case_metrics.csv",
+            "block_diagnostics.csv",
+            "return_distributions.csv",
+            "risk_coverage.json",
+            "random_controls.json",
+            "hypotheses.json",
+            "run.json",
+            "checksums.json",
+            "script_run.json",
+        )
+        missing = [f for f in required_files if not (output_dir / f).is_file()]
+        if missing:
+            raise OutputIntegrityError(
+                f"confidence_pilot missing required output(s): {missing}"
+            )
+        checksums = _read_json(output_dir / "checksums.json")
+        for fname, expected_sha in checksums.items():
+            fpath = output_dir / fname
+            if not fpath.is_file():
+                raise OutputIntegrityError(
+                    f"checksums.json references missing file: {fname}"
+                )
+            actual_sha = _sha256_file(fpath)
+            if actual_sha != expected_sha:
+                raise OutputIntegrityError(
+                    f"SHA-256 mismatch for {fname}: expected {expected_sha}, got {actual_sha}"
+                )
+        case_rows = _read_csv_rows(output_dir / "case_metrics.csv")
+        if not case_rows:
+            raise OutputIntegrityError("case_metrics.csv is empty")
+        top_files: dict[str, dict[str, Any]] = {}
+        for name in required_files:
+            fpath = output_dir / name
+            top_files[name] = {
+                "sha256": _sha256_file(fpath),
+                "bytes": fpath.stat().st_size,
+            }
+        total_files = sum(1 for p in output_dir.rglob("*") if p.is_file())
+        return {
+            "study_id": req.study_id,
+            "row_count": len(case_rows),
+            "comparison_count": 3,
+            "total_output_files": total_files,
+            "output_files": top_files,
+            "subruns": subruns,
+        }
     if req.study_id == "three_state_regime":
         run_doc = _read_json(output_dir / "run.json")
         comp_doc = _read_json(output_dir / "comparison.json")
@@ -1210,6 +1360,42 @@ def _collect_snapshot_provenance(
     req: ValidatedRequest, repo_root: Path
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
+    if req.study_id == "confidence_pilot":
+        manifest_path = (
+            repo_root
+            / "datasets"
+            / "market-data-daily"
+            / "snapshots"
+            / "yahoo-finance-20261208.yaml"
+        )
+        prices_path = (
+            repo_root
+            / "datasets"
+            / "market-data-daily"
+            / "files"
+            / "yahoo-finance-20261208"
+            / "etfs"
+            / "SPY.csv"
+        )
+        if manifest_path.is_file():
+            manifest_data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+            records.append(
+                {
+                    "dataset": DATASET,
+                    "snapshot_id": "yahoo-finance-20261208",
+                    "manifest_path": str(manifest_path.relative_to(repo_root)),
+                    "manifest_sha256": _sha256_file(manifest_path),
+                    "declared_sha256": manifest_data.get("sha256"),
+                    "member": "etfs/SPY.csv",
+                    "member_sha256": (
+                        _sha256_file(prices_path) if prices_path.is_file() else None
+                    ),
+                    "point_in_time": manifest_data.get("validation", {}).get(
+                        "point_in_time"
+                    ),
+                }
+            )
+        return records
     seen_members: set[tuple[Path, str]] = set()
     for prof_name in _selected_profiles(req):
         specs = build_profile_snapshot_specs(
@@ -1971,6 +2157,88 @@ def _render_gsa_summary(
     return "\n".join(lines)
 
 
+def _render_confidence_pilot_summary(
+    req: ValidatedRequest,
+    output_dir: Path,
+    verification: Mapping[str, Any],
+    commit: str | None,
+) -> str:
+    case_rows = _read_csv_rows(output_dir / "case_metrics.csv")
+    hyp_doc = _read_json(output_dir / "hypotheses.json")
+    run_doc = _read_json(output_dir / "run.json")
+    checksums = _read_json(output_dir / "checksums.json")
+
+    lines = [
+        f"## {req.spec.title}",
+        "",
+        f"- **Execution ID:** `{req.execution_id}`",
+        f"- **Commit:** `{commit or 'unknown'}`",
+        f"- **Classification:** `{run_doc.get('classification', 'exploration')}`",
+        f"- **PIT Status:** `{run_doc.get('point_in_time', 'unverified')}`",
+        "- **Historical OOS:** non-prospective historical sample (not untouched future data)",
+        f"- **Price Series:** `SPY` `{run_doc.get('price_column', 'Close')}` (split-adjusted, non-total-return)",
+        f"- **Parameter Hash:** `{run_doc.get('parameter_hash', 'N/A')}`",
+        "",
+        "### Confidence Threshold Matrix (Historical OOS primary inference; Research/Full descriptive)",
+        "",
+        "| Period | Case | Quantile | Evaluated | Accepted | Coverage | Accuracy | Selective Risk | Balanced Acc | MCC | AURC |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for row in case_rows:
+        q_str = row.get("quantile") or "non-sel"
+        lines.append(
+            f"| {row['period']} | {row['case_id']} | {q_str} | {row['evaluated']} | "
+            f"{row['accepted']} | {_fmt(row.get('coverage'), '.4f')} | "
+            f"{_fmt(row.get('accuracy'), '.4f')} | {_fmt(row.get('selective_risk'), '.4f')} | "
+            f"{_fmt(row.get('balanced_accuracy'), '.4f')} | {_fmt(row.get('mcc'), '.4f')} | "
+            f"{_fmt(row.get('aurc'), '.4f')} |"
+        )
+
+    oos_h = hyp_doc.get("historical_oos", {}).get("hypotheses", {})
+    lines.extend(
+        [
+            "",
+            "### Primary Hypotheses — Historical OOS (Paired Circular Block Bootstrap, L=20, B=5000)",
+            "",
+            "| Hypothesis | Point Est. | 95% CI | 98.333% Bonferroni CI | Invalid % | Verdict |",
+            "| --- | ---: | --- | --- | ---: | --- |",
+        ]
+    )
+    for hid in ("H01", "H02", "H03"):
+        h = oos_h.get(hid, {})
+        ci95 = h.get("ci_95", [None, None])
+        cib = h.get("ci_98_333_bonferroni", [None, None])
+        inv = h.get("invalid_resample_ratio")
+        inv_str = f"{float(inv) * 100:.2f}%" if inv is not None else "N/A"
+        lines.append(
+            f"| {hid} | {_fmt(h.get('point_estimate'), '+.4f')} | "
+            f"[{_fmt(ci95[0], '+.4f')}, {_fmt(ci95[1], '+.4f')}] | "
+            f"[{_fmt(cib[0], '+.4f')}, {_fmt(cib[1], '+.4f')}] | "
+            f"{inv_str} | `{h.get('verdict', 'inconclusive')}` |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "### Key Output SHA-256 Digests",
+            "",
+            "| File | SHA-256 |",
+            "| --- | --- |",
+        ]
+    )
+    for fname in sorted(checksums):
+        lines.append(f"| `{fname}` | `{checksums[fname]}` |")
+    lines.extend(
+        [
+            "",
+            f"Total output files verified: **{verification.get('total_output_files', 0)}**.",
+            "",
+            "> **Limitations:** Exploratory execution only. Random controls are post-hoc diagnostics, not tradable strategies. PIT availability is `unverified`. Historical OOS is not prospective validation. Actions Artifacts expire per retention policy (default 30 days) and do not replace formal `RESULT-001`–`RESULT-008` preservation.",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def render_study_summary(
     req: ValidatedRequest,
     output_dir: Path,
@@ -1987,6 +2255,8 @@ def render_study_summary(
         return _render_static_summary(req, output_dir, verification, commit)
     if req.study_id == "volatility_targeting":
         return _render_vt_summary(req, output_dir, verification, commit)
+    if req.study_id == "confidence_pilot":
+        return _render_confidence_pilot_summary(req, output_dir, verification, commit)
     return _render_gsa_summary(req, output_dir, verification, commit)
 
 
