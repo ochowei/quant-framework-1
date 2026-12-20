@@ -16,7 +16,7 @@ Manual `workflow_dispatch` research study workflows, the shared `workflow_call` 
 
 ### REW-001 — Reusable workflow topology and entry-point separation
 
-Each supported manual research study MUST have an independent `workflow_dispatch` workflow entry point that delegates execution to a single shared reusable workflow (`.github/workflows/reusable-research-study.yml`) triggered exclusively via `workflow_call` with no standalone manual trigger. The reusable workflow MUST run with minimal `contents: read` permissions, `actions/checkout@v6` with `persist-credentials: false` pinned to `github.sha`, locked CPython 3.13.5 via `uv sync --locked`, and an explicit literal `timeout-minutes` bound, without interpolating `${{ inputs.* }}` directly inside `run:` shell commands. `Three-State Regime Study` MUST preserve compatibility with its existing `workflow_dispatch` inputs, defaults, and artifact naming prefix.
+Each supported manual research study MUST have an independent `workflow_dispatch` workflow entry point that delegates execution to a single shared reusable workflow (`.github/workflows/reusable-research-study.yml`) triggered exclusively via `workflow_call` with no standalone manual trigger. The reusable workflow MUST run with minimal `contents: read` permissions, `actions/checkout@v6` with `persist-credentials: false` pinned to `github.sha`, locked CPython 3.13.5 via `uv sync --locked`, and a controlled `timeout-minutes` bound (defaulting to `45` minutes for existing studies and bounded within platform limits `<= 360` minutes via a typed `workflow_call` input), without interpolating `${{ inputs.* }}` directly inside `run:` shell commands. `Three-State Regime Study` MUST preserve compatibility with its existing `workflow_dispatch` inputs, defaults, and artifact naming prefix.
 
 ### REW-002 — Rights gating, dry-run isolation, and safe argument validation
 
@@ -24,7 +24,7 @@ Non-`dry_run` execution MUST reject any run unless both `data_rights_confirmed` 
 
 ### REW-003 — Study delegation without metric or strategy duplication
 
-The unified execution mechanism MUST assign a unique execution ID (`github-<run_id>-<run_attempt>` in Actions), delegate exclusively to existing registered research Scripts (`scripts.three_state_regime_reproduction`, `scripts.static_rebalancing_study`, `scripts.volatility_targeting_study`, `scripts.gradual_sma_study`, `scripts.confidence_pilot_study`, and future onboarded Scripts) whose defaults reproduce each study's original research matrix, and MUST NOT reimplement trading strategies, corporate-action handling, or portfolio performance metrics.
+The unified execution mechanism MUST assign a unique execution ID (`github-<run_id>-<run_attempt>` in Actions), delegate exclusively to existing registered research Scripts (`scripts.three_state_regime_reproduction`, `scripts.static_rebalancing_study`, `scripts.volatility_targeting_study`, `scripts.gradual_sma_study`, `scripts.confidence_pilot_study`, `scripts.shmm_study`, and future onboarded Scripts) whose defaults reproduce each study's original research matrix, and MUST NOT reimplement trading strategies, corporate-action handling, or portfolio performance metrics.
 
 ### REW-004 — Output integrity verification and unified provenance
 
@@ -40,7 +40,7 @@ Non-`dry_run` executions MUST upload only the isolated `outputs/local/<asset>/<e
 
 ## Acceptance Criteria
 
-- REW-001: Method: pytest — Verify the eight-workflow topology, `workflow_call`-only reusable trigger, `workflow_dispatch` entry points, minimal permissions, locked CPython 3.13.5 setup, no `${{ inputs.* }}` interpolation in `run:` scripts, and `Three-State Regime Study` input compatibility.
+- REW-001: Method: pytest — Verify the nine-workflow topology, `workflow_call`-only reusable trigger, `workflow_dispatch` entry points, minimal permissions, locked CPython 3.13.5 setup, no `${{ inputs.* }}` interpolation in `run:` scripts, and `Three-State Regime Study` input compatibility.
 - REW-002: Method: gherkin — Reject unauthorized non-dry-run executions, isolate dry-run execution without outputs or market-data processing, and reject out-of-repository calendars or invalid study parameters.
 - REW-002: Method: pytest — Exercise per-study input allowlists, numeric/date/calendar bounds, path traversal and symlink rejection, SHA-256 verification, and `shell=False` command vector construction.
 - REW-003: Method: pytest — Verify delegation to registered research Scripts with unique execution IDs, default matrix configurations, control skip-flag mapping, and absence of duplicate metric or strategy implementations.
@@ -57,7 +57,7 @@ Criteria are acceptance obligations, not claims of execution. Automated checks m
 
 - [Repository Architecture Specification](../architecture.md) and [Specification Standard](../specification-standard.md).
 - [Asset](asset.md), [Dependency](dependency.md), [Experiment](experiment.md), [Result](result.md), [Verification](verification.md), and [Governance](governance.md) Repository Specs.
-- [Selective Prediction Spec](../../frameworks/selective-prediction/specs/selective-prediction.md) (`SP-053`–`SP-066`) defines the research strategies, runners, and output schemas delegated to by this workflow.
+- [Selective Prediction Spec](../../frameworks/selective-prediction/specs/selective-prediction.md) (`SP-053`–`SP-068`) defines the research strategies, runners, and output schemas delegated to by this workflow.
 
 ## Non-goals
 

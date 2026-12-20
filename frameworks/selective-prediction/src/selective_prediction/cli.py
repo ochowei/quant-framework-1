@@ -34,6 +34,7 @@ def parser():
             "volatility-targeting",
             "gradual-sma",
             "confidence-pilot",
+            "shmm-study",
         ],
     )
     cli.add_argument("--prices", type=Path)
@@ -67,6 +68,14 @@ def parser():
     cli.add_argument("--end", type=date.fromisoformat)
     cli.add_argument("--research-start", type=date.fromisoformat)
     cli.add_argument("--research-end", type=date.fromisoformat)
+    cli.add_argument("--sample-start", type=date.fromisoformat)
+    cli.add_argument(
+        "--study-mode",
+        choices=["spy_validation", "gspc_causal"],
+        default="spy_validation",
+    )
+    cli.add_argument("--workers", type=int, default=1)
+    cli.add_argument("--checkpoint-dir", type=Path)
     cli.add_argument("--freeze-record", type=Path)
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--signal-prices", type=Path)
@@ -314,6 +323,51 @@ def main():
                 bootstrap_resamples=int(args.bootstrap_resamples),
                 bootstrap_seed=int(args.bootstrap_seed),
                 primary_block_length=int(args.primary_block_length),
+                output_dir=args.output,
+            )
+        except (KeyError, TypeError, ValueError, OSError, OverflowError) as error:
+            cli.error(str(error))
+        print(json.dumps(summary, indent=2, allow_nan=False))
+        return
+    if args.method == "shmm-study":
+        for req_name in ("prices", "manifest", "member", "instrument"):
+            if getattr(args, req_name) is None:
+                cli.error(f"--{req_name} is required for shmm-study")
+        from .shmm_study import run_shmm_study
+
+        try:
+            settings = ShmmSettings(
+                training_window=args.training_window,
+                test_window=args.test_window,
+                hidden_states=args.hidden_states,
+                observation_length=args.observation_length,
+                ambiguity_hidden_states=args.ambiguity_hidden_states,
+                ambiguity_sequence_length=args.ambiguity_sequence_length,
+                restarts=args.restarts,
+                max_iter=args.max_iter,
+                rr_visit_bound=args.rr_visit_bound,
+                rr_max_refinements=args.rr_max_refinements,
+                rr_approximation_depth=args.rr_approximation_depth,
+                seed=int(args.seed if args.seed is not None else 2011),
+            )
+            summary = run_shmm_study(
+                prices_path=args.prices,
+                manifest_path=args.manifest,
+                member=args.member,
+                instrument=args.instrument,
+                study_mode=args.study_mode,
+                price_column=args.price_column,
+                sample_start=str(args.sample_start or "2007-01-24"),
+                research_start=str(args.research_start or "2015-01-01"),
+                research_end=str(args.research_end or "2019-12-31"),
+                oos_start=str(args.start or "2020-01-01"),
+                end=str(args.end or "2026-12-07"),
+                settings=settings,
+                bootstrap_resamples=int(args.bootstrap_resamples),
+                bootstrap_seed=int(args.bootstrap_seed),
+                primary_block_length=int(args.primary_block_length),
+                workers=int(args.workers),
+                checkpoint_dir=args.checkpoint_dir,
                 output_dir=args.output,
             )
         except (KeyError, TypeError, ValueError, OSError, OverflowError) as error:
