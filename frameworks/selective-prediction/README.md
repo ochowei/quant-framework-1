@@ -125,6 +125,22 @@ Each instrument uses next-session adjusted-close direction, with ties treated as
 
 The separate retrospective risk-coverage curve sorts realized outcomes by score across the evaluation sample. Its ranked subsets describe hindsight coverage and cannot be executed as signals. The settings and listed universe reconstruct the approach using accessible data. The original stock list and complete study settings are unknown. The registered individual stocks represent a current selection, with survivorship and retrospective price-adjustment limitations.
 
+### Confidence Pilot (`SP-065`–`SP-066`)
+
+`confidence_multi_quantile` and `confidence_pilot.py` extend the Confidence-Based Selection workflow into an exploratory evaluation pilot without altering the underlying classifiers, features, rolling windows, or legacy `confidence()` behavior:
+
+- **Shared prediction stream (`C00`–`C05`):** Fits the four classifiers once per 126-session block (max 756 mature labels, min 252, last 126 calibration, default seed 42) and applies six frozen quantile thresholds (`C00` non-selective, `C01` `0.50`, `C02` `0.70`, `C03` `0.80`, `C04` `0.90` primary operating point, `C05` `0.95`) to the exact same model predictions and confidence scores.
+- **Historical calibration and frozen thresholds:** Per-block calibration scores are exported in `calibration_scores.csv`, and thresholds computed from that historical calibration sample remain frozen for the entire block.
+- **Diagnostic controls:** Evaluates `Always-Up`, `Non-selective` (`C00`), `Random-Coverage` (matching mature accepted count per retraining block), and `Random-Direction` (additionally matching predicted direction distribution per retraining block) using exact analytical expected error rates plus 1,000 without-replacement draws (seed `20261219`). Random controls are post-hoc research diagnostics, not tradable strategies.
+- **Statistical hypothesis evaluation:** Evaluates `H01` (model full-sample accuracy minus Always-Up accuracy), `H02` (Random-Coverage expected error rate minus `C04` selective risk), and `H03` (Random-Direction expected error rate minus `C04` selective risk) via paired circular moving-block bootstrap over complete daily records (`5,000` resamples, seed `20261220`, primary block length `20` trading days, sensitivity lengths `10` and `60`), reporting 95% and Bonferroni simultaneous two-sided 98.333% percentile CIs, a 2 percentage-point materiality threshold, minimum sample rules, invalid-resample tracking, and explicit null/inconclusive handling.
+- **Separated decision and outcome records:** Writes decision-only `predictions.csv` separately from matured `outcomes.csv` (excluding the final immature session from evaluation), alongside `case_decisions.csv`, `calibration_scores.csv`, `case_metrics.csv`, `block_diagnostics.csv`, `return_distributions.csv`, `risk_coverage.json`, `random_controls.json`, `hypotheses.json`, `run.json` (with PIT `unverified` and non-prospective Historical OOS disclosures), and `checksums.json`, integrating `SharedPredictionEvaluator` for canonical contract checks.
+- **Entry points:**
+  - Framework CLI: `uv run --locked selective-prediction confidence-pilot --prices ... --manifest ... --member ... --instrument SPY --price-column Close --output ...`
+  - Standalone research Script: `uv run --locked python -m scripts.confidence_pilot_study --output outputs/local/confidence_pilot_study/<execution-id>` (supports `--dry-run` isolation)
+  - Manual GitHub Actions workflow: `Research 04 — Selective Prediction Confidence Pilot` (`.github/workflows/confidence-pilot-study.yml`, delegating to `.github/workflows/reusable-research-study.yml` with `dry_run` default and rights attestation gates)
+
+These outputs are exploratory research diagnostics, not executable portfolio strategies or asset-allocation backtests. This capability documentation does not imply that Confidence-Based Selection has established predictive value or outperforms baselines.
+
 ## VARD approximation
 
 Daily features follow the 11-price-feature reconstruction. Training uses the first session on or after the one-calendar-month target, with expanding history limited to labels mature at the checkpoint strictly before the signal close. Realized evaluation uses calendar month-end to month-end returns. The registered month ends are inferred from the session data for exploration. The final observed month needs a later month in the input before its outcome is used.

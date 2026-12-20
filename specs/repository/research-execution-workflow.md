@@ -57,7 +57,7 @@ Criteria are acceptance obligations, not claims of execution. Automated checks m
 
 - [Repository Architecture Specification](../architecture.md) and [Specification Standard](../specification-standard.md).
 - [Asset](asset.md), [Dependency](dependency.md), [Experiment](experiment.md), [Result](result.md), [Verification](verification.md), and [Governance](governance.md) Repository Specs.
-- [Selective Prediction Spec](../../frameworks/selective-prediction/specs/selective-prediction.md) (`SP-053`–`SP-064`) defines the research strategies, runners, and output schemas delegated to by this workflow.
+- [Selective Prediction Spec](../../frameworks/selective-prediction/specs/selective-prediction.md) (`SP-053`–`SP-066`) defines the research strategies, runners, and output schemas delegated to by this workflow.
 
 ## Non-goals
 
