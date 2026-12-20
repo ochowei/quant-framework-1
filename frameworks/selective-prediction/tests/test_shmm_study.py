@@ -749,17 +749,51 @@ def check_bad_checkpoints_rejected(ckpt_bdd_runs):
 
 @pytest.mark.requirement("SP-067")
 def test_hungarian_js_distance_clamps_near_identical_rows():
+    from scipy.spatial.distance import jensenshannon
     from selective_prediction.shmm_study import _hungarian_js_distance
 
+    # Actual SPY fold-00011[2] vs fold-00052[2] root HMM emission rows that
+    # trigger a NaN from scipy.spatial.distance.jensenshannon after 1e-12
+    # clipping and normalization (max_abs_diff = 3.274e-25).
     em_a = np.array(
         [
-            [1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1.0 - 7e-12],
-            [0.25, 0.25, 0.25, 0.25, 0.0, 0.0, 0.0, 0.0],
+            [
+                1.47596432695947e-47,
+                1.2899431238916226e-109,
+                1.2617401715455456e-83,
+                2.765496774098581e-110,
+                3.278588445310192e-13,
+                5.891231317028939e-77,
+                0.9999999999996727,
+                1.8317590609501017e-29,
+            ]
         ],
         dtype=float,
     )
-    em_b = em_a.copy()
-    em_b[0, 7] -= 3.274e-25
+    em_b = np.array(
+        [
+            [
+                4.025034272475125e-127,
+                1.616862760257081e-224,
+                6.34293101568386e-26,
+                6.293124610354902e-102,
+                1.612073657001897e-82,
+                1.3705889923139222e-182,
+                1.0,
+                7.017260727086534e-18,
+            ]
+        ],
+        dtype=float,
+    )
+
+    pa = np.clip(em_a[0], 1e-12, None)
+    pa /= pa.sum()
+    pb = np.clip(em_b[0], 1e-12, None)
+    pb /= pb.sum()
+    with np.errstate(invalid="ignore"):
+        raw_js = float(jensenshannon(pa, pb, base=2.0))
+    assert np.isnan(raw_js)
+
     d = _hungarian_js_distance(em_a, em_b)
     assert np.isfinite(d)
     assert d == pytest.approx(0.0, abs=1e-12)
