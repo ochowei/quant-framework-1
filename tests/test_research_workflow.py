@@ -1036,6 +1036,7 @@ def test_workflow_topology_permissions_and_three_state_compatibility():
         "volatility-targeting-study.yml",
         "gradual-sma-study.yml",
         "confidence-pilot-study.yml",
+        "shmm-study.yml",
     }
     actual_files = {p.name for p in workflows_dir.glob("*.yml")}
     assert actual_files == expected_files
@@ -1068,6 +1069,7 @@ def test_workflow_topology_permissions_and_three_state_compatibility():
         "volatility-targeting-study.yml",
         "gradual-sma-study.yml",
         "confidence-pilot-study.yml",
+        "shmm-study.yml",
     )
     for fname in study_callers:
         wf = _load_workflow_yaml(fname)
@@ -1590,6 +1592,7 @@ def test_artifact_upload_policy_and_formal_result_isolation():
         "volatility-targeting-study.yml",
         "gradual-sma-study.yml",
         "confidence-pilot-study.yml",
+        "shmm-study.yml",
     ):
         wf = _load_workflow_yaml(fname)
         assert wf["permissions"] == {"contents": "read"}
@@ -1643,5 +1646,57 @@ def test_confidence_pilot_workflow_registration_and_dry_run():
                 "publish_results_confirmed": False,
             },
             execution_id="cp-denied-1",
+            repo_root=ROOT,
+        )
+
+
+@pytest.mark.requirement("REW-001", "REW-002", "REW-003", "REW-004", "REW-005")
+def test_shmm_study_workflow_registration_and_dry_run():
+    mod = _require_workflow_tool()
+    assert "shmm_study" in mod.STUDY_REGISTRY
+    spec = mod.STUDY_REGISTRY["shmm_study"]
+    assert spec.script_module == "scripts.shmm_study"
+    assert spec.asset == "shmm_study"
+    assert spec.artifact_prefix == "shmm-study"
+    assert spec.uses_voo is False
+
+    wf = _load_workflow_yaml("shmm-study.yml")
+    assert wf["name"] == "Research 04 — Selective Prediction sHMM Study"
+    assert wf["on"]["workflow_dispatch"]["inputs"]["mode"]["default"] == "dry_run"
+    assert (
+        wf["on"]["workflow_dispatch"]["inputs"]["data_rights_confirmed"]["default"]
+        == "false"
+    )
+    assert (
+        wf["on"]["workflow_dispatch"]["inputs"]["publish_results_confirmed"]["default"]
+        == "false"
+    )
+
+    req = mod.validate_request(
+        {
+            "study_id": "shmm_study",
+            "profile": "spy",
+            "mode": "dry_run",
+            "data_rights_confirmed": False,
+            "publish_results_confirmed": False,
+        },
+        execution_id="shmm-dry-1",
+        repo_root=ROOT,
+    )
+    cmd, _ = mod.build_script_command(req, repo_root=ROOT)
+    assert "scripts.shmm_study" in cmd
+    assert "--output" in cmd
+    assert "--dry-run" in cmd
+
+    with pytest.raises(mod.WorkflowValidationError):
+        mod.validate_request(
+            {
+                "study_id": "shmm_study",
+                "profile": "spy",
+                "mode": "exploratory_union",
+                "data_rights_confirmed": False,
+                "publish_results_confirmed": False,
+            },
+            execution_id="shmm-denied-1",
             repo_root=ROOT,
         )
