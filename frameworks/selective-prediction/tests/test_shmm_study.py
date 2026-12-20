@@ -745,3 +745,21 @@ def check_bad_checkpoints_rejected(ckpt_bdd_runs):
             checkpoint_dir=bad_ckpt,
             output_dir=tmp_path / "out_corrupt",
         )
+
+
+@pytest.mark.requirement("SP-067")
+def test_hungarian_js_distance_clamps_near_identical_rows():
+    from selective_prediction.shmm_study import _hungarian_js_distance
+
+    em_a = np.array(
+        [
+            [1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1.0 - 7e-12],
+            [0.25, 0.25, 0.25, 0.25, 0.0, 0.0, 0.0, 0.0],
+        ],
+        dtype=float,
+    )
+    em_b = em_a.copy()
+    em_b[0, 7] -= 3.274e-25
+    d = _hungarian_js_distance(em_a, em_b)
+    assert np.isfinite(d)
+    assert d == pytest.approx(0.0, abs=1e-12)
