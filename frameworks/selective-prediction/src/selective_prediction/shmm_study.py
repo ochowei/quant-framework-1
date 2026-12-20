@@ -1634,7 +1634,15 @@ def _hungarian_js_distance(em_a: np.ndarray, em_b: np.ndarray) -> float:
         for j in range(k):
             pb = np.clip(em_b[j], eps, None)
             pb /= pb.sum()
-            cost[i, j] = float(jensenshannon(pa, pb, base=2.0))
+            if np.allclose(pa, pb, atol=1e-12, rtol=1e-12):
+                cost[i, j] = 0.0
+            else:
+                d = float(jensenshannon(pa, pb, base=2.0))
+                if not math.isfinite(d) or d < 0.0:
+                    raise ValueError(
+                        f"Non-finite JS distance for non-identical distributions: {d}"
+                    )
+                cost[i, j] = d
     row_ind, col_ind = linear_sum_assignment(cost)
     return float(cost[row_ind, col_ind].mean())
 
