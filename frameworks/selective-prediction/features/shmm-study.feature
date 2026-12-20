@@ -23,3 +23,12 @@ Feature: sHMM shared-fit multi-coverage evaluation, State Risk (H04), observable
     Then decision-only predictions.csv and separate outcomes.csv are emitted without leaking future labels
     And risk_coverage_metrics.csv, common_coverage_comparison.csv, fold_diagnostics.csv, h04_state_risk.json, h05_market_state.json, state_stability.json, hypotheses.json, run.json, and checksums.json are verified
     And run.json discloses implementation-specific parameters, B2-1A blocked status, PIT unverified status, and non-prospective Historical OOS semantics
+
+  @SP-068
+  Scenario: Safe JSON checkpoint integrity rejects mismatched or corrupted checkpoints and matches fresh multi-worker runs
+    Given a byte-verified Snapshot CSV and a small deterministic sHMM configuration
+    When run_shmm_study executes with workers=1, workers=2, and safe JSON checkpoint resume
+    Then single-worker, multi-worker, and resumed runs produce identical canonical_hashes.json digests
+    And run.json separates execution_metadata including trained_folds and checkpoint_cache_hits
+    And corrupted or parameter-mismatched JSON checkpoints are explicitly rejected
+
