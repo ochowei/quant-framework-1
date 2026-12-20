@@ -497,6 +497,7 @@ def test_rr_eq_3_2_hand_calculation():
     np.testing.assert_allclose(updated.emission[list(child_states)], b_exp)
 
 
+@pytest.mark.requirement("SP-067")
 def test_h05_overlap_compatible_next_direction_hand_calc():
     """Verify exact Bayes normalization over the two overlap-compatible next symbols."""
     _require_shmm_study()
@@ -525,6 +526,7 @@ def test_h05_overlap_compatible_next_direction_hand_calc():
     assert p_up[0] == pytest.approx(expected, rel=1e-12)
 
 
+@pytest.mark.requirement("SP-067")
 def test_h04_brier_bss_and_zero_denominator():
     _require_shmm_study()
     # Constant perfect baseline => brier_baseline == 0 => BSS must be None
@@ -566,6 +568,7 @@ def test_h04_brier_bss_and_zero_denominator():
     assert res["auroc"] == pytest.approx(1.0)
 
 
+@pytest.mark.requirement("SP-067")
 def test_cross_fold_state_stability_and_permutation_null():
     _require_shmm_study()
     rng = np.random.default_rng(7)
@@ -594,6 +597,7 @@ def test_cross_fold_state_stability_and_permutation_null():
     assert len(stab["occupancy_summary"]) == 3
 
 
+@pytest.mark.requirement("SP-067")
 def test_random_controls_match_valid_pool_counts():
     _require_shmm_study()
     df = pd.DataFrame(
@@ -611,6 +615,7 @@ def test_random_controls_match_valid_pool_counts():
     assert ctrl["random_direction_expected_risk"] is not None
 
 
+@pytest.mark.requirement("SP-068")
 def test_shmm_study_cli_parser_help(monkeypatch):
     import sys
 
