@@ -78,7 +78,65 @@ def _expectations(model: CategoricalHMM, observations: np.ndarray):
     """Return scaled forward/backward posteriors and Baum-Welch sufficient counts."""
     n_sequences, length = observations.shape
     n_states = model.n_states
+    trans = model.transition
     likelihood = model.emission[:, observations].transpose(1, 2, 0)
+
+    if n_sequences == 1:
+        lik = likelihood[0]
+        obs0 = observations[0]
+        trans_t = trans.T
+        alpha_1 = np.empty((length, n_states), dtype=float)
+        scales_1 = np.empty(length, dtype=float)
+        v = model.initial * lik[0]
+        c = float(v.sum())
+        if c <= 0.0:
+            raise FloatingPointError(
+                "HMM assigned zero likelihood to an observation sequence"
+            )
+        prev = v * (1.0 / c)
+        alpha_1[0] = prev
+        scales_1[0] = c
+        for time in range(1, length):
+            v = (prev @ trans) * lik[time]
+            c = float(v.sum())
+            if c <= 0.0:
+                raise FloatingPointError(
+                    "HMM assigned zero likelihood to an observation sequence"
+                )
+            prev = v * (1.0 / c)
+            alpha_1[time] = prev
+            scales_1[time] = c
+
+        beta_1 = np.ones((length, n_states), dtype=float)
+        bn = beta_1[length - 1]
+        for time in range(length - 2, -1, -1):
+            bn = ((lik[time + 1] * bn) @ trans_t) * (1.0 / scales_1[time + 1])
+            beta_1[time] = bn
+
+        gamma_1 = alpha_1 * beta_1
+        gamma_1 /= gamma_1.sum(axis=1, keepdims=True)
+        initial_counts = gamma_1[0].copy()
+        if length > 1:
+            right = (lik[1:] * beta_1[1:]) / scales_1[1:, None]
+            pair_totals = np.einsum("ti,ij,tj->t", alpha_1[:-1], trans, right)
+            inv_pt = np.where(
+                pair_totals > 0.0,
+                1.0 / np.where(pair_totals > 0.0, pair_totals, 1.0),
+                0.0,
+            )
+            transition_counts = ((alpha_1[:-1] * inv_pt[:, None]).T @ right) * trans
+        else:
+            transition_counts = np.zeros((n_states, n_states), dtype=float)
+        emission_counts = np.zeros_like(model.emission)
+        for symbol in range(model.n_symbols):
+            emission_counts[:, symbol] = gamma_1[obs0 == symbol].sum(axis=0)
+        return (
+            gamma_1[None, :, :],
+            initial_counts,
+            transition_counts,
+            emission_counts,
+            float(np.log(scales_1).sum()),
+        )
 
     alpha = np.empty((n_sequences, length, n_states), dtype=float)
     scales = np.empty((n_sequences, length), dtype=float)
@@ -90,7 +148,7 @@ def _expectations(model: CategoricalHMM, observations: np.ndarray):
         )
     alpha[:, 0] /= scales[:, 0, None]
     for time in range(1, length):
-        alpha[:, time] = (alpha[:, time - 1] @ model.transition) * likelihood[:, time]
+        alpha[:, time] = (alpha[:, time - 1] @ trans) * likelihood[:, time]
         scales[:, time] = alpha[:, time].sum(axis=1)
         if (scales[:, time] <= 0).any():
             raise FloatingPointError(
@@ -101,7 +159,7 @@ def _expectations(model: CategoricalHMM, observations: np.ndarray):
     beta = np.ones_like(alpha)
     for time in range(length - 2, -1, -1):
         weighted_emission = likelihood[:, time + 1] * beta[:, time + 1]
-        beta[:, time] = weighted_emission @ model.transition.T
+        beta[:, time] = weighted_emission @ trans.T
         beta[:, time] /= scales[:, time + 1, None]
 
     gamma = alpha * beta
@@ -112,7 +170,7 @@ def _expectations(model: CategoricalHMM, observations: np.ndarray):
         right = likelihood[:, time + 1] * beta[:, time + 1]
         pair = (
             alpha[:, time, :, None]
-            * model.transition[None, :, :]
+            * trans[None, :, :]
             * right[:, None, :]
             / scales[:, time + 1, None, None]
         )

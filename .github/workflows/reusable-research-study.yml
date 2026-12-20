@@ -121,6 +121,11 @@ on:
         type: string
         required: false
         default: ""
+      timeout_minutes:
+        description: "Controlled job timeout in minutes (default 45; max 360)"
+        type: number
+        required: false
+        default: 45
 
 permissions:
   contents: read
@@ -128,7 +133,7 @@ permissions:
 jobs:
   study:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.timeout_minutes }}
     permissions:
       contents: read
     env:

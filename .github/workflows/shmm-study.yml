@@ -42,6 +42,10 @@ on:
         description: "Circular moving-block bootstrap resamples"
         type: string
         default: "5000"
+      workers:
+        description: "Parallel fold worker count (1..16)"
+        type: string
+        default: "4"
 
 permissions:
   contents: read
@@ -62,3 +66,4 @@ jobs:
       study_params_json: ${{ toJSON(inputs) }}
       retention_days: 30
       artifact_prefix: shmm-study
+      timeout_minutes: 360

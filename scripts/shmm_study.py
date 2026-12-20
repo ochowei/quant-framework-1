@@ -143,7 +143,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     output_dir.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(cmd, cwd=repo_root, check=False)
+    import os
+
+    run_env = os.environ.copy()
+    if args.workers > 1:
+        run_env.setdefault("OMP_NUM_THREADS", "1")
+        run_env.setdefault("OPENBLAS_NUM_THREADS", "1")
+        run_env.setdefault("MKL_NUM_THREADS", "1")
+    result = subprocess.run(cmd, cwd=repo_root, env=run_env, check=False)
     if result.returncode != 0:
         return result.returncode
 

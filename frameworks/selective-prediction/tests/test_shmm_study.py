@@ -650,20 +650,20 @@ def ckpt_bdd_input(tmp_path):
 def ckpt_bdd_runs(ckpt_bdd_input):
     prices, csv_path, manifest_path, tmp_path = ckpt_bdd_input
     dates = prices.index
-    kwargs = dict(
-        prices_path=csv_path,
-        manifest_path=manifest_path,
-        member="etfs/SPY.csv",
-        instrument="SPY",
-        study_mode="spy_validation",
-        sample_start=dates[1].strftime("%Y-%m-%d"),
-        research_start=dates[61].strftime("%Y-%m-%d"),
-        research_end=dates[100].strftime("%Y-%m-%d"),
-        oos_start=dates[101].strftime("%Y-%m-%d"),
-        end=dates[-1].strftime("%Y-%m-%d"),
-        settings=_small_settings(),
-        bootstrap_resamples=100,
-    )
+    kwargs = {
+        "prices_path": csv_path,
+        "manifest_path": manifest_path,
+        "member": "etfs/SPY.csv",
+        "instrument": "SPY",
+        "study_mode": "spy_validation",
+        "sample_start": dates[1].strftime("%Y-%m-%d"),
+        "research_start": dates[61].strftime("%Y-%m-%d"),
+        "research_end": dates[100].strftime("%Y-%m-%d"),
+        "oos_start": dates[101].strftime("%Y-%m-%d"),
+        "end": dates[-1].strftime("%Y-%m-%d"),
+        "settings": _small_settings(),
+        "bootstrap_resamples": 100,
+    }
     ckpt_dir = tmp_path / "ckpt_json"
     out_w1 = tmp_path / "out_w1"
     out_w2 = tmp_path / "out_w2"
@@ -674,7 +674,9 @@ def ckpt_bdd_runs(ckpt_bdd_input):
     return out_w1, out_w2, out_res, ckpt_dir, kwargs, tmp_path
 
 
-@then("single-worker, multi-worker, and resumed runs produce identical canonical_hashes.json digests")
+@then(
+    "single-worker, multi-worker, and resumed runs produce identical canonical_hashes.json digests"
+)
 def check_canonical_hashes_match(ckpt_bdd_runs):
     out_w1, out_w2, out_res, _, _, _ = ckpt_bdd_runs
     for d in (out_w1, out_w2, out_res):
@@ -686,7 +688,9 @@ def check_canonical_hashes_match(ckpt_bdd_runs):
     assert h1["canonical_results_sha256"] == h3["canonical_results_sha256"]
 
 
-@then("run.json separates execution_metadata including trained_folds and checkpoint_cache_hits")
+@then(
+    "run.json separates execution_metadata including trained_folds and checkpoint_cache_hits"
+)
 def check_execution_metadata_separated(ckpt_bdd_runs):
     out_w1, out_w2, out_res, ckpt_dir, _, _ = ckpt_bdd_runs
     r1 = json.loads((out_w1 / "run.json").read_text(encoding="utf-8"))
@@ -732,9 +736,9 @@ def check_bad_checkpoints_rejected(ckpt_bdd_runs):
     # 2. Corrupted JSON checkpoint must be rejected
     bad_ckpt = tmp_path / "ckpt_corrupt"
     bad_ckpt.mkdir(parents=True, exist_ok=True)
-    first_json = sorted(ckpt_dir.glob("fold-*.json"))[0]
+    first_json = min(ckpt_dir.glob("fold-*.json"))
     (bad_ckpt / first_json.name).write_text("{not valid json", encoding="utf-8")
-    with pytest.raises(ValueError, match="corrupt|invalid|integrity"):
+    with pytest.raises(ValueError, match="(?i)corrupt|invalid|integrity"):
         run_shmm_study(
             **kwargs,
             workers=1,

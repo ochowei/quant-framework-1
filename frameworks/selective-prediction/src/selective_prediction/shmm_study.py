@@ -202,6 +202,190 @@ def _ambiguity_policy_mask(
 _DEFAULT_SETTINGS = ShmmSettings()
 
 
+CHECKPOINT_SCHEMA_VERSION = 1
+CANONICAL_RESULT_FILES = (
+    "predictions.csv",
+    "outcomes.csv",
+    "risk_coverage_metrics.csv",
+    "common_coverage_comparison.csv",
+    "fold_diagnostics.csv",
+    "h04_state_risk.json",
+    "h05_market_state.json",
+    "state_stability.json",
+    "hypotheses.json",
+)
+
+
+def _implementation_sha256() -> dict[str, str]:
+    here = Path(__file__).resolve().parent
+    return {
+        name: _sha256_file(here / name)
+        for name in ("shmm_study.py", "shmm.py", "hidden_markov.py")
+    }
+
+
+def _build_execution_fingerprint(
+    *,
+    input_sha256: str,
+    manifest_sha256: str,
+    instrument: str,
+    member: str,
+    price_column: str,
+    start: str,
+    end: str,
+    settings: ShmmSettings,
+    coverage_bounds: tuple[float, ...],
+    h05_hmm_smoothing: float,
+    h05_markov_alpha: float,
+) -> str:
+    payload = {
+        "checkpoint_schema_version": CHECKPOINT_SCHEMA_VERSION,
+        "implementation_sha256": _implementation_sha256(),
+        "input_sha256": input_sha256,
+        "manifest_sha256": manifest_sha256,
+        "instrument": instrument,
+        "member": member,
+        "price_column": price_column,
+        "sample_start": start,
+        "sample_end": end,
+        "settings": {
+            "training_window": settings.training_window,
+            "test_window": settings.test_window,
+            "hidden_states": settings.hidden_states,
+            "observation_length": settings.observation_length,
+            "ambiguity_hidden_states": settings.ambiguity_hidden_states,
+            "ambiguity_sequence_length": settings.ambiguity_sequence_length,
+            "restarts": settings.restarts,
+            "max_iter": settings.max_iter,
+            "rr_visit_bound": settings.rr_visit_bound,
+            "rr_max_refinements": settings.rr_max_refinements,
+            "rr_approximation_depth": settings.rr_approximation_depth,
+            "seed": settings.seed,
+            "methods": list(settings.methods),
+        },
+        "coverage_bounds": [float(c) for c in coverage_bounds],
+        "h05_hmm_smoothing": float(h05_hmm_smoothing),
+        "h05_markov_alpha": float(h05_markov_alpha),
+        "runtime": _runtime_info(),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _serialize_fold_payload(out: dict[str, Any]) -> dict[str, Any]:
+    def _clean_row(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            k: (None if isinstance(v, float) and not math.isfinite(v) else v)
+            for k, v in r.items()
+        }
+
+    models_ser = []
+    for fm in out["fold_models"]:
+        m = fm["model"]
+        models_ser.append(
+            {
+                "fold": int(fm["fold"]),
+                "train_start_idx": int(fm["train_start_idx"]),
+                "train_end_idx": int(fm["train_end_idx"]),
+                "training_cutoff": fm["training_cutoff"],
+                "model": {
+                    "initial": m.initial.tolist(),
+                    "transition": m.transition.tolist(),
+                    "emission": m.emission.tolist(),
+                },
+                "occupancy": fm["occupancy"].tolist(),
+                "state_risks": fm["state_risks"].tolist(),
+                "state_returns_mean": [
+                    None if not math.isfinite(float(x)) else float(x)
+                    for x in fm["state_returns_mean"]
+                ],
+                "state_returns_std": [
+                    None if not math.isfinite(float(x)) else float(x)
+                    for x in fm["state_returns_std"]
+                ],
+                "train_directions": fm["train_directions"].tolist(),
+                "train_log_likelihood": float(fm["train_log_likelihood"]),
+            }
+        )
+    return {
+        "fold": int(out["fold"]),
+        "pred_rows": [_clean_row(r) for r in out["pred_rows"]],
+        "policy_rows": [_clean_row(r) for r in out["policy_rows"]],
+        "h04_rows": [_clean_row(r) for r in out["h04_rows"]],
+        "h05_rows": [_clean_row(r) for r in out["h05_rows"]],
+        "fold_models": models_ser,
+        "meta": out["meta"],
+    }
+
+
+def _deserialize_fold_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    def _restore_row(r: dict[str, Any]) -> dict[str, Any]:
+        out = dict(r)
+        for num_key in (
+            "prediction",
+            "state_visit_rate",
+            "state_risk",
+            "posterior_confidence",
+            "confidence",
+        ):
+            if num_key in out and out[num_key] is None:
+                out[num_key] = np.nan
+        return out
+
+    models_des = []
+    for fm in payload["fold_models"]:
+        m_dict = fm["model"]
+        models_des.append(
+            {
+                "fold": int(fm["fold"]),
+                "train_start_idx": int(fm["train_start_idx"]),
+                "train_end_idx": int(fm["train_end_idx"]),
+                "training_cutoff": fm["training_cutoff"],
+                "model": CategoricalHMM(
+                    initial=np.asarray(m_dict["initial"], dtype=float),
+                    transition=np.asarray(m_dict["transition"], dtype=float),
+                    emission=np.asarray(m_dict["emission"], dtype=float),
+                ),
+                "occupancy": np.asarray(fm["occupancy"], dtype=float),
+                "state_risks": np.asarray(fm["state_risks"], dtype=float),
+                "state_returns_mean": np.asarray(
+                    [
+                        np.nan if x is None else float(x)
+                        for x in fm["state_returns_mean"]
+                    ],
+                    dtype=float,
+                ),
+                "state_returns_std": np.asarray(
+                    [
+                        np.nan if x is None else float(x)
+                        for x in fm["state_returns_std"]
+                    ],
+                    dtype=float,
+                ),
+                "train_directions": np.asarray(fm["train_directions"], dtype=np.int64),
+                "train_log_likelihood": float(fm["train_log_likelihood"]),
+            }
+        )
+    return {
+        "fold": int(payload["fold"]),
+        "pred_rows": [_restore_row(r) for r in payload["pred_rows"]],
+        "policy_rows": payload["policy_rows"],
+        "h04_rows": payload["h04_rows"],
+        "h05_rows": payload["h05_rows"],
+        "fold_models": models_des,
+        "meta": payload["meta"],
+        "cache_hit": True,
+        "elapsed_seconds": 0.0,
+    }
+
+
+def _canonical_json_sha256(obj: Any) -> str:
+    encoded = json.dumps(
+        obj, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _run_one_fold(args: tuple[Any, ...]) -> dict[str, Any]:
     (
         fold,
@@ -215,19 +399,55 @@ def _run_one_fold(args: tuple[Any, ...]) -> dict[str, Any]:
         h05_hmm_smoothing,
         h05_markov_alpha,
         checkpoint_dir_str,
+        execution_fingerprint,
     ) = args
     import os
-    import pickle
+    import threading
     import time
 
+    train_start_chk = target_start - settings.training_window
+    train_end_chk = target_start
+    test_end_chk = min(target_start + settings.test_window, len(directions))
+    training_cutoff_chk = return_dates[train_end_chk - 1].date().isoformat()
+    expected_identity = {
+        "checkpoint_schema_version": CHECKPOINT_SCHEMA_VERSION,
+        "execution_fingerprint": execution_fingerprint,
+        "fold": int(fold),
+        "training_cutoff": training_cutoff_chk,
+        "train_start_idx": int(train_start_chk),
+        "train_end_idx": int(train_end_chk),
+        "test_end_idx": int(test_end_chk),
+    }
+
     ckpt_path = (
-        Path(checkpoint_dir_str) / f"fold-{fold:05d}.pkl"
+        Path(checkpoint_dir_str) / f"fold-{fold:05d}.json"
         if checkpoint_dir_str
         else None
     )
     if ckpt_path is not None and ckpt_path.is_file():
-        with ckpt_path.open("rb") as fh:
-            return pickle.load(fh)
+        try:
+            wrapper = json.loads(ckpt_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise ValueError(
+                f"Corrupted JSON checkpoint {ckpt_path.name}: {exc}"
+            ) from exc
+        if (
+            not isinstance(wrapper, dict)
+            or "identity" not in wrapper
+            or "payload" not in wrapper
+            or "payload_sha256" not in wrapper
+        ):
+            raise ValueError(f"Invalid JSON checkpoint envelope in {ckpt_path.name}")
+        if wrapper["identity"] != expected_identity:
+            raise ValueError(
+                f"Checkpoint fingerprint/identity mismatch in {ckpt_path.name}: incompatible study parameters, data, or version"
+            )
+        actual_payload_sha = _canonical_json_sha256(wrapper["payload"])
+        if actual_payload_sha != wrapper["payload_sha256"]:
+            raise ValueError(
+                f"Checkpoint integrity checksum mismatch in {ckpt_path.name}"
+            )
+        return _deserialize_fold_payload(wrapper["payload"])
 
     t0 = time.perf_counter()
     # Reuse the exact single-fold math by slicing only the fold window
@@ -770,13 +990,24 @@ def _run_one_fold(args: tuple[Any, ...]) -> dict[str, Any]:
         "h05_rows": h05_rows,
         "fold_models": fold_models,
         "meta": meta,
+        "cache_hit": False,
         "elapsed_seconds": time.perf_counter() - t0,
     }
     if ckpt_path is not None:
         ckpt_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = ckpt_path.with_suffix(".pkl.tmp")
-        with tmp.open("wb") as fh:
-            pickle.dump(out, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        ser_payload = _serialize_fold_payload(out)
+        wrapper = {
+            "identity": expected_identity,
+            "payload_sha256": _canonical_json_sha256(ser_payload),
+            "payload": ser_payload,
+        }
+        tmp = ckpt_path.with_name(
+            f"{ckpt_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        tmp.write_text(
+            json.dumps(wrapper, sort_keys=True, separators=(",", ":"), allow_nan=False),
+            encoding="utf-8",
+        )
         os.replace(tmp, ckpt_path)
     print(
         f"[shmm_study] fold {fold} ({training_cutoff}) done in {out['elapsed_seconds']:.1f}s",
@@ -797,6 +1028,7 @@ def shmm_shared_fit_stream(
     h05_markov_alpha: float = DEFAULT_H05_MARKOV_ALPHA,
     workers: int = 1,
     checkpoint_dir: Path | None = None,
+    execution_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     """Fit each fold's sHMM models once and emit shared predictions, policies, H04/H05, and fold metadata."""
     from concurrent.futures import ProcessPoolExecutor
@@ -808,6 +1040,20 @@ def shmm_shared_fit_stream(
         (len(directions) - settings.training_window) / settings.test_window
     )
     ckpt_str = str(checkpoint_dir) if checkpoint_dir is not None else None
+    if execution_fingerprint is None:
+        execution_fingerprint = _build_execution_fingerprint(
+            input_sha256="unspecified",
+            manifest_sha256="unspecified",
+            instrument=instrument,
+            member="unspecified",
+            price_column="Close",
+            start=start,
+            end=end,
+            settings=settings,
+            coverage_bounds=coverage_bounds,
+            h05_hmm_smoothing=h05_hmm_smoothing,
+            h05_markov_alpha=h05_markov_alpha,
+        )
     tasks = []
     target_start = settings.training_window
     fold = 0
@@ -825,6 +1071,7 @@ def shmm_shared_fit_stream(
                 h05_hmm_smoothing,
                 h05_markov_alpha,
                 ckpt_str,
+                execution_fingerprint,
             )
         )
         target_start = min(target_start + settings.test_window, len(directions))
@@ -862,6 +1109,11 @@ def shmm_shared_fit_stream(
         "total_folds": int(total_folds),
         "n_full_folds": int(sum(1 for f in fold_meta if not f["is_partial_fold"])),
         "n_partial_folds": int(sum(1 for f in fold_meta if f["is_partial_fold"])),
+        "trained_folds": int(sum(1 for r in results if not r.get("cache_hit", False))),
+        "checkpoint_cache_hits": int(
+            sum(1 for r in results if r.get("cache_hit", False))
+        ),
+        "execution_fingerprint": execution_fingerprint,
     }
 
 
@@ -1648,9 +1900,27 @@ def run_shmm_study(
     output_dir: Path,
 ) -> dict[str, Any]:
     """Execute a complete verified sHMM study (B2-1B ^GSPC causal or B2-D SPY causal)."""
+    import time as _time
+
+    _run_t0 = _time.perf_counter()
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     close, provenance = load_prices(prices_path, manifest_path, price_column, member)
+    member_sha = _sha256_file(prices_path)
+    manifest_sha = _sha256_file(manifest_path)
+    exec_fingerprint = _build_execution_fingerprint(
+        input_sha256=member_sha,
+        manifest_sha256=manifest_sha,
+        instrument=instrument,
+        member=member,
+        price_column=price_column,
+        start=sample_start,
+        end=end,
+        settings=settings,
+        coverage_bounds=coverage_bounds,
+        h05_hmm_smoothing=DEFAULT_H05_HMM_SMOOTHING,
+        h05_markov_alpha=DEFAULT_H05_MARKOV_ALPHA,
+    )
 
     stream = shmm_shared_fit_stream(
         close,
@@ -1661,6 +1931,7 @@ def run_shmm_study(
         coverage_bounds=coverage_bounds,
         workers=workers,
         checkpoint_dir=checkpoint_dir,
+        execution_fingerprint=exec_fingerprint,
     )
     preds = stream["predictions"].copy()
     pols = stream["policy_decisions"].copy()
@@ -1760,8 +2031,23 @@ def run_shmm_study(
     cc_df = _compute_common_coverage_comparison(rc_df)
     cc_df.to_csv(output_dir / "common_coverage_comparison.csv", index=False)
 
-    # 5. fold_diagnostics.csv
-    stream["fold_meta"].to_csv(output_dir / "fold_diagnostics.csv", index=False)
+    # 5. fold_diagnostics.csv (explicit canonical column order)
+    fold_diag_cols = [
+        "fold",
+        "train_start_date",
+        "training_cutoff",
+        "test_start_date",
+        "test_end_date",
+        "n_test_targets",
+        "is_partial_fold",
+        "rr_original_abstained",
+        "ambiguity_abstained",
+        "rr_leaf_count",
+        "rr_approx_leaf_count",
+    ]
+    stream["fold_meta"][fold_diag_cols].to_csv(
+        output_dir / "fold_diagnostics.csv", index=False
+    )
 
     # 6. h04_state_risk.json
     h04_out = {
@@ -1885,19 +2171,46 @@ def run_shmm_study(
     param_hash = hashlib.sha256(
         json.dumps(params_payload, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
+    canonical_file_hashes = {
+        name: _sha256_file(output_dir / name) for name in CANONICAL_RESULT_FILES
+    }
+    canonical_results_sha = _canonical_json_sha256(canonical_file_hashes)
+    canonical_doc = {
+        "schema_version": 1,
+        "canonical_results_sha256": canonical_results_sha,
+        "files": canonical_file_hashes,
+        "execution_fingerprint": exec_fingerprint,
+        "parameter_hash": param_hash,
+    }
+    (output_dir / "canonical_hashes.json").write_text(
+        json.dumps(canonical_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+    execution_metadata = {
+        "workers": int(workers),
+        "checkpoint_used": checkpoint_dir is not None,
+        "trained_folds": int(stream["trained_folds"]),
+        "checkpoint_cache_hits": int(stream["checkpoint_cache_hits"]),
+        "elapsed_seconds": float(_time.perf_counter() - _run_t0),
+        "execution_fingerprint": exec_fingerprint,
+    }
+
     run_meta = {
         "classification": "exploration",
         "study_id": "shmm_study",
         "study_mode": study_mode,
         "parameter_hash": param_hash,
+        "execution_fingerprint": exec_fingerprint,
+        "canonical_results_sha256": canonical_results_sha,
         "provenance": provenance,
-        "manifest_file_sha256": _sha256_file(manifest_path),
-        "member_sha256": _sha256_file(prices_path),
+        "manifest_file_sha256": manifest_sha,
+        "member_sha256": member_sha,
         "methods": list(METHOD_IDS),
         "n_returns": stream["n_returns"],
         "total_folds": stream["total_folds"],
         "n_full_folds": stream["n_full_folds"],
         "n_partial_folds": stream["n_partial_folds"],
+        "execution_metadata": execution_metadata,
         "b2_1a_status": "blocked",
         "b2_1a_reason": (
             "Pidan & El-Yaniv (NeurIPS 2011) does not unambiguously specify whether "
@@ -1921,15 +2234,8 @@ def run_shmm_study(
 
     # 11. checksums.json
     artifact_files = (
-        "predictions.csv",
-        "outcomes.csv",
-        "risk_coverage_metrics.csv",
-        "common_coverage_comparison.csv",
-        "fold_diagnostics.csv",
-        "h04_state_risk.json",
-        "h05_market_state.json",
-        "state_stability.json",
-        "hypotheses.json",
+        *CANONICAL_RESULT_FILES,
+        "canonical_hashes.json",
         "run.json",
     )
     checksums = {
@@ -1941,9 +2247,13 @@ def run_shmm_study(
     return {
         "output_dir": str(output_dir),
         "parameter_hash": param_hash,
+        "execution_fingerprint": exec_fingerprint,
+        "canonical_results_sha256": canonical_results_sha,
         "n_returns": stream["n_returns"],
         "n_full_folds": stream["n_full_folds"],
         "n_partial_folds": stream["n_partial_folds"],
+        "trained_folds": int(stream["trained_folds"]),
+        "checkpoint_cache_hits": int(stream["checkpoint_cache_hits"]),
         "primary_period": primary_period,
         "primary_hypotheses": hyp_out["periods"]
         .get(primary_period, {})

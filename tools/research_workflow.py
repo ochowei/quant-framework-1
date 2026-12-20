@@ -202,6 +202,8 @@ STUDY_REGISTRY: dict[str, StudySpec] = {
             {
                 "seed",
                 "bootstrap_resamples",
+                "workers",
+                "checkpoint_dir",
             }
         ),
         uses_voo=False,
@@ -626,13 +628,26 @@ def _validate_shmm_study_params(
         default=5000,
         field="bootstrap_resamples",
     )
+    workers = _parse_int(get_param("workers"), default=4, field="workers")
     if seed < 0:
         raise WorkflowValidationError("seed must be nonnegative")
     if resamples < 1 or resamples > 50000:
         raise WorkflowValidationError("bootstrap_resamples must be in [1, 50000]")
+    if workers < 1 or workers > 16:
+        raise WorkflowValidationError("workers must be in [1, 16]")
+    ckpt_raw = _clean_str(get_param("checkpoint_dir"))
+    checkpoint_dir: str | None = None
+    if ckpt_raw:
+        if ckpt_raw.startswith("/") or "\\" in ckpt_raw or ".." in Path(ckpt_raw).parts:
+            raise WorkflowValidationError(
+                "checkpoint_dir must be a safe repository-relative path without '..'"
+            )
+        checkpoint_dir = ckpt_raw
     return {
         "seed": seed,
         "bootstrap_resamples": resamples,
+        "workers": workers,
+        "checkpoint_dir": checkpoint_dir,
     }
 
 
@@ -917,7 +932,18 @@ def build_script_command(
             str(sp["seed"]),
             "--bootstrap-resamples",
             str(sp["bootstrap_resamples"]),
+            "--workers",
+            str(sp["workers"]),
         ]
+        if sp.get("checkpoint_dir"):
+            ckpt_path = (root_resolved / sp["checkpoint_dir"]).resolve()
+            try:
+                ckpt_path.relative_to(root_resolved)
+            except ValueError as exc:
+                raise WorkflowValidationError(
+                    "checkpoint_dir resolves outside repository root"
+                ) from exc
+            cmd.extend(["--checkpoint-dir", str(ckpt_path)])
         if req.mode == "dry_run":
             cmd.append("--dry-run")
         return cmd, output_dir
@@ -1162,6 +1188,7 @@ def verify_study_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, A
             "h05_market_state.json",
             "state_stability.json",
             "hypotheses.json",
+            "canonical_hashes.json",
             "run.json",
             "checksums.json",
             "script_run.json",

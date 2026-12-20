@@ -1046,7 +1046,10 @@ def test_workflow_topology_permissions_and_three_state_compatibility():
     assert reusable["permissions"] == {"contents": "read"}
     study_job = reusable["jobs"]["study"]
     assert study_job["permissions"] == {"contents": "read"}
-    assert int(study_job["timeout-minutes"]) <= 60
+    assert (
+        reusable["on"]["workflow_call"]["inputs"]["timeout_minutes"]["default"] == "45"
+    )
+    assert study_job["timeout-minutes"] == "${{ inputs.timeout_minutes }}"
     steps = study_job["steps"]
     checkout = next(
         s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")
@@ -1695,7 +1698,9 @@ def test_shmm_study_workflow_registration_and_dry_run():
 
     # Reusable workflow supports controlled timeout_minutes (default 45, max 360)
     reusable = _load_workflow_yaml("reusable-research-study.yml")
-    assert reusable["on"]["workflow_call"]["inputs"]["timeout_minutes"]["default"] == "45"
+    assert (
+        reusable["on"]["workflow_call"]["inputs"]["timeout_minutes"]["default"] == "45"
+    )
     assert int(wf["jobs"]["study"]["with"]["timeout_minutes"]) == 360
 
     # Reject out-of-range workers and out-of-repo checkpoint_dir
