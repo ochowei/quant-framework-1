@@ -65,6 +65,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bootstrap-resamples", type=int, default=5000)
     parser.add_argument("--bootstrap-seed", type=int, default=20261220)
     parser.add_argument("--primary-block-length", type=int, default=20)
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--checkpoint-dir", type=Path)
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -121,9 +123,13 @@ def main(argv: list[str] | None = None) -> int:
         str(args.bootstrap_seed),
         "--primary-block-length",
         str(args.primary_block_length),
+        "--workers",
+        str(args.workers),
         "--output",
         str(output_dir),
     ]
+    if args.checkpoint_dir is not None:
+        cmd.extend(["--checkpoint-dir", str(args.checkpoint_dir.resolve())])
     if args.dry_run:
         print(
             json.dumps(

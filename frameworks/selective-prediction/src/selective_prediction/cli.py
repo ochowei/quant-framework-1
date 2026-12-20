@@ -74,6 +74,8 @@ def parser():
         choices=["spy_validation", "gspc_causal"],
         default="spy_validation",
     )
+    cli.add_argument("--workers", type=int, default=1)
+    cli.add_argument("--checkpoint-dir", type=Path)
     cli.add_argument("--freeze-record", type=Path)
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--signal-prices", type=Path)
@@ -364,6 +366,8 @@ def main():
                 bootstrap_resamples=int(args.bootstrap_resamples),
                 bootstrap_seed=int(args.bootstrap_seed),
                 primary_block_length=int(args.primary_block_length),
+                workers=int(args.workers),
+                checkpoint_dir=args.checkpoint_dir,
                 output_dir=args.output,
             )
         except (KeyError, TypeError, ValueError, OSError, OverflowError) as error:

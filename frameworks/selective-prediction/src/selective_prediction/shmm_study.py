@@ -202,24 +202,43 @@ def _ambiguity_policy_mask(
 _DEFAULT_SETTINGS = ShmmSettings()
 
 
-def shmm_shared_fit_stream(
-    close: pd.Series,
-    instrument: str,
-    start: str,
-    end: str,
-    settings: ShmmSettings = _DEFAULT_SETTINGS,
-    *,
-    coverage_bounds: tuple[float, ...] = DEFAULT_COVERAGE_BOUNDS,
-    h05_hmm_smoothing: float = DEFAULT_H05_HMM_SMOOTHING,
-    h05_markov_alpha: float = DEFAULT_H05_MARKOV_ALPHA,
-) -> dict[str, Any]:
-    """Fit each fold's sHMM models once and emit shared predictions, policies, H04/H05, and fold metadata."""
-    return_dates, returns, directions = _prepare_shmm_returns(
-        close, start, end, settings
+def _run_one_fold(args: tuple[Any, ...]) -> dict[str, Any]:
+    (
+        fold,
+        target_start,
+        return_dates,
+        returns,
+        directions,
+        instrument,
+        settings,
+        coverage_bounds,
+        h05_hmm_smoothing,
+        h05_markov_alpha,
+        checkpoint_dir_str,
+    ) = args
+    import os
+    import pickle
+    import time
+
+    ckpt_path = (
+        Path(checkpoint_dir_str) / f"fold-{fold:05d}.pkl"
+        if checkpoint_dir_str
+        else None
     )
-    total_folds = ceil(
-        (len(directions) - settings.training_window) / settings.test_window
-    )
+    if ckpt_path is not None and ckpt_path.is_file():
+        with ckpt_path.open("rb") as fh:
+            return pickle.load(fh)
+
+    t0 = time.perf_counter()
+    # Reuse the exact single-fold math by slicing only the fold window
+    # (returns[train_start : test_end] => close series with length test_end - train_start + 1)
+    train_start = target_start - settings.training_window
+    train_end = target_start
+    test_end = min(target_start + settings.test_window, len(directions))
+    test_targets = np.arange(train_end, test_end, dtype=np.int64)
+    is_partial_fold = len(test_targets) < settings.test_window
+    training_cutoff = return_dates[train_end - 1].date().isoformat()
+    fold_seed = settings.seed + fold * 10000
     state_methods = {"naive", "rli", "rr-original", "rr-approximation"}
 
     pred_rows: list[dict[str, Any]] = []
@@ -227,529 +246,297 @@ def shmm_shared_fit_stream(
     h04_rows: list[dict[str, Any]] = []
     h05_rows: list[dict[str, Any]] = []
     fold_models: list[dict[str, Any]] = []
-    fold_meta: list[dict[str, Any]] = []
+    meta = {
+        "fold": fold,
+        "train_start_date": return_dates[train_start].date().isoformat(),
+        "training_cutoff": training_cutoff,
+        "test_start_date": return_dates[train_end].date().isoformat(),
+        "test_end_date": return_dates[test_end - 1].date().isoformat(),
+        "n_test_targets": len(test_targets),
+        "is_partial_fold": bool(is_partial_fold),
+        "rr_original_abstained": False,
+        "ambiguity_abstained": False,
+        "rr_leaf_count": None,
+        "rr_approx_leaf_count": None,
+    }
+    policy_specs: list[tuple[str, float, bool]] = [
+        (f"coverage_{cb:.1f}", float(cb), False) for cb in coverage_bounds
+    ]
+    policy_specs.append(("accept_all_valid", 1.0, True))
 
-    target_start = settings.training_window
-    fold = 0
-    while target_start < len(directions) and fold < total_folds:
-        train_start = target_start - settings.training_window
-        train_end = target_start
-        test_end = min(target_start + settings.test_window, len(directions))
-        test_targets = np.arange(train_end, test_end, dtype=np.int64)
-        is_partial_fold = len(test_targets) < settings.test_window
-        training_cutoff = return_dates[train_end - 1].date().isoformat()
-        fold_seed = settings.seed + fold * 10000
-
-        fold_meta.append(
+    if set(settings.methods) & state_methods:
+        train_targets = np.arange(
+            train_start + settings.observation_length, train_end, dtype=np.int64
+        )
+        train_observations = _encode_contexts(
+            directions, train_targets, settings.observation_length
+        )
+        training_labels = directions[train_targets]
+        root_fit = fit_categorical_hmm(
+            [train_observations],
+            n_states=settings.hidden_states,
+            n_symbols=2**settings.observation_length,
+            restarts=settings.restarts,
+            seed=fold_seed,
+            max_iter=settings.max_iter,
+        )
+        root = root_fit.model
+        root_train_posterior, _, _ = forward_backward(root, train_observations)
+        root_stats = state_statistics(root_train_posterior, training_labels)
+        root_baseline_pw = float(np.sum(root_stats.visit_rates * root_stats.risks))
+        root_risks_hard, root_baseline_hard = _hard_state_statistics(
+            root_train_posterior, training_labels, root_stats.labels
+        )
+        root_hard_train_states = np.argmax(root_train_posterior, axis=1)
+        train_rets = returns[train_targets]
+        state_ret_mean = np.full(root.n_states, np.nan, dtype=float)
+        state_ret_std = np.full(root.n_states, np.nan, dtype=float)
+        for s in range(root.n_states):
+            m = root_hard_train_states == s
+            if m.any():
+                state_ret_mean[s] = float(train_rets[m].mean())
+                state_ret_std[s] = (
+                    float(train_rets[m].std(ddof=1)) if m.sum() > 1 else 0.0
+                )
+        fold_models.append(
             {
                 "fold": fold,
-                "train_start_date": return_dates[train_start].date().isoformat(),
+                "train_start_idx": int(train_start),
+                "train_end_idx": int(train_end),
                 "training_cutoff": training_cutoff,
-                "test_start_date": return_dates[train_end].date().isoformat(),
-                "test_end_date": return_dates[test_end - 1].date().isoformat(),
-                "n_test_targets": len(test_targets),
-                "is_partial_fold": bool(is_partial_fold),
-                "rr_original_abstained": False,
-                "ambiguity_abstained": False,
-                "rr_leaf_count": None,
-                "rr_approx_leaf_count": None,
+                "model": root,
+                "occupancy": root_stats.visit_rates.copy(),
+                "state_risks": root_stats.risks.copy(),
+                "state_returns_mean": state_ret_mean,
+                "state_returns_std": state_ret_std,
+                "train_directions": directions[train_start:train_end].copy(),
+                "train_log_likelihood": float(root_fit.log_likelihood),
             }
         )
-
-        # Build policy schedule: coverage_0.1 .. coverage_1.0 plus explicit accept_all_valid
-        policy_specs: list[tuple[str, float, bool]] = [
-            (f"coverage_{cb:.1f}", float(cb), False) for cb in coverage_bounds
+        test_observations = _encode_contexts(
+            directions, test_targets, settings.observation_length
+        )
+        all_observations = np.concatenate((train_observations, test_observations))
+        root_test_posterior = forward_filter(root, all_observations)[
+            len(train_observations) :
         ]
-        policy_specs.append(("accept_all_valid", 1.0, True))
+        root_test_states = np.argmax(root_test_posterior, axis=1)
 
-        if set(settings.methods) & state_methods:
-            train_targets = np.arange(
-                train_start + settings.observation_length, train_end, dtype=np.int64
-            )
-            train_observations = _encode_contexts(
-                directions, train_targets, settings.observation_length
-            )
-            training_labels = directions[train_targets]
-            root_fit = fit_categorical_hmm(
-                [train_observations],
-                n_states=settings.hidden_states,
-                n_symbols=2**settings.observation_length,
-                restarts=settings.restarts,
-                seed=fold_seed,
-                max_iter=settings.max_iter,
-            )
-            root = root_fit.model
-            root_train_posterior, _, _ = forward_backward(root, train_observations)
-            root_stats = state_statistics(root_train_posterior, training_labels)
-            root_baseline_pw = float(np.sum(root_stats.visit_rates * root_stats.risks))
-            root_risks_hard, root_baseline_hard = _hard_state_statistics(
-                root_train_posterior, training_labels, root_stats.labels
-            )
-            root_hard_train_states = np.argmax(root_train_posterior, axis=1)
-            train_rets = returns[train_targets]
-            state_ret_mean = np.full(root.n_states, np.nan, dtype=float)
-            state_ret_std = np.full(root.n_states, np.nan, dtype=float)
-            for s in range(root.n_states):
-                m = root_hard_train_states == s
-                if m.any():
-                    state_ret_mean[s] = float(train_rets[m].mean())
-                    state_ret_std[s] = (
-                        float(train_rets[m].std(ddof=1)) if m.sum() > 1 else 0.0
-                    )
-
-            fold_models.append(
+        for idx, target in enumerate(test_targets):
+            s_id = int(root_test_states[idx])
+            actual_dir = int(directions[target])
+            err = int(int(root_stats.labels[s_id]) != actual_dir)
+            h04_rows.append(
                 {
+                    "method": "root",
                     "fold": fold,
-                    "train_start_idx": int(train_start),
-                    "train_end_idx": int(train_end),
-                    "training_cutoff": training_cutoff,
-                    "model": root,
-                    "occupancy": root_stats.visit_rates.copy(),
-                    "state_risks": root_stats.risks.copy(),
-                    "state_returns_mean": state_ret_mean,
-                    "state_returns_std": state_ret_std,
-                    "train_directions": directions[train_start:train_end].copy(),
-                    "train_log_likelihood": float(root_fit.log_likelihood),
+                    "decision_date": return_dates[target - 1].date().isoformat(),
+                    "target_end_date": return_dates[target].date().isoformat(),
+                    "state_id": s_id,
+                    "risk_pw": float(root_stats.risks[s_id]),
+                    "baseline_pw": root_baseline_pw,
+                    "risk_hard": float(root_risks_hard[s_id]),
+                    "baseline_hard": root_baseline_hard,
+                    "error": err,
+                    "error_hard": err,
                 }
             )
 
-            test_observations = _encode_contexts(
-                directions, test_targets, settings.observation_length
+        p_up_hmm = predict_next_direction_probs(
+            root,
+            root_test_posterior,
+            test_observations,
+            obs_length=settings.observation_length,
+            smoothing=h05_hmm_smoothing,
+        )
+        markov_probs = _fit_markov_order1(
+            directions[train_start:train_end], alpha=h05_markov_alpha
+        )
+        prev_dirs = directions[test_targets - 1]
+        p_up_markov = markov_probs[prev_dirs]
+        bern_train = directions[train_start:train_end]
+        p_up_bern = (float(bern_train.sum()) + h05_markov_alpha) / (
+            len(bern_train) + 2.0 * h05_markov_alpha
+        )
+        for idx, target in enumerate(test_targets):
+            actual_dir = int(directions[target])
+            h05_rows.append(
+                {
+                    "fold": fold,
+                    "decision_date": return_dates[target - 1].date().isoformat(),
+                    "target_end_date": return_dates[target].date().isoformat(),
+                    "actual_direction": actual_dir,
+                    "p_up_hmm": float(p_up_hmm[idx]),
+                    "p_up_markov": float(p_up_markov[idx]),
+                    "p_up_bernoulli": float(p_up_bern),
+                }
             )
-            all_observations = np.concatenate((train_observations, test_observations))
-            root_test_posterior = forward_filter(root, all_observations)[
-                len(train_observations) :
-            ]
-            root_test_states = np.argmax(root_test_posterior, axis=1)
 
-            # H04 records for Root HMM (causal filtered state, no test calibration)
+        def _emit_state(
+            method_name: str,
+            states_arr: np.ndarray,
+            posterior_arr: np.ndarray,
+            visit_rates_arr: np.ndarray,
+            risks_arr: np.ndarray,
+            labels_arr: np.ndarray,
+            paths_tuple: tuple[tuple[int, ...], ...],
+            *,
+            randomized: bool,
+            seed_offset: int,
+        ) -> None:
+            preds_arr = labels_arr[states_arr]
             for idx, target in enumerate(test_targets):
-                s_id = int(root_test_states[idx])
-                actual_dir = int(directions[target])
-                err = int(int(root_stats.labels[s_id]) != actual_dir)
-                h04_rows.append(
+                s_id = int(states_arr[idx])
+                feature_end = return_dates[target - 1].date().isoformat()
+                target_end = return_dates[target].date().isoformat()
+                pred_id = f"shmm:{instrument}:{method_name}:{fold}:{target_end}"
+                pred_rows.append(
                     {
-                        "method": "root",
+                        "prediction_id": pred_id,
+                        "instrument": instrument,
                         "fold": fold,
-                        "decision_date": return_dates[target - 1].date().isoformat(),
-                        "target_end_date": return_dates[target].date().isoformat(),
-                        "state_id": s_id,
-                        "risk_pw": float(root_stats.risks[s_id]),
-                        "baseline_pw": root_baseline_pw,
-                        "risk_hard": float(root_risks_hard[s_id]),
-                        "baseline_hard": root_baseline_hard,
-                        "error": err,
-                        "error_hard": err,
+                        "is_partial_fold": bool(is_partial_fold),
+                        "method": method_name,
+                        "decision_date": feature_end,
+                        "information_cutoff": feature_end,
+                        "feature_end_date": feature_end,
+                        "target_end_date": target_end,
+                        "training_cutoff": training_cutoff,
+                        "prediction": int(preds_arr[idx]),
+                        "has_valid_direction": True,
+                        "state_path": "/".join(str(p) for p in paths_tuple[s_id]),
+                        "state_visit_rate": float(visit_rates_arr[s_id]),
+                        "state_risk": float(risks_arr[s_id]),
+                        "posterior_confidence": float(posterior_arr[idx, s_id]),
+                        "confidence": np.nan,
+                        "abstention_reason": None,
+                        "actual": float(returns[target]),
+                        "actual_direction": int(directions[target]),
                     }
                 )
-
-            # H05 observable next-direction predictive log loss (causal)
-            p_up_hmm = predict_next_direction_probs(
-                root,
-                root_test_posterior,
-                test_observations,
-                obs_length=settings.observation_length,
-                smoothing=h05_hmm_smoothing,
-            )
-            markov_probs = _fit_markov_order1(
-                directions[train_start:train_end], alpha=h05_markov_alpha
-            )
-            prev_dirs = directions[test_targets - 1]
-            p_up_markov = markov_probs[prev_dirs]
-            bern_train = directions[train_start:train_end]
-            p_up_bern = (float(bern_train.sum()) + h05_markov_alpha) / (
-                len(bern_train) + 2.0 * h05_markov_alpha
-            )
-            for idx, target in enumerate(test_targets):
-                actual_dir = int(directions[target])
-                h05_rows.append(
-                    {
-                        "fold": fold,
-                        "decision_date": return_dates[target - 1].date().isoformat(),
-                        "target_end_date": return_dates[target].date().isoformat(),
-                        "actual_direction": actual_dir,
-                        "p_up_hmm": float(p_up_hmm[idx]),
-                        "p_up_markov": float(p_up_markov[idx]),
-                        "p_up_bernoulli": float(p_up_bern),
-                    }
+            for p_name, cb, acc_all in policy_specs:
+                accepted, tr_exp, te_exp = _state_policy_mask(
+                    states_arr,
+                    visit_rates_arr,
+                    risks_arr,
+                    coverage_bound=cb,
+                    randomized=randomized,
+                    seed=fold_seed + seed_offset + round(cb * 100),
+                    accept_all_valid=acc_all,
                 )
-
-            def _emit_state_method(
-                method_name: str,
-                states_arr: np.ndarray,
-                posterior_arr: np.ndarray,
-                visit_rates_arr: np.ndarray,
-                risks_arr: np.ndarray,
-                labels_arr: np.ndarray,
-                paths_tuple: tuple[tuple[int, ...], ...],
-                *,
-                randomized: bool,
-                seed_offset: int,
-                _test_targets: np.ndarray = test_targets,
-                _fold: int = fold,
-                _is_partial_fold: bool = is_partial_fold,
-                _training_cutoff: str = training_cutoff,
-                _policy_specs: list[tuple[str, float, bool]] = policy_specs,
-                _fold_seed: int = fold_seed,
-            ) -> None:
-                preds_arr = labels_arr[states_arr]
-                for idx, target in enumerate(_test_targets):
-                    s_id = int(states_arr[idx])
-                    feature_end = return_dates[target - 1].date().isoformat()
+                for idx, target in enumerate(test_targets):
                     target_end = return_dates[target].date().isoformat()
-                    pred_id = f"shmm:{instrument}:{method_name}:{_fold}:{target_end}"
-                    pred_rows.append(
+                    pred_id = f"shmm:{instrument}:{method_name}:{fold}:{target_end}"
+                    policy_rows.append(
                         {
                             "prediction_id": pred_id,
-                            "instrument": instrument,
-                            "fold": _fold,
-                            "is_partial_fold": bool(_is_partial_fold),
+                            "fold": fold,
                             "method": method_name,
-                            "decision_date": feature_end,
-                            "information_cutoff": feature_end,
-                            "feature_end_date": feature_end,
-                            "target_end_date": target_end,
-                            "training_cutoff": _training_cutoff,
-                            "prediction": int(preds_arr[idx]),
+                            "policy": p_name,
+                            "coverage_bound": float(cb),
+                            "rejection_budget": 0.0 if acc_all else round(1.0 - cb, 6),
+                            "accepted": bool(accepted[idx]),
                             "has_valid_direction": True,
-                            "state_path": "/".join(str(p) for p in paths_tuple[s_id]),
-                            "state_visit_rate": float(visit_rates_arr[s_id]),
-                            "state_risk": float(risks_arr[s_id]),
-                            "posterior_confidence": float(posterior_arr[idx, s_id]),
-                            "confidence": np.nan,
-                            "abstention_reason": None,
-                            "actual": float(returns[target]),
-                            "actual_direction": int(directions[target]),
+                            "training_expected_rejection_rate": tr_exp,
+                            "expected_test_rejection_rate": te_exp,
                         }
                     )
-                for p_name, cb, acc_all in _policy_specs:
-                    accepted, tr_exp, te_exp = _state_policy_mask(
-                        states_arr,
-                        visit_rates_arr,
-                        risks_arr,
-                        coverage_bound=cb,
-                        randomized=randomized,
-                        seed=_fold_seed + seed_offset + round(cb * 100),
-                        accept_all_valid=acc_all,
-                    )
-                    for idx, target in enumerate(_test_targets):
-                        target_end = return_dates[target].date().isoformat()
-                        pred_id = (
-                            f"shmm:{instrument}:{method_name}:{_fold}:{target_end}"
-                        )
-                        policy_rows.append(
-                            {
-                                "prediction_id": pred_id,
-                                "fold": _fold,
-                                "method": method_name,
-                                "policy": p_name,
-                                "coverage_bound": float(cb),
-                                "rejection_budget": 0.0
-                                if acc_all
-                                else round(1.0 - cb, 6),
-                                "accepted": bool(accepted[idx]),
-                                "has_valid_direction": True,
-                                "training_expected_rejection_rate": tr_exp,
-                                "expected_test_rejection_rate": te_exp,
-                            }
-                        )
 
-            if "naive" in settings.methods:
-                _emit_state_method(
-                    "naive",
-                    root_test_states,
-                    root_test_posterior,
-                    root_stats.visit_rates,
-                    root_stats.risks,
-                    root_stats.labels,
-                    tuple((s,) for s in range(root.n_states)),
-                    randomized=False,
-                    seed_offset=100,
-                )
-            if "rli" in settings.methods:
-                _emit_state_method(
-                    "rli",
-                    root_test_states,
-                    root_test_posterior,
-                    root_stats.visit_rates,
-                    root_stats.risks,
-                    root_stats.labels,
-                    tuple((s,) for s in range(root.n_states)),
-                    randomized=True,
-                    seed_offset=200,
-                )
-            if "rr-original" in settings.methods:
-                try:
-                    rr_orig = fit_rr_original(
-                        root,
-                        train_observations,
-                        training_labels,
-                        visit_bound=settings.rr_visit_bound,
-                        restarts=settings.restarts,
-                        refinement_states=settings.hidden_states,
-                        seed=fold_seed + 2000,
-                        max_iter=settings.max_iter,
-                        max_refinements=settings.rr_max_refinements,
-                    )
-                    rr_post = rr_original_test_posteriors(
-                        rr_orig, train_observations, test_observations
-                    )
-                    rr_states = most_likely_aggregate_states(
-                        rr_post, rr_orig.leaf_paths
-                    )
-                    fold_meta[-1]["rr_leaf_count"] = len(rr_orig.leaf_paths)
-                    # Secondary H04 for RR Original
-                    rr_train_post, _, _ = forward_backward(
-                        rr_orig.model, train_observations
-                    )
-                    rr_base_pw = float(np.sum(rr_orig.visit_rates * rr_orig.risks))
-                    rr_risks_hard, rr_base_hard = _hard_state_statistics(
-                        rr_train_post, training_labels, rr_orig.labels
-                    )
-                    for idx, target in enumerate(test_targets):
-                        s_id = int(rr_states[idx])
-                        actual_dir = int(directions[target])
-                        err = int(int(rr_orig.labels[s_id]) != actual_dir)
-                        h04_rows.append(
-                            {
-                                "method": "rr-original",
-                                "fold": fold,
-                                "decision_date": return_dates[target - 1]
-                                .date()
-                                .isoformat(),
-                                "target_end_date": return_dates[target]
-                                .date()
-                                .isoformat(),
-                                "state_id": s_id,
-                                "risk_pw": float(rr_orig.risks[s_id]),
-                                "baseline_pw": rr_base_pw,
-                                "risk_hard": float(rr_risks_hard[s_id]),
-                                "baseline_hard": rr_base_hard,
-                                "error": err,
-                                "error_hard": err,
-                            }
-                        )
-                    _emit_state_method(
-                        "rr-original",
-                        rr_states,
-                        rr_post,
-                        rr_orig.visit_rates,
-                        rr_orig.risks,
-                        rr_orig.labels,
-                        rr_orig.leaf_paths,
-                        randomized=False,
-                        seed_offset=300,
-                    )
-                except RRRefinementError as error:
-                    fold_meta[-1]["rr_original_abstained"] = True
-                    reason = str(error)
-                    for target in test_targets:
-                        feature_end = return_dates[target - 1].date().isoformat()
-                        target_end = return_dates[target].date().isoformat()
-                        pred_id = f"shmm:{instrument}:rr-original:{fold}:{target_end}"
-                        pred_rows.append(
-                            {
-                                "prediction_id": pred_id,
-                                "instrument": instrument,
-                                "fold": fold,
-                                "is_partial_fold": bool(is_partial_fold),
-                                "method": "rr-original",
-                                "decision_date": feature_end,
-                                "information_cutoff": feature_end,
-                                "feature_end_date": feature_end,
-                                "target_end_date": target_end,
-                                "training_cutoff": training_cutoff,
-                                "prediction": np.nan,
-                                "has_valid_direction": False,
-                                "state_path": None,
-                                "state_visit_rate": np.nan,
-                                "state_risk": np.nan,
-                                "posterior_confidence": np.nan,
-                                "confidence": np.nan,
-                                "abstention_reason": reason,
-                                "actual": float(returns[target]),
-                                "actual_direction": int(directions[target]),
-                            }
-                        )
-                        for p_name, cb, acc_all in policy_specs:
-                            policy_rows.append(
-                                {
-                                    "prediction_id": pred_id,
-                                    "fold": fold,
-                                    "method": "rr-original",
-                                    "policy": p_name,
-                                    "coverage_bound": float(cb),
-                                    "rejection_budget": 0.0
-                                    if acc_all
-                                    else round(1.0 - cb, 6),
-                                    "accepted": False,
-                                    "has_valid_direction": False,
-                                    "training_expected_rejection_rate": 1.0,
-                                    "expected_test_rejection_rate": 1.0,
-                                }
-                            )
-            if "rr-approximation" in settings.methods:
-                rr_approx = fit_rr_approximation(
+        if "naive" in settings.methods:
+            _emit_state(
+                "naive",
+                root_test_states,
+                root_test_posterior,
+                root_stats.visit_rates,
+                root_stats.risks,
+                root_stats.labels,
+                tuple((s,) for s in range(root.n_states)),
+                randomized=False,
+                seed_offset=100,
+            )
+        if "rli" in settings.methods:
+            _emit_state(
+                "rli",
+                root_test_states,
+                root_test_posterior,
+                root_stats.visit_rates,
+                root_stats.risks,
+                root_stats.labels,
+                tuple((s,) for s in range(root.n_states)),
+                randomized=True,
+                seed_offset=200,
+            )
+        if "rr-original" in settings.methods:
+            try:
+                rr_orig = fit_rr_original(
                     root,
                     train_observations,
                     training_labels,
-                    test_observations,
                     visit_bound=settings.rr_visit_bound,
-                    child_restarts=settings.restarts,
-                    seed=fold_seed + 3000,
+                    restarts=settings.restarts,
+                    refinement_states=settings.hidden_states,
+                    seed=fold_seed + 2000,
                     max_iter=settings.max_iter,
-                    max_depth=settings.rr_approximation_depth,
+                    max_refinements=settings.rr_max_refinements,
                 )
-                rra_states = np.argmax(rr_approx.test_leaf_posterior, axis=1)
-                fold_meta[-1]["rr_approx_leaf_count"] = len(rr_approx.leaf_paths)
-                rra_base_pw = float(np.sum(rr_approx.visit_rates * rr_approx.risks))
-                rra_risks_hard, rra_base_hard = _hard_state_statistics(
-                    rr_approx.train_leaf_posterior, training_labels, rr_approx.labels
+                rr_post = rr_original_test_posteriors(
+                    rr_orig, train_observations, test_observations
+                )
+                rr_states = most_likely_aggregate_states(rr_post, rr_orig.leaf_paths)
+                meta["rr_leaf_count"] = len(rr_orig.leaf_paths)
+                rr_train_post, _, _ = forward_backward(
+                    rr_orig.model, train_observations
+                )
+                rr_base_pw = float(np.sum(rr_orig.visit_rates * rr_orig.risks))
+                rr_risks_hard, rr_base_hard = _hard_state_statistics(
+                    rr_train_post, training_labels, rr_orig.labels
                 )
                 for idx, target in enumerate(test_targets):
-                    s_id = int(rra_states[idx])
+                    s_id = int(rr_states[idx])
                     actual_dir = int(directions[target])
-                    err = int(int(rr_approx.labels[s_id]) != actual_dir)
+                    err = int(int(rr_orig.labels[s_id]) != actual_dir)
                     h04_rows.append(
                         {
-                            "method": "rr-approximation",
+                            "method": "rr-original",
                             "fold": fold,
                             "decision_date": return_dates[target - 1]
                             .date()
                             .isoformat(),
                             "target_end_date": return_dates[target].date().isoformat(),
                             "state_id": s_id,
-                            "risk_pw": float(rr_approx.risks[s_id]),
-                            "baseline_pw": rra_base_pw,
-                            "risk_hard": float(rra_risks_hard[s_id]),
-                            "baseline_hard": rra_base_hard,
+                            "risk_pw": float(rr_orig.risks[s_id]),
+                            "baseline_pw": rr_base_pw,
+                            "risk_hard": float(rr_risks_hard[s_id]),
+                            "baseline_hard": rr_base_hard,
                             "error": err,
                             "error_hard": err,
                         }
                     )
-                _emit_state_method(
-                    "rr-approximation",
-                    rra_states,
-                    rr_approx.test_leaf_posterior,
-                    rr_approx.visit_rates,
-                    rr_approx.risks,
-                    rr_approx.labels,
-                    rr_approx.leaf_paths,
+                _emit_state(
+                    "rr-original",
+                    rr_states,
+                    rr_post,
+                    rr_orig.visit_rates,
+                    rr_orig.risks,
+                    rr_orig.labels,
+                    rr_orig.leaf_paths,
                     randomized=False,
-                    seed_offset=400,
+                    seed_offset=300,
                 )
-
-        if "ambiguity" in settings.methods:
-            amb_train_targets = np.arange(
-                train_start + settings.ambiguity_sequence_length,
-                train_end,
-                dtype=np.int64,
-            )
-            amb_train = np.stack(
-                [
-                    directions[i - settings.ambiguity_sequence_length : i]
-                    for i in amb_train_targets
-                ]
-            )
-            amb_labels = directions[amb_train_targets]
-            amb_test = np.stack(
-                [
-                    directions[i - settings.ambiguity_sequence_length : i]
-                    for i in test_targets
-                ]
-            )
-            try:
-                models = {}
-                for direction in (0, 1):
-                    cls_seqs = amb_train[amb_labels == direction]
-                    if not len(cls_seqs):
-                        raise AmbiguityThresholdUnavailable(
-                            f"Training window has no class {direction} sequences"
-                        )
-                    models[direction] = fit_categorical_hmm(
-                        cls_seqs,
-                        n_states=settings.ambiguity_hidden_states,
-                        n_symbols=2,
-                        restarts=settings.restarts,
-                        seed=fold_seed + 5000 + direction,
-                        max_iter=settings.max_iter,
-                    ).model
-                tr_diff = (
-                    sequence_log_likelihoods(models[1], amb_train)
-                    - sequence_log_likelihoods(models[0], amb_train)
-                ) / amb_train.shape[1]
-                te_diff = (
-                    sequence_log_likelihoods(models[1], amb_test)
-                    - sequence_log_likelihoods(models[0], amb_test)
-                ) / amb_test.shape[1]
-                tr_conf = np.abs(tr_diff)
-                te_conf = np.abs(te_diff)
-                te_preds = (te_diff >= 0).astype(np.int64)
-                for idx, target in enumerate(test_targets):
-                    feature_end = return_dates[target - 1].date().isoformat()
-                    target_end = return_dates[target].date().isoformat()
-                    pred_id = f"shmm:{instrument}:ambiguity:{fold}:{target_end}"
-                    pred_rows.append(
-                        {
-                            "prediction_id": pred_id,
-                            "instrument": instrument,
-                            "fold": fold,
-                            "is_partial_fold": bool(is_partial_fold),
-                            "method": "ambiguity",
-                            "decision_date": feature_end,
-                            "information_cutoff": feature_end,
-                            "feature_end_date": feature_end,
-                            "target_end_date": target_end,
-                            "training_cutoff": training_cutoff,
-                            "prediction": int(te_preds[idx]),
-                            "has_valid_direction": True,
-                            "state_path": None,
-                            "state_visit_rate": np.nan,
-                            "state_risk": np.nan,
-                            "posterior_confidence": np.nan,
-                            "confidence": float(te_conf[idx]),
-                            "abstention_reason": None,
-                            "actual": float(returns[target]),
-                            "actual_direction": int(directions[target]),
-                        }
-                    )
-                for p_name, cb, acc_all in policy_specs:
-                    accepted, tr_exp, te_exp = _ambiguity_policy_mask(
-                        tr_conf, te_conf, coverage_bound=cb, accept_all_valid=acc_all
-                    )
-                    for idx, target in enumerate(test_targets):
-                        target_end = return_dates[target].date().isoformat()
-                        pred_id = f"shmm:{instrument}:ambiguity:{fold}:{target_end}"
-                        policy_rows.append(
-                            {
-                                "prediction_id": pred_id,
-                                "fold": fold,
-                                "method": "ambiguity",
-                                "policy": p_name,
-                                "coverage_bound": float(cb),
-                                "rejection_budget": 0.0
-                                if acc_all
-                                else round(1.0 - cb, 6),
-                                "accepted": bool(accepted[idx]),
-                                "has_valid_direction": True,
-                                "training_expected_rejection_rate": tr_exp,
-                                "expected_test_rejection_rate": te_exp,
-                            }
-                        )
-            except AmbiguityThresholdUnavailable as error:
-                fold_meta[-1]["ambiguity_abstained"] = True
+            except RRRefinementError as error:
+                meta["rr_original_abstained"] = True
                 reason = str(error)
                 for target in test_targets:
                     feature_end = return_dates[target - 1].date().isoformat()
                     target_end = return_dates[target].date().isoformat()
-                    pred_id = f"shmm:{instrument}:ambiguity:{fold}:{target_end}"
+                    pred_id = f"shmm:{instrument}:rr-original:{fold}:{target_end}"
                     pred_rows.append(
                         {
                             "prediction_id": pred_id,
                             "instrument": instrument,
                             "fold": fold,
                             "is_partial_fold": bool(is_partial_fold),
-                            "method": "ambiguity",
+                            "method": "rr-original",
                             "decision_date": feature_end,
                             "information_cutoff": feature_end,
                             "feature_end_date": feature_end,
@@ -772,7 +559,7 @@ def shmm_shared_fit_stream(
                             {
                                 "prediction_id": pred_id,
                                 "fold": fold,
-                                "method": "ambiguity",
+                                "method": "rr-original",
                                 "policy": p_name,
                                 "coverage_bound": float(cb),
                                 "rejection_budget": 0.0
@@ -784,9 +571,285 @@ def shmm_shared_fit_stream(
                                 "expected_test_rejection_rate": 1.0,
                             }
                         )
+        if "rr-approximation" in settings.methods:
+            rr_approx = fit_rr_approximation(
+                root,
+                train_observations,
+                training_labels,
+                test_observations,
+                visit_bound=settings.rr_visit_bound,
+                child_restarts=settings.restarts,
+                seed=fold_seed + 3000,
+                max_iter=settings.max_iter,
+                max_depth=settings.rr_approximation_depth,
+            )
+            rra_states = np.argmax(rr_approx.test_leaf_posterior, axis=1)
+            meta["rr_approx_leaf_count"] = len(rr_approx.leaf_paths)
+            rra_base_pw = float(np.sum(rr_approx.visit_rates * rr_approx.risks))
+            rra_risks_hard, rra_base_hard = _hard_state_statistics(
+                rr_approx.train_leaf_posterior, training_labels, rr_approx.labels
+            )
+            for idx, target in enumerate(test_targets):
+                s_id = int(rra_states[idx])
+                actual_dir = int(directions[target])
+                err = int(int(rr_approx.labels[s_id]) != actual_dir)
+                h04_rows.append(
+                    {
+                        "method": "rr-approximation",
+                        "fold": fold,
+                        "decision_date": return_dates[target - 1].date().isoformat(),
+                        "target_end_date": return_dates[target].date().isoformat(),
+                        "state_id": s_id,
+                        "risk_pw": float(rr_approx.risks[s_id]),
+                        "baseline_pw": rra_base_pw,
+                        "risk_hard": float(rra_risks_hard[s_id]),
+                        "baseline_hard": rra_base_hard,
+                        "error": err,
+                        "error_hard": err,
+                    }
+                )
+            _emit_state(
+                "rr-approximation",
+                rra_states,
+                rr_approx.test_leaf_posterior,
+                rr_approx.visit_rates,
+                rr_approx.risks,
+                rr_approx.labels,
+                rr_approx.leaf_paths,
+                randomized=False,
+                seed_offset=400,
+            )
 
-        target_start = test_end
+    if "ambiguity" in settings.methods:
+        amb_train_targets = np.arange(
+            train_start + settings.ambiguity_sequence_length,
+            train_end,
+            dtype=np.int64,
+        )
+        amb_train = np.stack(
+            [
+                directions[i - settings.ambiguity_sequence_length : i]
+                for i in amb_train_targets
+            ]
+        )
+        amb_labels = directions[amb_train_targets]
+        amb_test = np.stack(
+            [
+                directions[i - settings.ambiguity_sequence_length : i]
+                for i in test_targets
+            ]
+        )
+        try:
+            models = {}
+            for direction in (0, 1):
+                cls_seqs = amb_train[amb_labels == direction]
+                if not len(cls_seqs):
+                    raise AmbiguityThresholdUnavailable(
+                        f"Training window has no class {direction} sequences"
+                    )
+                models[direction] = fit_categorical_hmm(
+                    cls_seqs,
+                    n_states=settings.ambiguity_hidden_states,
+                    n_symbols=2,
+                    restarts=settings.restarts,
+                    seed=fold_seed + 5000 + direction,
+                    max_iter=settings.max_iter,
+                ).model
+            tr_diff = (
+                sequence_log_likelihoods(models[1], amb_train)
+                - sequence_log_likelihoods(models[0], amb_train)
+            ) / amb_train.shape[1]
+            te_diff = (
+                sequence_log_likelihoods(models[1], amb_test)
+                - sequence_log_likelihoods(models[0], amb_test)
+            ) / amb_test.shape[1]
+            tr_conf = np.abs(tr_diff)
+            te_conf = np.abs(te_diff)
+            te_preds = (te_diff >= 0).astype(np.int64)
+            for idx, target in enumerate(test_targets):
+                feature_end = return_dates[target - 1].date().isoformat()
+                target_end = return_dates[target].date().isoformat()
+                pred_id = f"shmm:{instrument}:ambiguity:{fold}:{target_end}"
+                pred_rows.append(
+                    {
+                        "prediction_id": pred_id,
+                        "instrument": instrument,
+                        "fold": fold,
+                        "is_partial_fold": bool(is_partial_fold),
+                        "method": "ambiguity",
+                        "decision_date": feature_end,
+                        "information_cutoff": feature_end,
+                        "feature_end_date": feature_end,
+                        "target_end_date": target_end,
+                        "training_cutoff": training_cutoff,
+                        "prediction": int(te_preds[idx]),
+                        "has_valid_direction": True,
+                        "state_path": None,
+                        "state_visit_rate": np.nan,
+                        "state_risk": np.nan,
+                        "posterior_confidence": np.nan,
+                        "confidence": float(te_conf[idx]),
+                        "abstention_reason": None,
+                        "actual": float(returns[target]),
+                        "actual_direction": int(directions[target]),
+                    }
+                )
+            for p_name, cb, acc_all in policy_specs:
+                accepted, tr_exp, te_exp = _ambiguity_policy_mask(
+                    tr_conf, te_conf, coverage_bound=cb, accept_all_valid=acc_all
+                )
+                for idx, target in enumerate(test_targets):
+                    target_end = return_dates[target].date().isoformat()
+                    pred_id = f"shmm:{instrument}:ambiguity:{fold}:{target_end}"
+                    policy_rows.append(
+                        {
+                            "prediction_id": pred_id,
+                            "fold": fold,
+                            "method": "ambiguity",
+                            "policy": p_name,
+                            "coverage_bound": float(cb),
+                            "rejection_budget": 0.0 if acc_all else round(1.0 - cb, 6),
+                            "accepted": bool(accepted[idx]),
+                            "has_valid_direction": True,
+                            "training_expected_rejection_rate": tr_exp,
+                            "expected_test_rejection_rate": te_exp,
+                        }
+                    )
+        except AmbiguityThresholdUnavailable as error:
+            meta["ambiguity_abstained"] = True
+            reason = str(error)
+            for target in test_targets:
+                feature_end = return_dates[target - 1].date().isoformat()
+                target_end = return_dates[target].date().isoformat()
+                pred_id = f"shmm:{instrument}:ambiguity:{fold}:{target_end}"
+                pred_rows.append(
+                    {
+                        "prediction_id": pred_id,
+                        "instrument": instrument,
+                        "fold": fold,
+                        "is_partial_fold": bool(is_partial_fold),
+                        "method": "ambiguity",
+                        "decision_date": feature_end,
+                        "information_cutoff": feature_end,
+                        "feature_end_date": feature_end,
+                        "target_end_date": target_end,
+                        "training_cutoff": training_cutoff,
+                        "prediction": np.nan,
+                        "has_valid_direction": False,
+                        "state_path": None,
+                        "state_visit_rate": np.nan,
+                        "state_risk": np.nan,
+                        "posterior_confidence": np.nan,
+                        "confidence": np.nan,
+                        "abstention_reason": reason,
+                        "actual": float(returns[target]),
+                        "actual_direction": int(directions[target]),
+                    }
+                )
+                for p_name, cb, acc_all in policy_specs:
+                    policy_rows.append(
+                        {
+                            "prediction_id": pred_id,
+                            "fold": fold,
+                            "method": "ambiguity",
+                            "policy": p_name,
+                            "coverage_bound": float(cb),
+                            "rejection_budget": 0.0 if acc_all else round(1.0 - cb, 6),
+                            "accepted": False,
+                            "has_valid_direction": False,
+                            "training_expected_rejection_rate": 1.0,
+                            "expected_test_rejection_rate": 1.0,
+                        }
+                    )
+
+    out = {
+        "fold": fold,
+        "pred_rows": pred_rows,
+        "policy_rows": policy_rows,
+        "h04_rows": h04_rows,
+        "h05_rows": h05_rows,
+        "fold_models": fold_models,
+        "meta": meta,
+        "elapsed_seconds": time.perf_counter() - t0,
+    }
+    if ckpt_path is not None:
+        ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ckpt_path.with_suffix(".pkl.tmp")
+        with tmp.open("wb") as fh:
+            pickle.dump(out, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, ckpt_path)
+    print(
+        f"[shmm_study] fold {fold} ({training_cutoff}) done in {out['elapsed_seconds']:.1f}s",
+        flush=True,
+    )
+    return out
+
+
+def shmm_shared_fit_stream(
+    close: pd.Series,
+    instrument: str,
+    start: str,
+    end: str,
+    settings: ShmmSettings = _DEFAULT_SETTINGS,
+    *,
+    coverage_bounds: tuple[float, ...] = DEFAULT_COVERAGE_BOUNDS,
+    h05_hmm_smoothing: float = DEFAULT_H05_HMM_SMOOTHING,
+    h05_markov_alpha: float = DEFAULT_H05_MARKOV_ALPHA,
+    workers: int = 1,
+    checkpoint_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Fit each fold's sHMM models once and emit shared predictions, policies, H04/H05, and fold metadata."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    return_dates, returns, directions = _prepare_shmm_returns(
+        close, start, end, settings
+    )
+    total_folds = ceil(
+        (len(directions) - settings.training_window) / settings.test_window
+    )
+    ckpt_str = str(checkpoint_dir) if checkpoint_dir is not None else None
+    tasks = []
+    target_start = settings.training_window
+    fold = 0
+    while target_start < len(directions) and fold < total_folds:
+        tasks.append(
+            (
+                fold,
+                target_start,
+                return_dates,
+                returns,
+                directions,
+                instrument,
+                settings,
+                coverage_bounds,
+                h05_hmm_smoothing,
+                h05_markov_alpha,
+                ckpt_str,
+            )
+        )
+        target_start = min(target_start + settings.test_window, len(directions))
         fold += 1
+
+    if workers > 1 and len(tasks) > 1:
+        with ProcessPoolExecutor(max_workers=int(workers)) as pool:
+            results = list(pool.map(_run_one_fold, tasks))
+    else:
+        results = [_run_one_fold(t) for t in tasks]
+
+    results.sort(key=lambda r: r["fold"])
+    pred_rows: list[dict[str, Any]] = []
+    policy_rows: list[dict[str, Any]] = []
+    h04_rows: list[dict[str, Any]] = []
+    h05_rows: list[dict[str, Any]] = []
+    fold_models: list[dict[str, Any]] = []
+    fold_meta: list[dict[str, Any]] = []
+    for r in results:
+        pred_rows.extend(r["pred_rows"])
+        policy_rows.extend(r["policy_rows"])
+        h04_rows.extend(r["h04_rows"])
+        h05_rows.extend(r["h05_rows"])
+        fold_models.extend(r["fold_models"])
+        fold_meta.append(r["meta"])
 
     return {
         "predictions": pd.DataFrame.from_records(pred_rows),
@@ -1580,6 +1643,8 @@ def run_shmm_study(
     bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
     primary_block_length: int = DEFAULT_PRIMARY_BLOCK_LENGTH,
     block_lengths: tuple[int, ...] = DEFAULT_BLOCK_LENGTHS,
+    workers: int = 1,
+    checkpoint_dir: Path | None = None,
     output_dir: Path,
 ) -> dict[str, Any]:
     """Execute a complete verified sHMM study (B2-1B ^GSPC causal or B2-D SPY causal)."""
@@ -1594,6 +1659,8 @@ def run_shmm_study(
         end,
         settings,
         coverage_bounds=coverage_bounds,
+        workers=workers,
+        checkpoint_dir=checkpoint_dir,
     )
     preds = stream["predictions"].copy()
     pols = stream["policy_decisions"].copy()
