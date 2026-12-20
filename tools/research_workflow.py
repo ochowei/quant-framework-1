@@ -190,6 +190,22 @@ STUDY_REGISTRY: dict[str, StudySpec] = {
         ),
         uses_voo=False,
     ),
+    "shmm_study": StudySpec(
+        study_id="shmm_study",
+        title="Research 04 — Selective Prediction sHMM Study",
+        script_module="scripts.shmm_study",
+        asset="shmm_study",
+        artifact_prefix="shmm-study",
+        allowed_profiles=("spy",),
+        dividend_choices=("none", "cash"),
+        allowed_param_keys=frozenset(
+            {
+                "seed",
+                "bootstrap_resamples",
+            }
+        ),
+        uses_voo=False,
+    ),
 }
 
 
@@ -601,6 +617,25 @@ def _validate_confidence_pilot_params(
     }
 
 
+def _validate_shmm_study_params(
+    get_param: Callable[[str], Any],
+) -> dict[str, Any]:
+    seed = _parse_int(get_param("seed"), default=2011, field="seed")
+    resamples = _parse_int(
+        get_param("bootstrap_resamples"),
+        default=5000,
+        field="bootstrap_resamples",
+    )
+    if seed < 0:
+        raise WorkflowValidationError("seed must be nonnegative")
+    if resamples < 1 or resamples > 50000:
+        raise WorkflowValidationError("bootstrap_resamples must be in [1, 50000]")
+    return {
+        "seed": seed,
+        "bootstrap_resamples": resamples,
+    }
+
+
 def validate_request(
     raw: Mapping[str, Any],
     *,
@@ -675,7 +710,7 @@ def validate_request(
     fixed_period = _parse_bool(
         common_val("fixed_period"), default=False, field="fixed_period"
     )
-    if study_id == "confidence_pilot":
+    if study_id in ("confidence_pilot", "shmm_study"):
         research_start = _parse_optional_date(
             common_val("research_start"), "research_start"
         ) or date(2015, 1, 1)
@@ -688,7 +723,7 @@ def validate_request(
         end = _parse_optional_date(common_val("end"), "end") or date(2026, 12, 7)
         if not (research_start <= research_end < oos_start <= end):
             raise WorkflowValidationError(
-                "confidence_pilot dates must satisfy research_start <= research_end < oos_start <= end"
+                f"{study_id} dates must satisfy research_start <= research_end < oos_start <= end"
             )
     else:
         research_start = _parse_optional_date(
@@ -809,6 +844,14 @@ def validate_request(
             return study_params.get(key)
 
         validated_study_params = _validate_confidence_pilot_params(_get_cp_param)
+    elif spec.study_id == "shmm_study":
+
+        def _get_shmm_param(key: str) -> Any:
+            if key in raw and raw[key] not in (None, ""):
+                return raw[key]
+            return study_params.get(key)
+
+        validated_study_params = _validate_shmm_study_params(_get_shmm_param)
     else:
         validated_study_params = _validate_study_specific_params(
             spec, raw, study_params
@@ -851,6 +894,33 @@ def build_script_command(
     """Build exact subprocess argv delegating execution to the target research Script."""
     root_resolved = repo_root.resolve()
     output_dir = root_resolved / "outputs" / "local" / req.spec.asset / req.execution_id
+    if req.study_id == "shmm_study":
+        sp = req.study_params
+        cmd = [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "-m",
+            req.spec.script_module,
+            "--output",
+            str(output_dir),
+            "--research-start",
+            req.research_start.isoformat(),
+            "--research-end",
+            req.research_end.isoformat(),
+            "--oos-start",
+            (req.oos_start or date(2020, 1, 1)).isoformat(),
+            "--end",
+            (req.end or date(2026, 12, 7)).isoformat(),
+            "--seed",
+            str(sp["seed"]),
+            "--bootstrap-resamples",
+            str(sp["bootstrap_resamples"]),
+        ]
+        if req.mode == "dry_run":
+            cmd.append("--dry-run")
+        return cmd, output_dir
     if req.study_id == "confidence_pilot":
         sp = req.study_params
         cmd = [
@@ -1081,6 +1151,56 @@ def verify_study_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, A
         raise OutputIntegrityError(f"Study output directory missing: {output_dir}")
 
     subruns: dict[str, Any] = {}
+    if req.study_id == "shmm_study":
+        required_files = (
+            "predictions.csv",
+            "outcomes.csv",
+            "risk_coverage_metrics.csv",
+            "common_coverage_comparison.csv",
+            "fold_diagnostics.csv",
+            "h04_state_risk.json",
+            "h05_market_state.json",
+            "state_stability.json",
+            "hypotheses.json",
+            "run.json",
+            "checksums.json",
+            "script_run.json",
+        )
+        missing = [f for f in required_files if not (output_dir / f).is_file()]
+        if missing:
+            raise OutputIntegrityError(
+                f"shmm_study missing required output(s): {missing}"
+            )
+        checksums = _read_json(output_dir / "checksums.json")
+        files_map = checksums.get("files", checksums)
+        for fname, expected_sha in files_map.items():
+            fpath = output_dir / fname
+            if not fpath.is_file():
+                raise OutputIntegrityError(
+                    f"checksums.json references missing file: {fname}"
+                )
+            actual_sha = _sha256_file(fpath)
+            if actual_sha != expected_sha:
+                raise OutputIntegrityError(
+                    f"SHA-256 mismatch for {fname}: expected {expected_sha}, got {actual_sha}"
+                )
+        rc_rows = _read_csv_rows(output_dir / "risk_coverage_metrics.csv")
+        if not rc_rows:
+            raise OutputIntegrityError("risk_coverage_metrics.csv is empty")
+        top_files: dict[str, dict[str, Any]] = {}
+        for fpath in sorted(output_dir.iterdir()):
+            if fpath.is_file() and fpath.name != "workflow_manifest.json":
+                top_files[fpath.name] = {
+                    "sha256": _sha256_file(fpath),
+                    "size_bytes": fpath.stat().st_size,
+                }
+        return {
+            "study_id": req.study_id,
+            "file_count": len(top_files),
+            "files": top_files,
+            "subruns": subruns,
+            "risk_coverage_rows": len(rc_rows),
+        }
     if req.study_id == "confidence_pilot":
         required_files = (
             "predictions.csv",
@@ -2257,6 +2377,49 @@ def render_study_summary(
         return _render_vt_summary(req, output_dir, verification, commit)
     if req.study_id == "confidence_pilot":
         return _render_confidence_pilot_summary(req, output_dir, verification, commit)
+    if req.study_id == "shmm_study":
+        hyp = _read_json(output_dir / "hypotheses.json")
+        run = _read_json(output_dir / "run.json")
+        primary_period = hyp.get("primary_period", "historical_oos")
+        hyps = hyp.get("periods", {}).get(primary_period, {}).get("hypotheses", {})
+        lines = [
+            f"## {req.spec.title}",
+            "",
+            f"- Execution ID: `{req.execution_id}`",
+            f"- Commit: `{commit or 'unknown'}`",
+            f"- Study mode: `{run.get('study_mode', 'unknown')}`",
+            f"- Parameter hash: `{run.get('parameter_hash', 'unknown')}`",
+            f"- B2-1A paper-style non-causal status: `{run.get('b2_1a_status', 'blocked')}`",
+            "- PIT verification: `unverified`; Historical OOS is NOT prospective.",
+            "",
+            f"### Confirmatory Hypotheses ({primary_period}, Bonferroni 99% CI, L=20)",
+            "",
+            "| Hypothesis | Point Est | Materiality | 95% CI | 99% CI (Bonf.) | Verdict |",
+            "| --- | ---: | ---: | --- | --- | --- |",
+        ]
+        for hid in ("H01", "H02", "H03", "H04", "H05"):
+            h = hyps.get(hid, {})
+            ci95 = h.get("ci_95", [None, None])
+            ci99 = h.get("ci_99_bonferroni", [None, None])
+            pt = h.get("point_estimate")
+            mat = h.get("materiality_metric")
+            pt_s = f"{pt:.5f}" if isinstance(pt, (int, float)) else "NA"
+            mat_s = f"{mat:.5f}" if isinstance(mat, (int, float)) else "NA"
+            c95_s = (
+                f"[{ci95[0]:.5f}, {ci95[1]:.5f}]"
+                if all(isinstance(x, (int, float)) for x in ci95)
+                else "NA"
+            )
+            c99_s = (
+                f"[{ci99[0]:.5f}, {ci99[1]:.5f}]"
+                if all(isinstance(x, (int, float)) for x in ci99)
+                else "NA"
+            )
+            lines.append(
+                f"| {hid} | {pt_s} | {mat_s} | {c95_s} | {c99_s} | `{h.get('verdict', 'NA')}` |"
+            )
+        lines.append("")
+        return "\n".join(lines)
     return _render_gsa_summary(req, output_dir, verification, commit)
 
 

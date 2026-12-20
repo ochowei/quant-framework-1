@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 import pytest
 from pytest_bdd import given, scenario, then, when
-
 from selective_prediction.cli import main as cli_main
 from selective_prediction.hidden_markov import (
     CategoricalHMM,
@@ -80,7 +79,9 @@ def _small_settings() -> ShmmSettings:
     )
 
 
-def _write_verified_snapshot(tmp_path: Path, close: pd.Series, member: str = "etfs/SPY.csv"):
+def _write_verified_snapshot(
+    tmp_path: Path, close: pd.Series, member: str = "etfs/SPY.csv"
+):
     csv_path = tmp_path / "files" / member
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     df = pd.DataFrame(
@@ -98,6 +99,12 @@ def _write_verified_snapshot(tmp_path: Path, close: pd.Series, member: str = "et
     )
     df.to_csv(csv_path, index=False)
     digest = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    members = [{"path": member, "sha256": digest}]
+    manifest_sha = hashlib.sha256(
+        json.dumps(
+            members, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+    ).hexdigest()
     manifest_path = tmp_path / "snapshot.yaml"
     manifest_path.write_text(
         "\n".join(
@@ -109,7 +116,7 @@ def _write_verified_snapshot(tmp_path: Path, close: pd.Series, member: str = "et
                 "coverage:",
                 f"  start: '{close.index[0].strftime('%Y-%m-%d')}'",
                 f"  end: '{close.index[-1].strftime('%Y-%m-%d')}'",
-                f"sha256: {'0' * 64}",
+                f"sha256: {manifest_sha}",
                 "hash_scope: manifest",
                 "validation:",
                 "  integrity: passed",
@@ -156,30 +163,56 @@ def bdd_stream(bdd_prices):
     start = bdd_prices.index[1].strftime("%Y-%m-%d")
     end = bdd_prices.index[-1].strftime("%Y-%m-%d")
     base = shmm_shared_fit_stream(
-        bdd_prices, "SYNTH", start, end, settings, coverage_bounds=DEFAULT_COVERAGE_BOUNDS
+        bdd_prices,
+        "SYNTH",
+        start,
+        end,
+        settings,
+        coverage_bounds=DEFAULT_COVERAGE_BOUNDS,
     )
     perturbed = bdd_prices.copy()
     # Perturb prices strictly after the first fold (training 60 + test 20 = 80 returns -> index 81+)
     perturbed.iloc[81:] = perturbed.iloc[81:] * 1.37
     pert = shmm_shared_fit_stream(
-        perturbed, "SYNTH", start, end, settings, coverage_bounds=DEFAULT_COVERAGE_BOUNDS
+        perturbed,
+        "SYNTH",
+        start,
+        end,
+        settings,
+        coverage_bounds=DEFAULT_COVERAGE_BOUNDS,
     )
     return base, pert
 
 
-@then("naive and rli share identical root HMM predictions, state risks, and visit rates per fold")
+@then(
+    "naive and rli share identical root HMM predictions, state risks, and visit rates per fold"
+)
 def check_naive_rli_share_root(bdd_stream):
     base, _ = bdd_stream
     preds = base["predictions"]
-    naive = preds[preds["method"] == "naive"].sort_values(["fold", "target_end_date"]).reset_index(drop=True)
-    rli = preds[preds["method"] == "rli"].sort_values(["fold", "target_end_date"]).reset_index(drop=True)
+    naive = (
+        preds[preds["method"] == "naive"]
+        .sort_values(["fold", "target_end_date"])
+        .reset_index(drop=True)
+    )
+    rli = (
+        preds[preds["method"] == "rli"]
+        .sort_values(["fold", "target_end_date"])
+        .reset_index(drop=True)
+    )
     assert len(naive) > 0
-    pd.testing.assert_series_equal(naive["prediction"], rli["prediction"], check_names=False)
+    pd.testing.assert_series_equal(
+        naive["prediction"], rli["prediction"], check_names=False
+    )
     np.testing.assert_allclose(naive["state_risk"], rli["state_risk"], equal_nan=True)
-    np.testing.assert_allclose(naive["state_visit_rate"], rli["state_visit_rate"], equal_nan=True)
+    np.testing.assert_allclose(
+        naive["state_visit_rate"], rli["state_visit_rate"], equal_nan=True
+    )
 
 
-@then("coverage bound 1.0 includes an explicit accept_all_valid policy distinct from rejection_bound 0.0")
+@then(
+    "coverage bound 1.0 includes an explicit accept_all_valid policy distinct from rejection_bound 0.0"
+)
 def check_accept_all_valid_policy(bdd_stream):
     base, _ = bdd_stream
     decisions = base["policy_decisions"]
@@ -192,19 +225,33 @@ def check_accept_all_valid_policy(bdd_stream):
     assert not (acc_all.loc[~valid_mask, "accepted"].to_numpy(dtype=bool)).any()
 
 
-@then("perturbing prices after the first fold end leaves first-fold predictions, H04 risks, and H05 probabilities unchanged")
+@then(
+    "perturbing prices after the first fold end leaves first-fold predictions, H04 risks, and H05 probabilities unchanged"
+)
 def check_fold0_causality(bdd_stream):
     base, pert = bdd_stream
-    b0 = base["predictions"][base["predictions"]["fold"] == 0].sort_values(
-        ["method", "target_end_date"]
-    ).reset_index(drop=True)
-    p0 = pert["predictions"][pert["predictions"]["fold"] == 0].sort_values(
-        ["method", "target_end_date"]
-    ).reset_index(drop=True)
+    b0 = (
+        base["predictions"][base["predictions"]["fold"] == 0]
+        .sort_values(["method", "target_end_date"])
+        .reset_index(drop=True)
+    )
+    p0 = (
+        pert["predictions"][pert["predictions"]["fold"] == 0]
+        .sort_values(["method", "target_end_date"])
+        .reset_index(drop=True)
+    )
     pd.testing.assert_frame_equal(b0, p0)
 
-    bh0 = base["h05_records"][base["h05_records"]["fold"] == 0].sort_values("target_end_date").reset_index(drop=True)
-    ph0 = pert["h05_records"][pert["h05_records"]["fold"] == 0].sort_values("target_end_date").reset_index(drop=True)
+    bh0 = (
+        base["h05_records"][base["h05_records"]["fold"] == 0]
+        .sort_values("target_end_date")
+        .reset_index(drop=True)
+    )
+    ph0 = (
+        pert["h05_records"][pert["h05_records"]["fold"] == 0]
+        .sort_values("target_end_date")
+        .reset_index(drop=True)
+    )
     np.testing.assert_allclose(bh0["p_up_hmm"], ph0["p_up_hmm"], equal_nan=True)
     np.testing.assert_allclose(bh0["p_up_markov"], ph0["p_up_markov"], equal_nan=True)
 
@@ -255,23 +302,43 @@ def bdd_eval_out(bdd_eval_input):
     return h04, h05, hyp
 
 
-@then("H04 reports posterior-weighted and hard-assignment Brier loss improvement, BSS, AUROC, and calibration without test calibration")
+@then(
+    "H04 reports posterior-weighted and hard-assignment Brier loss improvement, BSS, AUROC, and calibration without test calibration"
+)
 def check_h04_outputs(bdd_eval_out):
     h04, _, _ = bdd_eval_out
     for mode in ("posterior_weighted", "hard_assignment"):
         block = h04["root"][mode]
-        for key in ("brier_state", "brier_baseline", "brier_improvement", "bss", "auroc", "ece", "calibration_bins"):
+        for key in (
+            "brier_state",
+            "brier_baseline",
+            "brier_improvement",
+            "bss",
+            "auroc",
+            "ece",
+            "calibration_bins",
+        ):
             assert key in block
 
 
-@then("H05 reports causal overlap-compatible next-direction log loss against first-order Markov and Bernoulli baselines")
+@then(
+    "H05 reports causal overlap-compatible next-direction log loss against first-order Markov and Bernoulli baselines"
+)
 def check_h05_outputs(bdd_eval_out):
     _, h05, _ = bdd_eval_out
-    for key in ("hmm_log_loss", "markov_log_loss", "bernoulli_log_loss", "log_loss_improvement", "relative_improvement"):
+    for key in (
+        "hmm_log_loss",
+        "markov_log_loss",
+        "bernoulli_log_loss",
+        "log_loss_improvement",
+        "relative_improvement",
+    ):
         assert key in h05
 
 
-@then("H01 through H05 report 95% CIs, Bonferroni 99% CIs, sensitivity block lengths 10, 20, 50, and 60, and explicit verdicts")
+@then(
+    "H01 through H05 report 95% CIs, Bonferroni 99% CIs, sensitivity block lengths 10, 20, 50, and 60, and explicit verdicts"
+)
 def check_h01_h05_outputs(bdd_eval_out):
     _, _, hyp = bdd_eval_out
     assert set(hyp["sensitivity_block_lengths"].keys()) == {"10", "20", "50", "60"}
@@ -326,12 +393,20 @@ def bdd_run_result(bdd_snapshot):
     )
 
 
-@then("decision-only predictions.csv and separate outcomes.csv are emitted without leaking future labels")
+@then(
+    "decision-only predictions.csv and separate outcomes.csv are emitted without leaking future labels"
+)
 def check_decision_outcome_separation(bdd_snapshot):
     _, _, _, out_dir = bdd_snapshot
     preds = pd.read_csv(out_dir / "predictions.csv")
     outcomes = pd.read_csv(out_dir / "outcomes.csv")
-    for forbidden in ("actual", "actual_direction", "realized_return", "realized_direction", "correct"):
+    for forbidden in (
+        "actual",
+        "actual_direction",
+        "realized_return",
+        "realized_direction",
+        "correct",
+    ):
         assert forbidden not in preds.columns
     assert "prediction_id" in preds.columns
     assert "prediction_id" in outcomes.columns
@@ -364,7 +439,9 @@ def check_runner_artifacts(bdd_snapshot):
             assert checksums["files"][name] == actual_sha
 
 
-@then("run.json discloses implementation-specific parameters, B2-1A blocked status, PIT unverified status, and non-prospective Historical OOS semantics")
+@then(
+    "run.json discloses implementation-specific parameters, B2-1A blocked status, PIT unverified status, and non-prospective Historical OOS semantics"
+)
 def check_run_json_disclosures(bdd_snapshot):
     _, _, _, out_dir = bdd_snapshot
     run = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
@@ -410,7 +487,9 @@ def test_rr_eq_3_2_hand_calculation():
     pi_exp = np.array([0.64, 0.36])
     a_exp = np.array([[0.33 / 0.53, 0.20 / 0.53], [0.27 / 0.52, 0.25 / 0.52]])
     b_exp = np.array([[1.1 / 1.3, 0.2 / 1.3], [0.6 / 1.0, 0.4 / 1.0]])
-    np.testing.assert_allclose(updated.initial[list(child_states)], parent.initial[0] * pi_exp)
+    np.testing.assert_allclose(
+        updated.initial[list(child_states)], parent.initial[0] * pi_exp
+    )
     np.testing.assert_allclose(
         updated.transition[np.ix_(child_states, child_states)],
         parent.transition[0, 0] * a_exp,
@@ -437,7 +516,9 @@ def test_h05_overlap_compatible_next_direction_hand_calc():
     # o^(0) = (2 << 1) | 0 = 4, o^(1) = (2 << 1) | 1 = 5
     alpha_t = np.array([[0.6, 0.4]])
     last_context = np.array([6], dtype=np.int64)
-    p_up = predict_next_direction_probs(model, alpha_t, last_context, obs_length=3, smoothing=0.0)
+    p_up = predict_next_direction_probs(
+        model, alpha_t, last_context, obs_length=3, smoothing=0.0
+    )
     pi_next = alpha_t[0] @ model.transition  # [0.60, 0.40]
     q = pi_next @ model.emission
     expected = q[5] / (q[4] + q[5])
@@ -530,7 +611,10 @@ def test_random_controls_match_valid_pool_counts():
     assert ctrl["random_direction_expected_risk"] is not None
 
 
-def test_shmm_study_cli_parser_help():
+def test_shmm_study_cli_parser_help(monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "argv", ["selective-prediction", "shmm-study", "--help"])
     with pytest.raises(SystemExit) as exc:
-        cli_main(["shmm-study", "--help"])
+        cli_main()
     assert exc.value.code == 0

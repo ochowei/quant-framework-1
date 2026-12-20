@@ -88,3 +88,16 @@ confidence_pilot_study.py:
     locator: https://doi.org/10.1007/978-3-030-37838-7_9
     type: paper
     relation: method-reference
+shmm_study.py:
+  - title: Yahoo Finance SPY historical data
+    locator: https://finance.yahoo.com/quote/SPY/history/
+    type: documentation
+    relation: data-source-documentation
+  - title: Yahoo Finance S&P 500 (^GSPC) historical data
+    locator: https://finance.yahoo.com/quote/%5EGSPC/history/
+    type: documentation
+    relation: data-source-documentation
+  - title: Selective Prediction of Financial Trends with Hidden Markov Models
+    locator: https://proceedings.neurips.cc/paper/2011/file/dd458505749b2941217ddd59394240e8-Paper.pdf
+    type: paper
+    relation: method-reference
