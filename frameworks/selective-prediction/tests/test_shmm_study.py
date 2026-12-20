@@ -623,3 +623,121 @@ def test_shmm_study_cli_parser_help(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         cli_main()
     assert exc.value.code == 0
+
+
+@scenario(
+    "../features/shmm-study.feature",
+    "Safe JSON checkpoint integrity rejects mismatched or corrupted checkpoints and matches fresh multi-worker runs",
+)
+def test_checkpoint_integrity_and_canonical_invariance_scenario(tmp_path):
+    pass
+
+
+@given(
+    "a byte-verified Snapshot CSV and a small deterministic sHMM configuration",
+    target_fixture="ckpt_bdd_input",
+)
+def ckpt_bdd_input(tmp_path):
+    prices = _synthetic_prices(140, seed=404)
+    csv_path, manifest_path = _write_verified_snapshot(tmp_path, prices)
+    return prices, csv_path, manifest_path, tmp_path
+
+
+@when(
+    "run_shmm_study executes with workers=1, workers=2, and safe JSON checkpoint resume",
+    target_fixture="ckpt_bdd_runs",
+)
+def ckpt_bdd_runs(ckpt_bdd_input):
+    prices, csv_path, manifest_path, tmp_path = ckpt_bdd_input
+    dates = prices.index
+    kwargs = dict(
+        prices_path=csv_path,
+        manifest_path=manifest_path,
+        member="etfs/SPY.csv",
+        instrument="SPY",
+        study_mode="spy_validation",
+        sample_start=dates[1].strftime("%Y-%m-%d"),
+        research_start=dates[61].strftime("%Y-%m-%d"),
+        research_end=dates[100].strftime("%Y-%m-%d"),
+        oos_start=dates[101].strftime("%Y-%m-%d"),
+        end=dates[-1].strftime("%Y-%m-%d"),
+        settings=_small_settings(),
+        bootstrap_resamples=100,
+    )
+    ckpt_dir = tmp_path / "ckpt_json"
+    out_w1 = tmp_path / "out_w1"
+    out_w2 = tmp_path / "out_w2"
+    out_res = tmp_path / "out_res"
+    run_shmm_study(**kwargs, workers=1, checkpoint_dir=None, output_dir=out_w1)
+    run_shmm_study(**kwargs, workers=2, checkpoint_dir=ckpt_dir, output_dir=out_w2)
+    run_shmm_study(**kwargs, workers=2, checkpoint_dir=ckpt_dir, output_dir=out_res)
+    return out_w1, out_w2, out_res, ckpt_dir, kwargs, tmp_path
+
+
+@then("single-worker, multi-worker, and resumed runs produce identical canonical_hashes.json digests")
+def check_canonical_hashes_match(ckpt_bdd_runs):
+    out_w1, out_w2, out_res, _, _, _ = ckpt_bdd_runs
+    for d in (out_w1, out_w2, out_res):
+        assert (d / "canonical_hashes.json").is_file()
+    h1 = json.loads((out_w1 / "canonical_hashes.json").read_text(encoding="utf-8"))
+    h2 = json.loads((out_w2 / "canonical_hashes.json").read_text(encoding="utf-8"))
+    h3 = json.loads((out_res / "canonical_hashes.json").read_text(encoding="utf-8"))
+    assert h1["canonical_results_sha256"] == h2["canonical_results_sha256"]
+    assert h1["canonical_results_sha256"] == h3["canonical_results_sha256"]
+
+
+@then("run.json separates execution_metadata including trained_folds and checkpoint_cache_hits")
+def check_execution_metadata_separated(ckpt_bdd_runs):
+    out_w1, out_w2, out_res, ckpt_dir, _, _ = ckpt_bdd_runs
+    r1 = json.loads((out_w1 / "run.json").read_text(encoding="utf-8"))
+    r2 = json.loads((out_w2 / "run.json").read_text(encoding="utf-8"))
+    r3 = json.loads((out_res / "run.json").read_text(encoding="utf-8"))
+    assert r1["execution_metadata"]["checkpoint_cache_hits"] == 0
+    assert r1["execution_metadata"]["trained_folds"] > 0
+    assert r2["execution_metadata"]["checkpoint_cache_hits"] == 0
+    assert r2["execution_metadata"]["workers"] == 2
+    assert r3["execution_metadata"]["checkpoint_cache_hits"] == r1["total_folds"]
+    assert r3["execution_metadata"]["trained_folds"] == 0
+    assert list(ckpt_dir.glob("*.json"))
+    assert not list(ckpt_dir.glob("*.pkl"))
+
+
+@then("corrupted or parameter-mismatched JSON checkpoints are explicitly rejected")
+def check_bad_checkpoints_rejected(ckpt_bdd_runs):
+    _, _, _, ckpt_dir, kwargs, tmp_path = ckpt_bdd_runs
+    # 1. Parameter mismatch must be rejected
+    alt_settings = ShmmSettings(
+        training_window=60,
+        test_window=20,
+        hidden_states=3,
+        observation_length=3,
+        ambiguity_hidden_states=2,
+        ambiguity_sequence_length=4,
+        restarts=2,
+        max_iter=5,
+        rr_visit_bound=0.4,
+        rr_max_refinements=10,
+        rr_approximation_depth=1,
+        seed=9999,
+    )
+    alt_kwargs = dict(kwargs)
+    alt_kwargs["settings"] = alt_settings
+    with pytest.raises(ValueError, match="fingerprint|mismatch|incompatible"):
+        run_shmm_study(
+            **alt_kwargs,
+            workers=1,
+            checkpoint_dir=ckpt_dir,
+            output_dir=tmp_path / "out_mismatch",
+        )
+    # 2. Corrupted JSON checkpoint must be rejected
+    bad_ckpt = tmp_path / "ckpt_corrupt"
+    bad_ckpt.mkdir(parents=True, exist_ok=True)
+    first_json = sorted(ckpt_dir.glob("fold-*.json"))[0]
+    (bad_ckpt / first_json.name).write_text("{not valid json", encoding="utf-8")
+    with pytest.raises(ValueError, match="corrupt|invalid|integrity"):
+        run_shmm_study(
+            **kwargs,
+            workers=1,
+            checkpoint_dir=bad_ckpt,
+            output_dir=tmp_path / "out_corrupt",
+        )

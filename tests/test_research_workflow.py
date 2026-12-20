@@ -1679,6 +1679,8 @@ def test_shmm_study_workflow_registration_and_dry_run():
             "mode": "dry_run",
             "data_rights_confirmed": False,
             "publish_results_confirmed": False,
+            "workers": 4,
+            "checkpoint_dir": "outputs/local/shmm_study/ckpt-test",
         },
         execution_id="shmm-dry-1",
         repo_root=ROOT,
@@ -1687,6 +1689,38 @@ def test_shmm_study_workflow_registration_and_dry_run():
     assert "scripts.shmm_study" in cmd
     assert "--output" in cmd
     assert "--dry-run" in cmd
+    assert "--workers" in cmd
+    assert "4" in cmd
+    assert "--checkpoint-dir" in cmd
+
+    # Reusable workflow supports controlled timeout_minutes (default 45, max 360)
+    reusable = _load_workflow_yaml("reusable-research-study.yml")
+    assert reusable["on"]["workflow_call"]["inputs"]["timeout_minutes"]["default"] == "45"
+    assert int(wf["jobs"]["study"]["with"]["timeout_minutes"]) == 360
+
+    # Reject out-of-range workers and out-of-repo checkpoint_dir
+    with pytest.raises(mod.WorkflowValidationError):
+        mod.validate_request(
+            {
+                "study_id": "shmm_study",
+                "profile": "spy",
+                "mode": "dry_run",
+                "workers": 99,
+            },
+            execution_id="shmm-bad-workers",
+            repo_root=ROOT,
+        )
+    with pytest.raises(mod.WorkflowValidationError):
+        mod.validate_request(
+            {
+                "study_id": "shmm_study",
+                "profile": "spy",
+                "mode": "dry_run",
+                "checkpoint_dir": "../outside-repo",
+            },
+            execution_id="shmm-bad-ckpt",
+            repo_root=ROOT,
+        )
 
     with pytest.raises(mod.WorkflowValidationError):
         mod.validate_request(
