@@ -270,3 +270,41 @@ def test_study_runner_emits_complete_separated_analyses(tmp_path):
     for name, digest in json.loads((out / 'checksums.json').read_text()).items():
         assert hashlib.sha256((out / name).read_bytes()).hexdigest() == digest
     assert result['canonical_hashes'] == json.loads((out / 'canonical_hashes.json').read_text())
+
+try:
+    from selective_prediction.vard_study import paper_selection_diagnostics
+except ImportError:
+    paper_selection_diagnostics = None
+
+
+@pytest.mark.requirement('SP-070')
+def test_paper_conditional_selection_and_false_defense_decomposition():
+    assert paper_selection_diagnostics is not None, 'VARD finite-sample diagnostics are not implemented'
+    rows = pd.DataFrame({
+        'target_month': ['2020-01', '2020-02', '2020-03', '2020-04', '2020-05'],
+        'prediction': [-1.0] * 5, 'actual': [-.1, -.2, -.1, .1, .1],
+        'accepted_A': [True] * 5,
+        'accepted_B': [True, True, False, False, True],
+        'accepted_C': [True, True, False, True, False],
+        'accepted_D': [True, True, False, False, False],
+    })
+    result = paper_selection_diagnostics(rows)
+    assert result['conditional_selection']['population'] == 5
+    assert result['conditional_selection']['population_hits'] == 3
+    assert result['conditional_selection']['selected'] == 2
+    assert result['conditional_selection']['selected_hits'] == 2
+    assert result['conditional_selection']['p_value'] == pytest.approx(.3)
+    assert result['false_defense_groups'] == {'B_only': 1, 'C_only': 1, 'both': 0, 'neither': 0}
+    assert result['circular_shift']['D']['rotations'] == 4
+
+
+@pytest.mark.requirement('SP-070')
+def test_circular_shift_refuses_to_compress_missing_calendar_months():
+    assert paper_selection_diagnostics is not None
+    rows = pd.DataFrame({'target_month': ['2020-01', '2020-02', '2020-03'],
+                         'prediction': [-1., -1., -1.], 'actual': [-.1, np.nan, .1],
+                         'accepted_A': [True] * 3, 'accepted_B': [True] * 3,
+                         'accepted_C': [True] * 3, 'accepted_D': [True] * 3})
+    result = paper_selection_diagnostics(rows)
+    assert result['circular_shift']['A']['p_value'] is None
+    assert result['circular_shift']['A']['reason'] == 'missing_monthly_outcome'
