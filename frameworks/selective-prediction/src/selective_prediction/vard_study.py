@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
 import os
 import platform
 import subprocess
 import sys
 import time
 import uuid
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -20,6 +22,60 @@ import pandas as pd
 
 from .data import label_returns, load_prices, mature
 from .vard import VardSettings, ablations, estimate, features, rank
+
+
+def _fit_month_worker(
+    args: tuple[
+        str,
+        str,
+        str,
+        str,
+        str,
+        pd.DataFrame,
+        pd.DataFrame,
+        pd.Index,
+        VardSettings,
+    ],
+) -> tuple[str, dict]:
+    (
+        checkpoint_path_str,
+        fingerprint,
+        execution_id,
+        month_str,
+        cutoff_str,
+        training,
+        observation,
+        columns,
+        settings,
+    ) = args
+    started = datetime.now(UTC).isoformat()
+    timer = time.monotonic()
+    pred, epistemic, aleatoric = estimate(training, observation, columns, settings)
+    evidence = {
+        "execution_id": execution_id,
+        "target_month": month_str,
+        "checkpoint": cutoff_str,
+        "training_rows": len(training),
+        "started_at": started,
+        "finished_at": datetime.now(UTC).isoformat(),
+        "elapsed_seconds": time.monotonic() - timer,
+        "fit_performed": True,
+    }
+    payload = {
+        "fingerprint": fingerprint,
+        "target_month": month_str,
+        "checkpoint": cutoff_str,
+        "training_rows": len(training),
+        "prediction": float(pred),
+        "epistemic": float(epistemic),
+        "aleatoric": float(aleatoric),
+        "evidence": evidence,
+    }
+    _atomic_json(
+        Path(checkpoint_path_str),
+        {"payload": payload, "sha256": _canonical_digest(payload)},
+    )
+    return month_str, payload
 
 
 def selections_from_stream(rows: pd.DataFrame, *, threshold: float) -> pd.DataFrame:
@@ -169,9 +225,12 @@ def run_vard_study(
     resume: bool = False,
     max_fits: int | None = None,
     analysis: dict | None = None,
+    workers: int = 1,
 ) -> dict:
     """Fit a fresh monthly stream, write separate outcomes and record each actual fit."""
     settings = settings or VardSettings()
+    if workers < 1:
+        raise ValueError("workers must be positive")
     if not execution_id or "/" in execution_id or "\\" in execution_id:
         raise ValueError("invalid execution identifier")
     first, last = pd.Period(start, "M"), pd.Period(end, "M")
@@ -260,6 +319,7 @@ def run_vard_study(
     month_ends = close.index.to_series().groupby(close.index.to_period("M")).last()
     prior_a, prior_e, prior_vol, predictions, outcomes, fits = [], [], [], [], [], []
     trained_months, cache_hits = 0, 0
+    month_schedule = []
     for month in pd.period_range(first - settings.rank_window, last, freq="M"):
         decision = month_ends.get(month - 1)
         if decision is None or decision not in daily.index:
@@ -271,8 +331,52 @@ def run_vard_study(
         training = mature(daily, cutoff)
         if len(training) < settings.min_train_rows:
             raise ValueError(f"insufficient mature labels for {month}")
+        month_schedule.append((month, decision, cutoff, training))
+
+    parallel_payloads: dict[str, dict] = {}
+    if workers > 1:
+        pending_tasks = []
+        for month, decision, cutoff, training in month_schedule:
+            checkpoint_path = checkpoints / f"month-{month}.json"
+            if checkpoint_path.exists() or checkpoint_path.is_symlink():
+                continue
+            if max_fits is not None and len(pending_tasks) >= max_fits:
+                break
+            pending_tasks.append(
+                (
+                    str(checkpoint_path),
+                    fingerprint,
+                    execution_id,
+                    str(month),
+                    str(cutoff.date()),
+                    training,
+                    x.loc[[decision]],
+                    x.columns,
+                    settings,
+                )
+            )
+        if pending_tasks:
+            with ProcessPoolExecutor(
+                max_workers=workers,
+                mp_context=multiprocessing.get_context("spawn"),
+            ) as executor:
+                for month_str, payload in executor.map(
+                    _fit_month_worker, pending_tasks
+                ):
+                    parallel_payloads[month_str] = payload
+
+    for month, decision, cutoff, training in month_schedule:
         checkpoint_path = checkpoints / f"month-{month}.json"
-        if checkpoint_path.exists() or checkpoint_path.is_symlink():
+        if str(month) in parallel_payloads:
+            payload = parallel_payloads[str(month)]
+            pred, epistemic, aleatoric = (
+                payload["prediction"],
+                payload["epistemic"],
+                payload["aleatoric"],
+            )
+            fits.append(payload["evidence"])
+            trained_months += 1
+        elif checkpoint_path.exists() or checkpoint_path.is_symlink():
             payload = _read_checkpoint(checkpoint_path, fingerprint, str(month))
             if (
                 payload["checkpoint"] != str(cutoff.date())
@@ -295,36 +399,25 @@ def run_vard_study(
                     "trained_months": trained_months,
                     "checkpoint_cache_hits": cache_hits,
                 }
-            started = datetime.now(UTC).isoformat()
-            timer = time.monotonic()
-            pred, epistemic, aleatoric = estimate(
-                training, x.loc[[decision]], x.columns, settings
+            _, payload = _fit_month_worker(
+                (
+                    str(checkpoint_path),
+                    fingerprint,
+                    execution_id,
+                    str(month),
+                    str(cutoff.date()),
+                    training,
+                    x.loc[[decision]],
+                    x.columns,
+                    settings,
+                )
             )
-            evidence = {
-                "execution_id": execution_id,
-                "target_month": str(month),
-                "checkpoint": str(cutoff.date()),
-                "training_rows": len(training),
-                "started_at": started,
-                "finished_at": datetime.now(UTC).isoformat(),
-                "elapsed_seconds": time.monotonic() - timer,
-                "fit_performed": True,
-            }
-            payload = {
-                "fingerprint": fingerprint,
-                "target_month": str(month),
-                "checkpoint": str(cutoff.date()),
-                "training_rows": len(training),
-                "prediction": float(pred),
-                "epistemic": float(epistemic),
-                "aleatoric": float(aleatoric),
-                "evidence": evidence,
-            }
-            _atomic_json(
-                checkpoint_path,
-                {"payload": payload, "sha256": _canonical_digest(payload)},
+            pred, epistemic, aleatoric = (
+                payload["prediction"],
+                payload["epistemic"],
+                payload["aleatoric"],
             )
-            fits.append(evidence)
+            fits.append(payload["evidence"])
             trained_months += 1
         arank = rank(prior_a, aleatoric, settings.rank_window)
         erank = rank(prior_e, epistemic, settings.rank_window)
@@ -457,7 +550,7 @@ def _prepare_effect_arrays(records: pd.DataFrame) -> tuple[np.ndarray, ...]:
         records[column].fillna(False).to_numpy(dtype=bool) for column in columns
     ]
     a, b, c, d = selected
-    if ((b & ~a) | (c & ~a) | (d & ~(b & c)))[valid].any():
+    if ((b & ~a) | (c & ~a) | (d != (b & c)))[valid].any():
         raise ValueError("VARD selection sets are inconsistent")
     years = pd.PeriodIndex(records["target_month"], freq="M").year
     year_codes, _ = pd.factorize(years, sort=True)

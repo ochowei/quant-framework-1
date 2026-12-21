@@ -35,6 +35,7 @@ def parser():
             "gradual-sma",
             "confidence-pilot",
             "shmm-study",
+            "vard-study",
         ],
     )
     cli.add_argument("--prices", type=Path)
@@ -187,6 +188,16 @@ def parser():
         type=int,
         help="Stop after this many batches while keeping the checkpoint resumable",
     )
+    cli.add_argument("--start-month")
+    cli.add_argument("--end-month")
+    cli.add_argument("--execution-id")
+    cli.add_argument("--analysis-json")
+    cli.add_argument("--max-fits", type=int)
+    cli.add_argument("--depth", type=int, default=6)
+    cli.add_argument("--learning-rate", type=float, default=0.03)
+    cli.add_argument("--rank-window", type=int, default=36)
+    cli.add_argument("--threshold", type=float, default=0.60)
+    cli.add_argument("--min-train-rows", type=int, default=1000)
     return cli
 
 
@@ -371,6 +382,56 @@ def main():
                 output_dir=args.output,
             )
         except (KeyError, TypeError, ValueError, OSError, OverflowError) as error:
+            cli.error(str(error))
+        print(json.dumps(summary, indent=2, allow_nan=False))
+        return
+    if args.method == "vard-study":
+        for req_name in (
+            "prices",
+            "manifest",
+            "instrument",
+            "start_month",
+            "end_month",
+        ):
+            if getattr(args, req_name) is None:
+                cli.error(f"--{req_name.replace('_', '-')} is required for vard-study")
+        from .vard_study import run_vard_study
+
+        try:
+            analysis = json.loads(args.analysis_json) if args.analysis_json else None
+            vard_settings = VardSettings(
+                iterations=args.iterations,
+                ensembles=args.ensembles,
+                depth=args.depth,
+                learning_rate=args.learning_rate,
+                seed=int(args.seed if args.seed is not None else 42),
+                threads=args.threads,
+                rank_window=args.rank_window,
+                threshold=args.threshold,
+                min_train_rows=args.min_train_rows,
+            )
+            summary = run_vard_study(
+                prices_path=args.prices,
+                manifest_path=args.manifest,
+                output_dir=args.output,
+                instrument=args.instrument,
+                start=args.start_month,
+                end=args.end_month,
+                execution_id=args.execution_id or args.output.name,
+                settings=vard_settings,
+                member=args.member,
+                resume=bool(args.resume),
+                max_fits=args.max_fits,
+                analysis=analysis,
+                workers=int(args.workers),
+            )
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            OSError,
+            json.JSONDecodeError,
+        ) as error:
             cli.error(str(error))
         print(json.dumps(summary, indent=2, allow_nan=False))
         return
