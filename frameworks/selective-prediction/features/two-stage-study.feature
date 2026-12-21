@@ -29,3 +29,22 @@ Feature: Two-Stage incremental value study and reproducible execution
     Given a fresh output directory and distinct execution ID
     When the Two-Stage study runner executes
     Then canonical research files and checksums are emitted with unverified PIT and contamination disclosures
+
+  @SP-072
+  Scenario: Selective risk difference recomputes each method denominator inside paired common-date bootstrap
+    Given two methods with distinct acceptance masks over a common trading-day sequence
+    When paired within-fold circular moving-block bootstrap runs across block lengths 7 14 21 30
+    Then each replicate recomputes correct_count divided by accepted_count separately per method using the same date indices
+
+  @SP-072
+  Scenario: H05 uses compounded annualized TWR difference across continuous period carryover
+    Given daily strategy returns for causal G3 and M1 Only spanning Research Historical OOS and Full
+    When H05 annualized TWR difference is bootstrapped
+    Then each replicate computes compounded annualized TWR difference rather than mean daily difference times 252
+
+  @SP-073
+  Scenario: M1 cache validates full identity and batch size propagates without silent fallback
+    Given an execution-scoped M1 cache and configured inference_batch_size 64
+    When cache metadata or window content hash differs or batch size is passed from script and REW
+    Then mismatched caches are rejected and inference_batch_size 64 is preserved end-to-end
+
