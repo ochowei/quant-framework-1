@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import platform
 import time
+import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
@@ -104,6 +108,51 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _canonical_digest(value: object) -> str:
+    raw = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _atomic_json(path: Path, value: object) -> None:
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("x", encoding="utf-8") as handle:
+            json.dump(
+                value, handle, sort_keys=True, separators=(",", ":"), allow_nan=False
+            )
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _read_checkpoint(path: Path, fingerprint: str, expected_month: str) -> dict:
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("unsafe checkpoint path")
+        item = json.loads(path.read_text())
+        payload = item["payload"]
+        if (
+            item["sha256"] != _canonical_digest(payload)
+            or payload["fingerprint"] != fingerprint
+            or payload["target_month"] != expected_month
+            or payload["evidence"]["fit_performed"] is not True
+        ):
+            raise ValueError("checkpoint integrity or identity mismatch")
+        values = np.array(
+            [payload["prediction"], payload["epistemic"], payload["aleatoric"]],
+            dtype=float,
+        )
+        if not np.isfinite(values).all() or (values[1:] < 0).any():
+            raise ValueError("checkpoint has invalid prediction values")
+        return payload
+    except (ValueError, TypeError, KeyError, OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"invalid checkpoint for {expected_month}: {error}") from error
+
+
 def run_vard_study(
     prices_path: Path,
     manifest_path: Path,
@@ -115,6 +164,8 @@ def run_vard_study(
     execution_id: str,
     settings: VardSettings | None = None,
     member: str | None = None,
+    resume: bool = False,
+    max_fits: int | None = None,
 ) -> dict:
     """Fit a fresh monthly stream, write separate outcomes and record each actual fit."""
     settings = settings or VardSettings()
@@ -126,8 +177,65 @@ def run_vard_study(
     close, provenance = load_prices(
         Path(prices_path), Path(manifest_path), "Close", member
     )
+    if max_fits is not None and max_fits < 1:
+        raise ValueError("max_fits must be positive")
     output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=False)
+    settings_data = asdict(settings)
+    config = {
+        "execution_id": execution_id,
+        "instrument": instrument,
+        "start": str(first),
+        "end": str(last),
+        "settings": settings_data,
+        "member": member,
+        "input_sha256": provenance["input_digest"],
+        "manifest_sha256": _sha(Path(manifest_path)),
+        "code_sha256": {
+            path.name: _sha(path)
+            for path in (
+                Path(__file__),
+                Path(__file__).with_name("vard.py"),
+                Path(__file__).with_name("data.py"),
+            )
+        },
+        "python": platform.python_version(),
+        "catboost": version("catboost"),
+        "numpy": np.__version__,
+        "pandas": pd.__version__,
+    }
+    fingerprint = _canonical_digest(config)
+    state_path = output_dir / "execution-state.json"
+    checkpoints = output_dir / "checkpoints"
+    if resume:
+        try:
+            if (
+                output_dir.is_symlink()
+                or state_path.is_symlink()
+                or checkpoints.is_symlink()
+            ):
+                raise ValueError("unsafe checkpoint paths")
+            state = json.loads(state_path.read_text())
+            if state.get("fingerprint") != fingerprint or state.get("config") != config:
+                raise ValueError("execution fingerprint mismatch")
+            if (output_dir / "run.json").exists():
+                raise ValueError("execution is already complete")
+            if not checkpoints.is_dir():
+                raise ValueError("checkpoint directory is absent")
+        except (OSError, json.JSONDecodeError) as error:
+            raise ValueError(f"invalid checkpoint state: {error}") from error
+    else:
+        output_dir.mkdir(parents=True, exist_ok=False)
+        checkpoints.mkdir()
+        _atomic_json(
+            state_path, {"version": 1, "fingerprint": fingerprint, "config": config}
+        )
+    expected_fits = [
+        str(month)
+        for month in pd.period_range(first - settings.rank_window, last, freq="M")
+    ]
+    found = sorted(path.name for path in checkpoints.glob("month-*.json"))
+    if found != [f"month-{month}.json" for month in expected_fits[: len(found)]]:
+        raise ValueError("checkpoint months are missing, repeated, or unexpected")
     x = features(close)
     daily = x.join(
         label_returns(
@@ -136,6 +244,7 @@ def run_vard_study(
     ).dropna(subset=x.columns)
     month_ends = close.index.to_series().groupby(close.index.to_period("M")).last()
     prior_a, prior_e, predictions, outcomes, fits = [], [], [], [], []
+    trained_months, cache_hits = 0, 0
     for month in pd.period_range(first - settings.rank_window, last, freq="M"):
         decision = month_ends.get(month - 1)
         if decision is None or decision not in daily.index:
@@ -147,13 +256,37 @@ def run_vard_study(
         training = mature(daily, cutoff)
         if len(training) < settings.min_train_rows:
             raise ValueError(f"insufficient mature labels for {month}")
-        started = datetime.now(UTC).isoformat()
-        timer = time.monotonic()
-        pred, epistemic, aleatoric = estimate(
-            training, x.loc[[decision]], x.columns, settings
-        )
-        fits.append(
-            {
+        checkpoint_path = checkpoints / f"month-{month}.json"
+        if checkpoint_path.exists() or checkpoint_path.is_symlink():
+            payload = _read_checkpoint(checkpoint_path, fingerprint, str(month))
+            if (
+                payload["checkpoint"] != str(cutoff.date())
+                or payload["training_rows"] != len(training)
+                or payload["evidence"].get("execution_id") != execution_id
+            ):
+                raise ValueError(f"checkpoint metadata mismatch for {month}")
+            pred, epistemic, aleatoric = (
+                payload["prediction"],
+                payload["epistemic"],
+                payload["aleatoric"],
+            )
+            fits.append(payload["evidence"])
+            cache_hits += 1
+        else:
+            if max_fits is not None and trained_months >= max_fits:
+                return {
+                    "status": "incomplete",
+                    "execution_id": execution_id,
+                    "trained_months": trained_months,
+                    "checkpoint_cache_hits": cache_hits,
+                }
+            started = datetime.now(UTC).isoformat()
+            timer = time.monotonic()
+            pred, epistemic, aleatoric = estimate(
+                training, x.loc[[decision]], x.columns, settings
+            )
+            evidence = {
+                "execution_id": execution_id,
                 "target_month": str(month),
                 "checkpoint": str(cutoff.date()),
                 "training_rows": len(training),
@@ -162,7 +295,22 @@ def run_vard_study(
                 "elapsed_seconds": time.monotonic() - timer,
                 "fit_performed": True,
             }
-        )
+            payload = {
+                "fingerprint": fingerprint,
+                "target_month": str(month),
+                "checkpoint": str(cutoff.date()),
+                "training_rows": len(training),
+                "prediction": float(pred),
+                "epistemic": float(epistemic),
+                "aleatoric": float(aleatoric),
+                "evidence": evidence,
+            }
+            _atomic_json(
+                checkpoint_path,
+                {"payload": payload, "sha256": _canonical_digest(payload)},
+            )
+            fits.append(evidence)
+            trained_months += 1
         arank = rank(prior_a, aleatoric, settings.rank_window)
         erank = rank(prior_e, epistemic, settings.rank_window)
         prior_a.append(aleatoric)
@@ -218,8 +366,11 @@ def run_vard_study(
     result = {
         "execution_id": execution_id,
         "canonical_hashes": canonical,
-        "trained_months": len(fits),
-        "checkpoint_cache_hits": 0,
+        "status": "complete",
+        "trained_months": trained_months,
+        "checkpoint_cache_hits": cache_hits,
+        "total_fit_evidence": len(fits),
+        "execution_fingerprint": fingerprint,
         "settings": asdict(settings),
         "snapshot": provenance,
     }
