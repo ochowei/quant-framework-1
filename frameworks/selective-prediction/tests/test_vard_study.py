@@ -203,8 +203,8 @@ def test_next_open_allocation_includes_cost_and_cash_dividend():
 
 
 @pytest.mark.requirement('SP-071')
-def test_resume_is_same_execution_only_and_rejects_corruption(study_case):
-    prices, manifest, root = study_case
+def test_resume_is_same_execution_only_and_rejects_corruption(tmp_path):
+    prices, manifest, root = study_case(tmp_path)
     settings = VardSettings(iterations=12, ensembles=2, rank_window=2, min_train_rows=252)
     output = root / 'resumable'
     first = run_vard_study(prices, manifest, output, instrument='X', start='2020-01', end='2020-03',
@@ -222,8 +222,8 @@ def test_resume_is_same_execution_only_and_rejects_corruption(study_case):
 
 
 @pytest.mark.requirement('SP-071')
-def test_resume_matches_fresh_execution_without_retraining_cached_fits(study_case):
-    prices, manifest, root = study_case
+def test_resume_matches_fresh_execution_without_retraining_cached_fits(tmp_path):
+    prices, manifest, root = study_case(tmp_path)
     settings = VardSettings(iterations=12, ensembles=2, rank_window=2, min_train_rows=252)
     output = root / 'resumable'
     run_vard_study(prices, manifest, output, instrument='X', start='2020-01', end='2020-03',
