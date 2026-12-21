@@ -238,3 +238,35 @@ def test_resume_matches_fresh_execution_without_retraining_cached_fits(tmp_path)
     evidence = json.loads((output / 'fit_evidence.json').read_text())
     assert len(evidence) == fresh['trained_months']
     assert all(item['fit_performed'] is True for item in evidence)
+
+
+@pytest.mark.requirement('SP-070', 'SP-071')
+def test_study_runner_emits_complete_separated_analyses(tmp_path):
+    dates = pd.bdate_range('2018-01-01', '2020-05-07')
+    close = 100 * np.exp(np.random.default_rng(19).normal(0, .01, len(dates)).cumsum())
+    dividends = np.zeros(len(dates))
+    dividends[np.flatnonzero(dates == pd.Timestamp('2020-02-14'))[0]] = 0.5
+    prices = tmp_path / 'prices.csv'
+    pd.DataFrame({'Date': dates.strftime('%Y-%m-%d'), 'Open': close * .999,
+                  'Close': close, 'Dividends': dividends, 'Stock Splits': 0.0}).to_csv(prices, index=False)
+    manifest = tmp_path / 'snapshot.yaml'
+    manifest.write_text(f'id: synthetic\nsource_id: synthetic\nsha256: {hashlib.sha256(prices.read_bytes()).hexdigest()}\n')
+    out = tmp_path / 'study'
+    settings = VardSettings(iterations=12, ensembles=2, rank_window=2, min_train_rows=252)
+    analysis = {'periods': {'sample': ['2020-01', '2020-03']}, 'bootstrap_resamples': 30,
+                'block_lengths': [1, 2], 'random_control_draws': 20}
+    result = run_vard_study(prices, manifest, out, instrument='X', start='2020-01', end='2020-03',
+                            execution_id='analysis-run', settings=settings, analysis=analysis)
+    expected = {'predictions.csv', 'outcomes.csv', 'selections.csv', 'hypotheses.json',
+                'prediction_metrics.json', 'calibration.json', 'volatility_control.json',
+                'economic_value.json', 'random_controls.json', 'canonical_hashes.json', 'checksums.json'}
+    assert all((out / name).is_file() for name in expected)
+    assert 'actual' not in pd.read_csv(out / 'predictions.csv').columns
+    selections = pd.read_csv(out / 'selections.csv')
+    assert set(selections['variant']) == set('ABCD')
+    assert selections.groupby(['target_month', 'threshold'])['prediction'].nunique().eq(1).all()
+    hypotheses = json.loads((out / 'hypotheses.json').read_text())['sample']
+    assert set(hypotheses) == {'H01', 'H02', 'H03', 'H04', 'H05'}
+    for name, digest in json.loads((out / 'checksums.json').read_text()).items():
+        assert hashlib.sha256((out / name).read_bytes()).hexdigest() == digest
+    assert result['canonical_hashes'] == json.loads((out / 'canonical_hashes.json').read_text())
