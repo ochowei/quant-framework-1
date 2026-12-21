@@ -227,3 +227,236 @@ def run_vard_study(
         json.dumps(result, indent=2, allow_nan=False) + "\n"
     )
     return result
+
+
+def _sample_effects(records: pd.DataFrame, indices: np.ndarray) -> list[float]:
+    """Evaluate six paired estimands, preserving original calendar-year identities."""
+    sampled = records.iloc[indices]
+    valid = sampled["prediction"].notna() & sampled["actual"].notna()
+    sampled = sampled.loc[valid]
+    if sampled.empty:
+        return [np.nan] * 6
+    y = sampled["actual"].to_numpy(dtype=float)
+    p = sampled["prediction"].to_numpy(dtype=float)
+    h01 = float(np.mean((p < 0) == (y < 0)) - np.mean(y >= 0))
+    output = [h01]
+    for pool, selected in (("A", "B"), ("A", "C"), ("A", "D"), ("B", "D"), ("C", "D")):
+        effect = matched_defense_effect(
+            sampled,
+            pool_column=f"accepted_{pool}",
+            selected_column=f"accepted_{selected}",
+        )
+        output.append(np.nan if effect["effect"] is None else effect["effect"])
+    return output
+
+
+def evaluate_vard_hypotheses(
+    records: pd.DataFrame,
+    *,
+    resamples: int = 10000,
+    block_lengths: tuple[int, ...] = (6, 3, 12),
+    seed: int = 20261220,
+    min_months: int = 120,
+    min_candidates: int = 60,
+    min_accepted: int = 30,
+    min_years: int = 10,
+) -> dict:
+    """Paired circular month-block bootstrap with annually matched controls."""
+    if (
+        resamples <= 0
+        or not block_lengths
+        or any(length <= 0 for length in block_lengths)
+    ):
+        raise ValueError("invalid bootstrap configuration")
+    if records.empty:
+        raise ValueError("complete monthly records are required")
+    periods = pd.PeriodIndex(records["target_month"], freq="M")
+    if periods.has_duplicates or not periods.is_monotonic_increasing:
+        raise ValueError("months must be unique and ordered")
+    if not periods.equals(pd.period_range(periods[0], periods[-1], freq="M")):
+        raise ValueError("missing months must remain explicit records")
+    n = len(records)
+    point = _sample_effects(records, np.arange(n))
+    observed = records.loc[records["prediction"].notna() & records["actual"].notna()]
+    bootstrap = {length: np.full((resamples, 6), np.nan) for length in block_lengths}
+    rng = np.random.default_rng(seed)
+    for length in block_lengths:
+        blocks = (n + length - 1) // length
+        for k in range(resamples):
+            starts = rng.integers(0, n, size=blocks)
+            idx = ((starts[:, None] + np.arange(length)) % n).ravel()[:n]
+            bootstrap[length][k] = _sample_effects(records, idx)
+    primary = block_lengths[0]
+    labels = ("H01", "H02", "H03", "H04", "H05_B", "H05_C")
+    output = {}
+    for j, label in enumerate(labels):
+        if j == 0:
+            count_ok = len(observed) >= min_months
+            materiality = 0.02
+        else:
+            target = ("B", "C", "D", "D", "D")[j - 1]
+            selected = observed.loc[observed[f"accepted_{target}"].astype(bool)]
+            count_ok = (
+                int(observed["accepted_A"].astype(bool).sum()) >= min_candidates
+                and len(selected) >= min_accepted
+                and pd.PeriodIndex(selected["target_month"], freq="M").year.nunique()
+                >= min_years
+            )
+            materiality = 0.10
+        sens = {}
+        for length, values in bootstrap.items():
+            finite = values[:, j][np.isfinite(values[:, j])]
+            invalid = 1 - len(finite) / resamples
+            ci99 = np.percentile(finite, [0.5, 99.5]).tolist() if len(finite) else None
+            ci95 = np.percentile(finite, [2.5, 97.5]).tolist() if len(finite) else None
+            sens[str(length)] = {
+                "ci99": ci99,
+                "ci95": ci95,
+                "invalid_fraction": invalid,
+            }
+        main = sens[str(primary)]
+        value = float(point[j]) if np.isfinite(point[j]) else None
+        status = "inconclusive"
+        if (
+            count_ok
+            and value is not None
+            and main["invalid_fraction"] <= 0.05
+            and main["ci99"] is not None
+        ):
+            if main["ci99"][0] > 0 and value >= materiality:
+                status = "supported"
+            elif main["ci99"][1] <= 0:
+                status = "no_positive_evidence"
+        output[label] = {
+            "estimate": value,
+            "status": status,
+            **main,
+            "sensitivity": sens,
+            "mature_count": len(observed),
+        }
+    left, right = output.pop("H05_B"), output.pop("H05_C")
+    h05status = (
+        "no_positive_evidence"
+        if "no_positive_evidence" in (left["status"], right["status"])
+        else "supported"
+        if left["status"] == right["status"] == "supported"
+        else "inconclusive"
+    )
+    output["H05"] = {"status": h05status, "versus_B": left, "versus_C": right}
+    return output
+
+
+def uncertainty_calibration(records: pd.DataFrame) -> dict:
+    """Gaussian diagnostic using total predictive variance, not standard deviation."""
+    import math
+    from statistics import NormalDist
+
+    frame = records.dropna(subset=["prediction", "actual", "aleatoric", "epistemic"])
+    normal = NormalDist()
+    samples = []
+    for row in frame.itertuples(index=False):
+        mu, y, a, e = map(
+            float, (row.prediction, row.actual, row.aleatoric, row.epistemic)
+        )
+        if not np.isfinite([mu, y, a, e]).all() or a < 0 or e < 0 or a + e <= 0:
+            continue
+        sigma = math.sqrt(a + e)
+        z = (y - mu) / sigma
+        cdf = normal.cdf(z)
+        pdf = math.exp(-0.5 * z * z) / math.sqrt(2 * math.pi)
+        down_probability = normal.cdf(-mu / sigma)
+        entry = {
+            "nll": 0.5 * (math.log(2 * math.pi * sigma * sigma) + z * z),
+            "brier": (down_probability - float(y < 0)) ** 2,
+            "crps": sigma * (z * (2 * cdf - 1) + 2 * pdf - 1 / math.sqrt(math.pi)),
+        }
+        for level in (50, 80, 95):
+            quantile = normal.inv_cdf((1 + level / 100) / 2)
+            entry[f"coverage_{level}"] = float(abs(z) <= quantile)
+            entry[f"width_{level}"] = 2 * quantile * sigma
+        samples.append(entry)
+    if not samples:
+        return {"count": 0, "invalid_count": len(records)}
+    metrics = pd.DataFrame(samples).mean().to_dict()
+    return {
+        "count": len(samples),
+        "invalid_count": len(records) - len(samples),
+        **metrics,
+    }
+
+
+def causal_allocation_diagnostic(
+    market: pd.DataFrame,
+    decisions: pd.DataFrame,
+    *,
+    variant: str = "D",
+    cost_rate: float = 0.001,
+) -> pd.DataFrame:
+    """Illustrate fixed 60/100 targets at the first observed open after each signal."""
+    if variant not in "ABCD" or len(variant) != 1 or not 0 <= cost_rate < 1:
+        raise ValueError("invalid variant or transaction cost")
+    prices = market.copy()
+    prices["Date"] = pd.to_datetime(prices["Date"])
+    prices = prices.set_index("Date")
+    if prices.index.has_duplicates or not prices.index.is_monotonic_increasing:
+        raise ValueError("market dates must be unique and ordered")
+    if not np.isfinite(prices["Open"]).all() or (prices["Open"] <= 0).any():
+        raise ValueError("open prices must be finite and positive")
+    if (prices["Stock Splits"] != 0).any():
+        raise ValueError("split events require verified adjustment semantics")
+    if not np.isfinite(prices["Dividends"]).all() or (prices["Dividends"] < 0).any():
+        raise ValueError("dividend cash must be finite and nonnegative")
+    decisions = decisions.copy()
+    decisions["decision_date"] = pd.to_datetime(decisions["decision_date"])
+    if (
+        decisions["decision_date"].duplicated().any()
+        or not decisions["decision_date"].is_monotonic_increasing
+    ):
+        raise ValueError("decision dates must be unique and ordered")
+    cash, shares, previous_pos, outputs = 0.0, None, None, []
+    for row in decisions.itertuples(index=False):
+        date = row.decision_date
+        if date not in prices.index:
+            raise ValueError("signal date is absent from market sessions")
+        pos = prices.index.get_loc(date) + 1
+        if pos >= len(prices):
+            raise ValueError("next-session execution price is missing")
+        price = float(prices.iloc[pos]["Open"])
+        if shares is None:
+            shares = 100.0 / price
+        dividends = 0.0
+        if previous_pos is not None:
+            dividends = shares * float(
+                prices.iloc[previous_pos + 1 : pos + 1]["Dividends"].sum()
+            )
+            cash += dividends
+        old_position = shares * price
+        equity = cash + old_position
+        target = 0.6 if bool(getattr(row, f"accepted_{variant}")) else 1.0
+        if target * equity >= old_position:
+            new_position = (
+                target * (equity + cost_rate * old_position) / (1 + target * cost_rate)
+            )
+        else:
+            new_position = (
+                target * (equity - cost_rate * old_position) / (1 - target * cost_rate)
+            )
+        turnover = abs(new_position - old_position)
+        cost = cost_rate * turnover
+        cash = equity - cost - new_position
+        shares = new_position / price
+        outputs.append(
+            {
+                "decision_date": date,
+                "execution_date": prices.index[pos],
+                "target_weight": target,
+                "trade_notional": turnover,
+                "transaction_cost": cost,
+                "dividend_cash": dividends,
+                "equity": equity - cost,
+                "cash": cash,
+                "shares": shares,
+            }
+        )
+        previous_pos = pos
+    return pd.DataFrame(outputs)
