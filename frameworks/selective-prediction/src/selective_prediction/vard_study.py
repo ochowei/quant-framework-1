@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import platform
+import subprocess
+import sys
 import time
 import uuid
 from dataclasses import asdict
@@ -166,6 +168,7 @@ def run_vard_study(
     member: str | None = None,
     resume: bool = False,
     max_fits: int | None = None,
+    analysis: dict | None = None,
 ) -> dict:
     """Fit a fresh monthly stream, write separate outcomes and record each actual fit."""
     settings = settings or VardSettings()
@@ -181,8 +184,20 @@ def run_vard_study(
         raise ValueError("max_fits must be positive")
     output_dir = Path(output_dir)
     settings_data = asdict(settings)
+    git_result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=Path(__file__).resolve().parent,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    candidate_sha = git_result.stdout.strip() if git_result.returncode == 0 else None
+    lockfile = Path(__file__).resolve().parents[2] / "uv.lock"
     config = {
         "execution_id": execution_id,
+        "candidate_sha": candidate_sha,
+        "framework_lock_sha256": _sha(lockfile) if lockfile.is_file() else None,
+        "analysis": analysis,
         "instrument": instrument,
         "start": str(first),
         "end": str(last),
@@ -243,7 +258,7 @@ def run_vard_study(
         )
     ).dropna(subset=x.columns)
     month_ends = close.index.to_series().groupby(close.index.to_period("M")).last()
-    prior_a, prior_e, predictions, outcomes, fits = [], [], [], [], []
+    prior_a, prior_e, prior_vol, predictions, outcomes, fits = [], [], [], [], [], []
     trained_months, cache_hits = 0, 0
     for month in pd.period_range(first - settings.rank_window, last, freq="M"):
         decision = month_ends.get(month - 1)
@@ -313,8 +328,11 @@ def run_vard_study(
             trained_months += 1
         arank = rank(prior_a, aleatoric, settings.rank_window)
         erank = rank(prior_e, epistemic, settings.rank_window)
+        vol = float(x.loc[decision, "vol20"])
+        vol_rank = rank(prior_vol, vol, settings.rank_window)
         prior_a.append(aleatoric)
         prior_e.append(epistemic)
+        prior_vol.append(vol)
         if month < first:
             continue
         if not np.isfinite([arank, erank]).all():
@@ -337,6 +355,9 @@ def run_vard_study(
                 "epistemic": float(epistemic),
                 "aleatoric_rank": arank,
                 "epistemic_rank": erank,
+                "vol20": vol,
+                "vol20_rank": vol_rank,
+                "historical_train_mean": float(training["actual"].mean()),
                 **{
                     f"accepted_{v}": bool(a)
                     for v, a in zip("ABCD", choices, strict=True)
@@ -360,9 +381,17 @@ def run_vard_study(
     (output_dir / "fit_evidence.json").write_text(
         json.dumps(fits, indent=2, allow_nan=False) + "\n"
     )
-    canonical = {
-        name: _sha(output_dir / name) for name in ("predictions.csv", "outcomes.csv")
-    }
+    canonical_names = ["predictions.csv", "outcomes.csv"]
+    if analysis is not None:
+        market = pd.read_csv(prices_path, parse_dates=["Date"])
+        canonical_names.extend(
+            _write_study_analyses(
+                output_dir, pred_frame, outcome_frame, market, analysis, settings
+            )
+        )
+    canonical = {name: _sha(output_dir / name) for name in canonical_names}
+    if analysis is not None:
+        _write_json(output_dir / "canonical_hashes.json", canonical)
     result = {
         "execution_id": execution_id,
         "canonical_hashes": canonical,
@@ -372,11 +401,26 @@ def run_vard_study(
         "total_fit_evidence": len(fits),
         "execution_fingerprint": fingerprint,
         "settings": asdict(settings),
+        "analysis": analysis,
         "snapshot": provenance,
+        "execution_config": config,
+        "command": sys.argv,
+        "started_at": fits[0]["started_at"] if fits else None,
+        "finished_at": datetime.now(UTC).isoformat(),
     }
     (output_dir / "run.json").write_text(
         json.dumps(result, indent=2, allow_nan=False) + "\n"
     )
+    if analysis is not None:
+        names = canonical_names + [
+            "canonical_hashes.json",
+            "run.json",
+            "fit_evidence.json",
+        ]
+        _write_json(
+            output_dir / "checksums.json",
+            {name: _sha(output_dir / name) for name in names},
+        )
     return result
 
 
@@ -661,3 +705,332 @@ def causal_allocation_diagnostic(
         )
         previous_pos = pos
     return pd.DataFrame(outputs)
+
+
+def _json_safe(value):
+    """Convert numeric and date scalars to strict, portable JSON values."""
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (np.bool_,)):
+        return bool(value)
+    if isinstance(value, (float, np.floating)):
+        return float(value) if np.isfinite(value) else None
+    if isinstance(value, (pd.Timestamp, datetime)):
+        return value.isoformat()
+    if value is pd.NA or value is pd.NaT:
+        return None
+    return value
+
+
+def _write_json(path: Path, value) -> None:
+    path.write_text(
+        json.dumps(_json_safe(value), sort_keys=True, indent=2, allow_nan=False) + "\n"
+    )
+
+
+def _safe_ratio(numerator: float, denominator: float) -> float | None:
+    return float(numerator / denominator) if denominator else None
+
+
+def _prediction_metrics(rows: pd.DataFrame) -> dict:
+    observed = rows.dropna(subset=["prediction", "actual"]).copy()
+    if observed.empty:
+        return {"mature_count": 0, "missing_count": len(rows)}
+    pred_down = observed["prediction"].to_numpy(dtype=float) < 0
+    actual = observed["actual"].to_numpy(dtype=float)
+    down = actual < 0
+    tp, tn = int((pred_down & down).sum()), int((~pred_down & ~down).sum())
+    fp, fn = int((pred_down & ~down).sum()), int((~pred_down & down).sum())
+    sensitivity, specificity = _safe_ratio(tp, tp + fn), _safe_ratio(tn, tn + fp)
+    denominator = float(np.sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn)))
+    residual = observed["prediction"].to_numpy(dtype=float) - actual
+    baseline = observed["historical_train_mean"].to_numpy(dtype=float)
+    sse0 = float(np.sum((actual - baseline) ** 2))
+    result = {
+        "mature_count": len(observed),
+        "missing_count": len(rows) - len(observed),
+        "candidate_count": int(pred_down.sum()),
+        "down_count": int(down.sum()),
+        "accuracy": float(np.mean(pred_down == down)),
+        "always_up_accuracy": float(np.mean(~down)),
+        "balanced_accuracy": (sensitivity + specificity) / 2
+        if sensitivity is not None and specificity is not None
+        else None,
+        "mcc": _safe_ratio(tp * tn - fp * fn, denominator),
+        "mae": float(np.mean(np.abs(residual))),
+        "rmse": float(np.sqrt(np.mean(residual**2))),
+        "oos_r2": 1 - float(np.sum(residual**2)) / sse0 if sse0 else None,
+        "tp": tp,
+        "tn": tn,
+        "fp": fp,
+        "fn": fn,
+        "variants": {},
+    }
+    pred_ranks = observed["prediction"].rank().to_numpy()
+    actual_ranks = observed["actual"].rank().to_numpy()
+    result["spearman"] = (
+        float(np.corrcoef(pred_ranks, actual_ranks)[0, 1])
+        if np.std(pred_ranks) > 0 and np.std(actual_ranks) > 0
+        else None
+    )
+    for variant in "ABCD":
+        accepted = observed[f"accepted_{variant}"].to_numpy(dtype=bool)
+        count = int(accepted.sum())
+        hits = int((accepted & down).sum())
+        result["variants"][variant] = {
+            "accepted": count,
+            "candidate_count": int(pred_down.sum()),
+            "coverage_all": _safe_ratio(count, len(observed)),
+            "coverage_candidate": _safe_ratio(count, int(pred_down.sum())),
+            "precision": _safe_ratio(hits, count),
+            "recall": _safe_ratio(hits, int(down.sum())),
+        }
+    return result
+
+
+def _draw_random_control(
+    rows: pd.DataFrame, pool: str, selection: str, *, rng, draws: int
+) -> dict:
+    observed = rows.dropna(subset=["prediction", "actual"]).copy()
+    result = matched_defense_effect(
+        observed, pool_column=pool, selected_column=selection
+    )
+    if not result["accepted_count"]:
+        return {**result, "sampled_errors": [], "draws": draws, "diagnostic_only": True}
+    observed["_year"] = pd.PeriodIndex(observed["target_month"], freq="M").year
+    groups = []
+    for _, group in observed.groupby("_year", sort=True):
+        eligible = (
+            group.loc[group[pool].astype(bool), "actual"].to_numpy(dtype=float) >= 0
+        )
+        count = int(group[selection].astype(bool).sum())
+        if count > len(eligible):
+            raise ValueError("matched draw has fewer candidates than selected months")
+        if count:
+            groups.append((eligible, count))
+    sampled = []
+    for _ in range(draws):
+        error_count = sum(
+            int(rng.choice(eligible, size=count, replace=False).sum())
+            for eligible, count in groups
+        )
+        sampled.append(error_count / result["accepted_count"])
+    return {
+        **result,
+        "sampled_errors": sampled,
+        "draws": draws,
+        "diagnostic_only": True,
+    }
+
+
+def _volatility_control(rows: pd.DataFrame, threshold: float) -> dict:
+    observed = rows.dropna(subset=["prediction", "actual"]).copy()
+    observed["accepted_vol_causal_threshold"] = observed["accepted_A"].astype(bool) & (
+        observed["vol20_rank"] <= threshold
+    )
+    observed["accepted_vol_matched"] = False
+    observed["_year"] = pd.PeriodIndex(observed["target_month"], freq="M").year
+    for _, group in observed.groupby("_year", sort=True):
+        n = int(group["accepted_D"].astype(bool).sum())
+        eligible = group.loc[group["accepted_A"].astype(bool)].dropna(
+            subset=["vol20_rank"]
+        )
+        if n > len(eligible):
+            return {
+                "status": "inconclusive",
+                "reason": "insufficient volatility-ranked candidates",
+            }
+        if n:
+            selected = (
+                eligible.sort_values(["vol20_rank", "target_month"], kind="stable")
+                .head(n)
+                .index
+            )
+            observed.loc[selected, "accepted_vol_matched"] = True
+
+    def summary(column):
+        chosen = observed[column].astype(bool)
+        count = int(chosen.sum())
+        hits = int((chosen & (observed["actual"] < 0)).sum())
+        return {"accepted": count, "precision": _safe_ratio(hits, count)}
+
+    return {
+        "status": "complete",
+        "rank_source": "preceding monthly vol20 estimates only",
+        "causal_threshold": summary("accepted_vol_causal_threshold"),
+        "matched_rank": summary("accepted_vol_matched"),
+        "matched_rank_note": "post-hoc within-year count matching; not an executable selection rule",
+    }
+
+
+def _economic_diagnostics(rows: pd.DataFrame, market: pd.DataFrame) -> dict:
+    observed = rows.dropna(subset=["actual"]).copy()
+    decisions = rows[
+        ["decision_date", "accepted_A", "accepted_B", "accepted_C", "accepted_D"]
+    ]
+    required = {"Date", "Open", "Dividends", "Stock Splits"}
+    result = {
+        "same_close_note": "outcome-based decomposition, not executable performance",
+        "next_open_note": "next observed open is a price proxy; index is not directly tradable",
+        "variants": {},
+    }
+    for variant in "ABCD":
+        chosen = observed[f"accepted_{variant}"].astype(bool)
+        ret = observed.loc[chosen, "actual"].to_numpy(dtype=float)
+        avoided = float(0.4 * np.maximum(-ret, 0).sum())
+        missed = float(0.4 * np.maximum(ret, 0).sum())
+        entry = {
+            "avoided_decline": avoided,
+            "missed_upside": missed,
+            "net_defense_before_cost": avoided - missed,
+            "causal_execution": None,
+        }
+        if required <= set(market.columns) and not decisions.empty:
+            events = causal_allocation_diagnostic(market, decisions, variant=variant)
+            last_end = (
+                pd.to_datetime(rows["target_end"].dropna().iloc[-1])
+                if rows["target_end"].notna().any()
+                else pd.NaT
+            )
+            if not events.empty and pd.notna(last_end):
+                future = market.loc[pd.to_datetime(market["Date"]) > last_end]
+                if not future.empty:
+                    terminal = future.iloc[0]
+                    terminal_date = pd.Timestamp(terminal["Date"])
+                    after_last = market.loc[
+                        (
+                            pd.to_datetime(market["Date"])
+                            > events.iloc[-1]["execution_date"]
+                        )
+                        & (pd.to_datetime(market["Date"]) <= terminal_date)
+                    ]
+                    final = events.iloc[-1]
+                    terminal_dividend = float(final["shares"]) * float(
+                        after_last["Dividends"].sum()
+                    )
+                    terminal_equity = (
+                        float(final["cash"])
+                        + terminal_dividend
+                        + float(final["shares"]) * float(terminal["Open"])
+                    )
+                    entry["causal_execution"] = {
+                        "status": "complete",
+                        "initial_equity": 100.0,
+                        "terminal_date": terminal_date.isoformat(),
+                        "terminal_equity": terminal_equity,
+                        "total_transaction_cost": float(
+                            events["transaction_cost"].sum()
+                        ),
+                        "total_dividends": float(events["dividend_cash"].sum())
+                        + terminal_dividend,
+                        "events": events.to_dict("records"),
+                    }
+                else:
+                    entry["causal_execution"] = {
+                        "status": "inconclusive",
+                        "reason": "terminal next-open missing",
+                    }
+        result["variants"][variant] = entry
+    return result
+
+
+def _write_study_analyses(
+    output_dir: Path,
+    predictions: pd.DataFrame,
+    outcomes: pd.DataFrame,
+    market: pd.DataFrame,
+    analysis: dict,
+    settings: VardSettings,
+) -> list[str]:
+    periods = analysis.get("periods")
+    if not isinstance(periods, dict) or not periods:
+        raise ValueError("analysis requires named fixed periods")
+    resamples = int(analysis.get("bootstrap_resamples", 10000))
+    lengths = tuple(int(x) for x in analysis.get("block_lengths", [6, 3, 12]))
+    draws = int(analysis.get("random_control_draws", 1000))
+    if resamples < 1 or draws < 1 or not lengths or any(x < 1 for x in lengths):
+        raise ValueError("invalid analysis iteration settings")
+    threshold_grid = analysis.get("thresholds", [i / 10 for i in range(1, 10)])
+    if not isinstance(threshold_grid, list) or not threshold_grid:
+        raise ValueError("threshold grid must be a non-empty list")
+    selections = []
+    for threshold in threshold_grid:
+        chosen = selections_from_stream(predictions, threshold=float(threshold))
+        chosen.insert(0, "threshold", float(threshold))
+        selections.append(chosen)
+    pd.concat(selections, ignore_index=True).to_csv(
+        output_dir / "selections.csv", index=False, float_format="%.17g"
+    )
+    rows = predictions.merge(
+        outcomes, on=["instrument", "target_month"], how="left", validate="one_to_one"
+    )
+    hypotheses, metrics, calibration, volatility, controls = {}, {}, {}, {}, {}
+    rng = np.random.default_rng(int(analysis.get("random_control_seed", 20261219)))
+    for name, bounds in sorted(periods.items()):
+        if (
+            not isinstance(name, str)
+            or not isinstance(bounds, list)
+            or len(bounds) != 2
+        ):
+            raise ValueError("invalid named analysis period")
+        start, end = map(str, bounds)
+        if pd.Period(start, "M") > pd.Period(end, "M"):
+            raise ValueError("analysis period start exceeds end")
+        part = rows.loc[
+            (rows["target_month"] >= start) & (rows["target_month"] <= end)
+        ].copy()
+        if part.empty:
+            hypotheses[name] = None
+            metrics[name] = {"mature_count": 0, "missing_count": 0}
+            calibration[name] = {"count": 0, "invalid_count": 0}
+            volatility[name] = {
+                "status": "inconclusive",
+                "reason": "no monthly records",
+            }
+            controls[name] = None
+            continue
+        hypotheses[name] = evaluate_vard_hypotheses(
+            part,
+            resamples=resamples,
+            block_lengths=lengths,
+            seed=int(analysis.get("bootstrap_seed", 20261220)),
+        )
+        metrics[name] = _prediction_metrics(part)
+        cal = uncertainty_calibration(part)
+        for component in ("aleatoric", "epistemic"):
+            valid = part.dropna(subset=[component, "prediction", "actual"]).copy()
+            error2 = (valid["prediction"] - valid["actual"]) ** 2
+            xrank, yrank = valid[component].rank().to_numpy(), error2.rank().to_numpy()
+            cal[f"{component}_squared_error_spearman"] = (
+                float(np.corrcoef(xrank, yrank)[0, 1])
+                if len(valid) > 1 and np.std(xrank) and np.std(yrank)
+                else None
+            )
+        calibration[name] = cal
+        volatility[name] = _volatility_control(part, settings.threshold)
+        pairs = [
+            ("H02", "accepted_A", "accepted_B"),
+            ("H03", "accepted_A", "accepted_C"),
+            ("H04", "accepted_A", "accepted_D"),
+            ("H05_B", "accepted_B", "accepted_D"),
+            ("H05_C", "accepted_C", "accepted_D"),
+        ]
+        controls[name] = {
+            key: _draw_random_control(part, pool, selected, rng=rng, draws=draws)
+            for key, pool, selected in pairs
+        }
+    documents = {
+        "hypotheses.json": hypotheses,
+        "prediction_metrics.json": metrics,
+        "calibration.json": calibration,
+        "volatility_control.json": volatility,
+        "economic_value.json": _economic_diagnostics(rows, market),
+        "random_controls.json": controls,
+    }
+    for filename, document in documents.items():
+        _write_json(output_dir / filename, document)
+    return ["selections.csv", *documents]
