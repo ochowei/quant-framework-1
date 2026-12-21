@@ -1814,3 +1814,93 @@ def test_vard_study_workflow_registration_and_dry_run():
             execution_id="vard-denied-1",
             repo_root=ROOT,
         )
+
+
+@pytest.mark.requirement("REW-001", "REW-002", "REW-004")
+def test_two_stage_study_rew_validation_command_and_integrity(tmp_path):
+    _require_workflow_tool()
+    import hashlib
+    import json
+
+    from tools import research_workflow as rw
+
+    req = rw.validate_request(
+        {
+            "study_id": "two_stage_study",
+            "profile": "spy",
+            "mode": "dry_run",
+            "study_params_json": json.dumps(
+                {
+                    "instrument": "SPY",
+                    "protocol": "E3",
+                    "seeds": "17",
+                    "inference_batch_size": "64",
+                    "m2_learning_rate": "0.0003",
+                    "m2_weight_decay": "0.01",
+                    "bootstrap_resamples": "5000",
+                }
+            ),
+        },
+        repo_root=ROOT,
+        execution_id="ts-rew-test",
+    )
+    assert req.study_params["inference_batch_size"] == 64
+    cmd, out_dir = rw.build_command(req, repo_root=ROOT)
+    assert "scripts.two_stage_study" in cmd
+    assert "--inference-batch-size" in cmd
+    assert "64" in cmd
+    assert "--dry-run" in cmd
+
+    # Create valid minimal output dir & verify integrity + negative checks
+    out_dir = tmp_path / "ts_out"
+    out_dir.mkdir()
+    canon_files = (
+        "predictions.csv",
+        "outcomes.csv",
+        "risk_coverage_metrics.csv",
+        "causal_selection_metrics.csv",
+        "economic_diagnostics.csv",
+        "hypotheses.json",
+        "fold_diagnostics.csv",
+    )
+    for f in canon_files:
+        if f.endswith(".json"):
+            (out_dir / f).write_text("{}\n", encoding="utf-8")
+        else:
+            (out_dir / f).write_text("col\nval\n", encoding="utf-8")
+    ch = {f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest() for f in canon_files}
+    (out_dir / "canonical_hashes.json").write_text(json.dumps(ch), encoding="utf-8")
+    (out_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "execution_id": "ts-rew-test",
+                "instrument": "SPY",
+                "protocol": "E3",
+                "point_in_time": "unverified",
+                "pretraining_contamination": "unverified",
+                "execution_metadata": {"inference_batch_size": 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (out_dir / "script_run.json").write_text(
+        json.dumps({"asset": "two_stage_study", "status": "ok"}), encoding="utf-8"
+    )
+    all_files = (*canon_files, "canonical_hashes.json", "run.json")
+    cs = {f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest() for f in all_files}
+    (out_dir / "checksums.json").write_text(json.dumps(cs), encoding="utf-8")
+
+    ver = rw.verify_study_outputs(req, out_dir)
+    assert ver["study_id"] == "two_stage_study"
+    summary = rw.render_summary(req, out_dir, ver, commit="01f8272")
+    assert "two_stage_study" in summary or "Two-Stage" in summary
+
+    # Negative: corrupted hash rejected
+    (out_dir / "predictions.csv").write_text("col\ntampered\n", encoding="utf-8")
+    with pytest.raises(rw.OutputIntegrityError, match="SHA-256 mismatch"):
+        rw.verify_study_outputs(req, out_dir)
+
+    # Negative: missing required file rejected
+    (out_dir / "script_run.json").unlink()
+    with pytest.raises(rw.OutputIntegrityError, match="missing required"):
+        rw.verify_study_outputs(req, out_dir)
