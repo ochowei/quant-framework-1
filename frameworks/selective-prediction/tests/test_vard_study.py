@@ -139,3 +139,64 @@ def reject_bad_batches():
         validate_month_batches([one, one], ['2020-01'])
     with pytest.raises(ValueError, match='missing'):
         validate_month_batches([one], ['2020-01', '2020-02'])
+
+try:
+    from selective_prediction.vard_study import (
+        causal_allocation_diagnostic,
+        evaluate_vard_hypotheses,
+        uncertainty_calibration,
+    )
+except ImportError:
+    causal_allocation_diagnostic = evaluate_vard_hypotheses = uncertainty_calibration = None
+
+
+@pytest.mark.requirement('SP-070')
+def test_five_hypotheses_empty_candidates_and_invalid_bootstraps():
+    assert evaluate_vard_hypotheses is not None, 'VARD hypothesis evaluation is not implemented'
+    records = pd.DataFrame({
+        'target_month': ['2020-01', '2020-02', '2020-03'],
+        'prediction': [0.1, 0.2, 0.0],
+        'actual': [0.0, 0.2, 0.1],
+        'accepted_A': [False] * 3, 'accepted_B': [False] * 3,
+        'accepted_C': [False] * 3, 'accepted_D': [False] * 3,
+    })
+    result = evaluate_vard_hypotheses(records, resamples=40, block_lengths=(1,), seed=7,
+                                      min_months=1, min_candidates=1, min_accepted=1,
+                                      min_years=1)
+    assert set(result) == {'H01', 'H02', 'H03', 'H04', 'H05'}
+    assert result['H01']['estimate'] == 0
+    for hypothesis in ('H02', 'H03', 'H04'):
+        assert result[hypothesis]['estimate'] is None
+        assert result[hypothesis]['status'] == 'inconclusive'
+        assert result[hypothesis]['invalid_fraction'] == 1.0
+    assert result['H05']['status'] == 'inconclusive'
+
+
+@pytest.mark.requirement('SP-070')
+def test_gaussian_calibration_uses_variances_and_down_probability():
+    assert uncertainty_calibration is not None, 'VARD calibration is not implemented'
+    records = pd.DataFrame({'prediction': [0.0], 'actual': [0.0],
+                            'aleatoric': [0.75], 'epistemic': [0.25]})
+    result = uncertainty_calibration(records)
+    assert result['count'] == 1
+    assert result['nll'] == pytest.approx(0.9189385332046727)
+    assert result['brier'] == pytest.approx(0.25)
+    assert result['coverage_50'] == 1.0
+    assert result['crps'] == pytest.approx(0.23369497725510913)
+
+
+@pytest.mark.requirement('SP-070')
+def test_next_open_allocation_includes_cost_and_cash_dividend():
+    assert causal_allocation_diagnostic is not None, 'VARD next-open accounting is not implemented'
+    dates = pd.to_datetime(['2020-01-31', '2020-02-03', '2020-02-28', '2020-03-02'])
+    market = pd.DataFrame({'Date': dates, 'Open': [100.0, 100.0, 110.0, 110.0],
+                           'Dividends': [0.0, 0.0, 2.0, 0.0], 'Stock Splits': [0.0] * 4})
+    decisions = pd.DataFrame({'decision_date': ['2020-01-31', '2020-02-28'],
+                              'accepted_D': [True, False]})
+    result = causal_allocation_diagnostic(market, decisions, variant='D')
+    assert str(result.iloc[0]['execution_date'])[:10] == '2020-02-03'
+    assert str(result.iloc[1]['execution_date'])[:10] == '2020-03-02'
+    assert result.iloc[0]['target_weight'] == 0.6
+    assert result.iloc[0]['transaction_cost'] > 0
+    assert result.iloc[1]['dividend_cash'] > 0
+    assert result.iloc[1]['target_weight'] == 1.0
