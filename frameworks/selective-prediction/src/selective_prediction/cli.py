@@ -36,6 +36,7 @@ def parser():
             "confidence-pilot",
             "shmm-study",
             "vard-study",
+            "two-stage-study",
         ],
     )
     cli.add_argument("--prices", type=Path)
@@ -432,6 +433,55 @@ def main():
             OSError,
             json.JSONDecodeError,
         ) as error:
+            cli.error(str(error))
+        print(json.dumps(summary, indent=2, allow_nan=False))
+        return
+    if args.method == "two-stage-study":
+        for req_name in ("prices", "manifest", "instrument"):
+            if getattr(args, req_name) is None:
+                cli.error(f"--{req_name} is required for two-stage-study")
+        if args.member is None:
+            cli.error("two-stage-study requires the registered --member path")
+        from .data import load_prices
+        from .two_stage_study import run_two_stage_study
+        import pandas as pd
+
+        try:
+            analysis = json.loads(args.analysis_json) if args.analysis_json else {}
+            _close, provenance = load_prices(
+                args.prices, args.manifest, "Close", args.member
+            )
+            ohlc = pd.read_csv(args.prices)
+            date_col = "Date" if "Date" in ohlc.columns else ohlc.columns[0]
+            ohlc[date_col] = pd.to_datetime(ohlc[date_col])
+            ohlc = ohlc.set_index(date_col).sort_index()
+            voo_ohlc = None
+            if analysis.get("voo_prices") and analysis.get("voo_manifest"):
+                voo_ohlc = pd.read_csv(analysis["voo_prices"])
+                vdc = "Date" if "Date" in voo_ohlc.columns else voo_ohlc.columns[0]
+                voo_ohlc[vdc] = pd.to_datetime(voo_ohlc[vdc])
+                voo_ohlc = voo_ohlc.set_index(vdc).sort_index()
+            seeds = tuple(int(s) for s in analysis.get("seeds", [17]))
+            m1_cache = Path(analysis["m1_cache_path"]) if analysis.get("m1_cache_path") else None
+            summary = run_two_stage_study(
+                ohlc,
+                provenance,
+                args.instrument,
+                protocol=str(analysis.get("protocol", "E3")),
+                output_dir=args.output,
+                execution_id=args.execution_id or args.output.name,
+                voo_ohlc=voo_ohlc,
+                seeds=seeds,
+                m2_learning_rate=float(analysis.get("m2_learning_rate", 0.0003)),
+                m2_weight_decay=float(analysis.get("m2_weight_decay", 0.01)),
+                m2_epochs=int(analysis.get("m2_epochs", 60)),
+                m2_patience=int(analysis.get("m2_patience", 8)),
+                bootstrap_resamples=int(analysis.get("bootstrap_resamples", 5000)),
+                random_control_draws=int(analysis.get("random_control_draws", 1000)),
+                device=args.device,
+                m1_cache_path=m1_cache,
+            )
+        except (KeyError, TypeError, ValueError, OSError, json.JSONDecodeError) as error:
             cli.error(str(error))
         print(json.dumps(summary, indent=2, allow_nan=False))
         return

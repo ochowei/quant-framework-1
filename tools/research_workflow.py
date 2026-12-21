@@ -226,6 +226,26 @@ STUDY_REGISTRY: dict[str, StudySpec] = {
         ),
         uses_voo=False,
     ),
+    "two_stage_study": StudySpec(
+        study_id="two_stage_study",
+        title="Research 04 — Two-Stage Incremental Value Study",
+        script_module="scripts.two_stage_study",
+        asset="two_stage_study",
+        artifact_prefix="two-stage-study",
+        allowed_profiles=("spy",),
+        dividend_choices=("none", "cash"),
+        allowed_param_keys=frozenset(
+            {
+                "instrument",
+                "protocol",
+                "seeds",
+                "m2_learning_rate",
+                "m2_weight_decay",
+                "bootstrap_resamples",
+            }
+        ),
+        uses_voo=True,
+    ),
 }
 
 
