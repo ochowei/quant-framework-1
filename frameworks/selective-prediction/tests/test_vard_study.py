@@ -552,3 +552,144 @@ def test_circular_shift_refuses_to_compress_missing_calendar_months():
     result = paper_selection_diagnostics(rows)
     assert result["circular_shift"]["A"]["p_value"] is None
     assert result["circular_shift"]["A"]["reason"] == "missing_monthly_outcome"
+
+
+@pytest.mark.requirement("SP-069")
+def test_vard_future_perturbation_and_prior_rank_ties(tmp_path):
+    from selective_prediction.vard import rank
+
+    assert rank([0.1, 0.2, 0.2, 0.4], 0.2, 4) == pytest.approx(0.75)
+    assert np.isnan(rank([0.1, 0.2], 0.2, 4))
+
+    dates = pd.bdate_range("2018-01-01", "2020-06-05")
+    base_close = 100 * np.exp(
+        np.random.default_rng(10).normal(0, 0.01, len(dates)).cumsum()
+    )
+    perturbed = base_close.copy()
+    cutoff = pd.Timestamp("2020-02-28")
+    perturbed[dates > cutoff] *= 1.5
+
+    settings = VardSettings(
+        iterations=12, ensembles=2, rank_window=2, min_train_rows=252
+    )
+    results = []
+    for label, values in (("base", base_close), ("perturbed", perturbed)):
+        prices = tmp_path / f"{label}.csv"
+        pd.DataFrame({"Date": dates.strftime("%Y-%m-%d"), "Close": values}).to_csv(
+            prices, index=False
+        )
+        manifest = tmp_path / f"{label}.yaml"
+        digest = hashlib.sha256(prices.read_bytes()).hexdigest()
+        manifest.write_text(f"id: syn\nsource_id: syn\nsha256: {digest}\n")
+        out = tmp_path / label
+        run_vard_study(
+            prices,
+            manifest,
+            out,
+            instrument="X",
+            start="2020-01",
+            end="2020-03",
+            execution_id=label,
+            settings=settings,
+        )
+        results.append(pd.read_csv(out / "predictions.csv"))
+
+    for col in ("prediction", "aleatoric", "epistemic", "aleatoric_rank", "epistemic_rank"):
+        pd.testing.assert_series_equal(
+            results[0].loc[results[0]["target_month"] <= "2020-03", col],
+            results[1].loc[results[1]["target_month"] <= "2020-03", col],
+        )
+
+
+@pytest.mark.requirement("SP-070")
+def test_evaluate_hypotheses_rejects_inconsistent_ablation_intersection():
+    records = pd.DataFrame(
+        {
+            "target_month": ["2020-01", "2020-02", "2020-03"],
+            "prediction": [-0.1, -0.2, -0.3],
+            "actual": [-0.1, 0.1, -0.2],
+            "accepted_A": [True, True, True],
+            "accepted_B": [True, True, False],
+            "accepted_C": [True, False, True],
+            "accepted_D": [False, False, False],
+        }
+    )
+    with pytest.raises(ValueError, match="inconsistent"):
+        evaluate_vard_hypotheses(records, resamples=10, block_lengths=(1,), seed=7)
+
+
+@pytest.mark.requirement("SP-071")
+def test_vard_study_parallel_workers_match_single_worker(tmp_path):
+    prices, manifest, root = study_case(tmp_path)
+    settings = VardSettings(
+        iterations=12, ensembles=2, rank_window=2, min_train_rows=252
+    )
+    single = run_vard_study(
+        prices,
+        manifest,
+        root / "single",
+        instrument="X",
+        start="2020-01",
+        end="2020-03",
+        execution_id="single-run",
+        settings=settings,
+        workers=1,
+    )
+    parallel = run_vard_study(
+        prices,
+        manifest,
+        root / "parallel",
+        instrument="X",
+        start="2020-01",
+        end="2020-03",
+        execution_id="parallel-run",
+        settings=settings,
+        workers=2,
+    )
+    assert single["canonical_hashes"] == parallel["canonical_hashes"]
+    assert single["trained_months"] == parallel["trained_months"]
+    assert single["checkpoint_cache_hits"] == parallel["checkpoint_cache_hits"] == 0
+
+
+@pytest.mark.requirement("SP-071")
+def test_vard_study_cli_runs_end_to_end(tmp_path, monkeypatch, capsys):
+    from selective_prediction import cli
+
+    prices, manifest, root = study_case(tmp_path)
+    out = root / "cli-out"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "selective-prediction",
+            "vard-study",
+            "--prices",
+            str(prices),
+            "--manifest",
+            str(manifest),
+            "--instrument",
+            "X",
+            "--start-month",
+            "2020-01",
+            "--end-month",
+            "2020-03",
+            "--execution-id",
+            "cli-run-1",
+            "--iterations",
+            "12",
+            "--ensembles",
+            "2",
+            "--rank-window",
+            "2",
+            "--min-train-rows",
+            "252",
+            "--output",
+            str(out),
+        ],
+    )
+    cli.main()
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["status"] == "complete"
+    assert summary["execution_id"] == "cli-run-1"
+    assert (out / "predictions.csv").is_file()
+    assert (out / "outcomes.csv").is_file()
+
