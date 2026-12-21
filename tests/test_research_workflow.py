@@ -1813,4 +1813,3 @@ def test_vard_study_workflow_registration_and_dry_run():
             execution_id="vard-denied-1",
             repo_root=ROOT,
         )
-

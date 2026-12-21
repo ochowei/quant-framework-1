@@ -594,7 +594,13 @@ def test_vard_future_perturbation_and_prior_rank_ties(tmp_path):
         )
         results.append(pd.read_csv(out / "predictions.csv"))
 
-    for col in ("prediction", "aleatoric", "epistemic", "aleatoric_rank", "epistemic_rank"):
+    for col in (
+        "prediction",
+        "aleatoric",
+        "epistemic",
+        "aleatoric_rank",
+        "epistemic_rank",
+    ):
         pd.testing.assert_series_equal(
             results[0].loc[results[0]["target_month"] <= "2020-03", col],
             results[1].loc[results[1]["target_month"] <= "2020-03", col],
@@ -692,4 +698,3 @@ def test_vard_study_cli_runs_end_to_end(tmp_path, monkeypatch, capsys):
     assert summary["execution_id"] == "cli-run-1"
     assert (out / "predictions.csv").is_file()
     assert (out / "outcomes.csv").is_file()
-
