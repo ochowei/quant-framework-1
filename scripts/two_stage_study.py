@@ -19,8 +19,12 @@ from typing import Any
 
 ASSET = "two_stage_study"
 DEFAULT_MANIFEST = "datasets/market-data-daily/snapshots/yahoo-finance-20261208.yaml"
-DEFAULT_VOO_MANIFEST = "datasets/market-data-daily/snapshots/user-supplied-voo-20261208.yaml"
-DEFAULT_VOO_PRICES = "datasets/market-data-daily/files/user-supplied-voo-20261208/etfs/VOO.csv"
+DEFAULT_VOO_MANIFEST = (
+    "datasets/market-data-daily/snapshots/user-supplied-voo-20261208.yaml"
+)
+DEFAULT_VOO_PRICES = (
+    "datasets/market-data-daily/files/user-supplied-voo-20261208/etfs/VOO.csv"
+)
 
 INSTRUMENT_MAP: dict[str, dict[str, str]] = {
     "SPY": {
@@ -81,16 +85,29 @@ def main(argv: list[str] | None = None) -> int:
         analysis["voo_prices"] = str((repo_root / DEFAULT_VOO_PRICES).resolve())
         analysis["voo_manifest"] = str((repo_root / DEFAULT_VOO_MANIFEST).resolve())
     cmd = [
-        "uv", "run", "--locked", "--extra", "two-stage",
-        "selective-prediction", "two-stage-study",
-        "--prices", str((repo_root / inst_cfg["prices"]).resolve()),
-        "--manifest", str((repo_root / DEFAULT_MANIFEST).resolve()),
-        "--member", inst_cfg["member"],
-        "--instrument", args.instrument,
-        "--output", str(out_dir),
-        "--execution-id", exec_id,
-        "--device", args.device,
-        "--analysis-json", json.dumps(analysis, sort_keys=True),
+        "uv",
+        "run",
+        "--locked",
+        "--extra",
+        "two-stage",
+        "selective-prediction",
+        "two-stage-study",
+        "--prices",
+        str((repo_root / inst_cfg["prices"]).resolve()),
+        "--manifest",
+        str((repo_root / DEFAULT_MANIFEST).resolve()),
+        "--member",
+        inst_cfg["member"],
+        "--instrument",
+        args.instrument,
+        "--output",
+        str(out_dir),
+        "--execution-id",
+        exec_id,
+        "--device",
+        args.device,
+        "--analysis-json",
+        json.dumps(analysis, sort_keys=True),
     ]
     if args.dry_run:
         print(json.dumps({"asset": ASSET, "dry_run": True, "command": cmd}, indent=2))
@@ -107,7 +124,9 @@ def main(argv: list[str] | None = None) -> int:
         "returncode": proc.returncode,
         "status": "ok",
     }
-    (out_dir / "script_run.json").write_text(json.dumps(script_run, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "script_run.json").write_text(
+        json.dumps(script_run, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+    )
     return 0
 
 

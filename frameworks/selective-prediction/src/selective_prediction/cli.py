@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from .confidence import confidence
-from .data import load_prices, market_data_from_verified_prices
+from .data import market_data_from_verified_prices
 from .evaluation import metrics, risk_coverage
 from .shmm import METHOD_IDS, ShmmSettings, evaluate_shmm, shmm
 from .shmm_batching import run_shmm_batched
@@ -442,9 +442,10 @@ def main():
                 cli.error(f"--{req_name} is required for two-stage-study")
         if args.member is None:
             cli.error("two-stage-study requires the registered --member path")
+        import pandas as pd
+
         from .data import load_prices
         from .two_stage_study import run_two_stage_study
-        import pandas as pd
 
         try:
             analysis = json.loads(args.analysis_json) if args.analysis_json else {}
@@ -462,7 +463,11 @@ def main():
                 voo_ohlc[vdc] = pd.to_datetime(voo_ohlc[vdc])
                 voo_ohlc = voo_ohlc.set_index(vdc).sort_index()
             seeds = tuple(int(s) for s in analysis.get("seeds", [17]))
-            m1_cache = Path(analysis["m1_cache_path"]) if analysis.get("m1_cache_path") else None
+            m1_cache = (
+                Path(analysis["m1_cache_path"])
+                if analysis.get("m1_cache_path")
+                else None
+            )
             summary = run_two_stage_study(
                 ohlc,
                 provenance,
@@ -481,7 +486,13 @@ def main():
                 device=args.device,
                 m1_cache_path=m1_cache,
             )
-        except (KeyError, TypeError, ValueError, OSError, json.JSONDecodeError) as error:
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            OSError,
+            json.JSONDecodeError,
+        ) as error:
             cli.error(str(error))
         print(json.dumps(summary, indent=2, allow_nan=False))
         return

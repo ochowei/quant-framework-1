@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 
 import numpy as np
@@ -31,27 +30,42 @@ def _daily_frame(count: int = 400, start: str = "2010-01-01") -> pd.DataFrame:
     if count > 100:
         divs[50] = 1.0
     return pd.DataFrame(
-        {"Open": open_p, "High": np.maximum(open_p, close) * 1.005, "Low": np.minimum(open_p, close) * 0.995, "Close": close, "Dividends": divs},
+        {
+            "Open": open_p,
+            "High": np.maximum(open_p, close) * 1.005,
+            "Low": np.minimum(open_p, close) * 0.995,
+            "Close": close,
+            "Dividends": divs,
+        },
         index=dates,
     )
 
 
-@scenario(FEATURE, "Nine comparison methods share one pinned M1 stream with strict purging")
+@scenario(
+    FEATURE, "Nine comparison methods share one pinned M1 stream with strict purging"
+)
 def test_nine_methods_shared_stream_and_purging():
     pass
 
 
-@given("a verified daily price series with 90-session lookback and 7-session horizon", target_fixture="study_prices")
+@given(
+    "a verified daily price series with 90-session lookback and 7-session horizon",
+    target_fixture="study_prices",
+)
 def study_prices():
     return _daily_frame(2000, "2008-01-01")
 
 
 @when("E1 E2 or E3 walk-forward folds are constructed", target_fixture="e3_folds")
 def e3_folds(study_prices):
-    return _study().build_e3_annual_folds(study_prices.index, lookback=90, horizon=7, years=(2015,))
+    return _study().build_e3_annual_folds(
+        study_prices.index, lookback=90, horizon=7, years=(2015,)
+    )
 
 
-@then("all nine comparison methods share the exact same M1 prediction stream and no unmatured label crosses a stage boundary")
+@then(
+    "all nine comparison methods share the exact same M1 prediction stream and no unmatured label crosses a stage boundary"
+)
 def check_purged_folds_and_methods(e3_folds):
     mod = _study()
     assert mod.COMPARISON_METHODS == ("A", "B", "C", "D", "E", "F", "G1", "G2", "G3")
@@ -70,17 +84,24 @@ def check_purged_folds_and_methods(e3_folds):
         assert np.all(targets[idx[stage]] < b[end_key])
 
 
-@scenario(FEATURE, "Predictive Interval uses the approved paper 80 percent interval width")
+@scenario(
+    FEATURE, "Predictive Interval uses the approved paper 80 percent interval width"
+)
 def test_predictive_interval_80pct_formula():
     pass
 
 
-@given("30 Monte Carlo endpoint forecasts and a positive decision close", target_fixture="mc_paths")
+@given(
+    "30 Monte Carlo endpoint forecasts and a positive decision close",
+    target_fixture="mc_paths",
+)
 def mc_paths():
     return np.linspace(90.0, 110.0, 30), 100.0
 
 
-@when("the Predictive Interval reliability score is computed", target_fixture="pi_score")
+@when(
+    "the Predictive Interval reliability score is computed", target_fixture="pi_score"
+)
 def pi_score(mc_paths):
     endpoints, close = mc_paths
     return _study().predictive_interval_score(endpoints, close)
@@ -89,7 +110,10 @@ def pi_score(mc_paths):
 @then("it equals negative (q0.9 minus q0.1) divided by decision close")
 def check_pi_score(pi_score, mc_paths):
     endpoints, close = mc_paths
-    expected = -(float(np.quantile(endpoints, 0.9)) - float(np.quantile(endpoints, 0.1))) / close
+    expected = (
+        -(float(np.quantile(endpoints, 0.9)) - float(np.quantile(endpoints, 0.1)))
+        / close
+    )
     assert pi_score == pytest.approx(expected, rel=1e-12, abs=1e-12)
 
 
@@ -98,18 +122,32 @@ def test_causal_and_expost_separation():
     pass
 
 
-@given("side-specific validation calibration scores and test reliability scores", target_fixture="score_pack")
+@given(
+    "side-specific validation calibration scores and test reliability scores",
+    target_fixture="score_pack",
+)
 def score_pack():
-    return np.array([0.9, 0.7, 0.5, 0.3, 0.1]), np.array([True, False, True, False, True]), np.array([1, 2, 3, 4, 5])
+    return (
+        np.array([0.9, 0.7, 0.5, 0.3, 0.1]),
+        np.array([True, False, True, False, True]),
+        np.array([1, 2, 3, 4, 5]),
+    )
 
 
-@when("causal acceptance and ex-post coverage grids are evaluated", target_fixture="expost_res")
+@when(
+    "causal acceptance and ex-post coverage grids are evaluated",
+    target_fixture="expost_res",
+)
 def expost_res(score_pack):
     scores, correct, dates = score_pack
-    return _study().expost_coverage_curve(scores, correct, dates, coverages=(0.05, 0.20, 0.40, 1.0))
+    return _study().expost_coverage_curve(
+        scores, correct, dates, coverages=(0.05, 0.20, 0.40, 1.0)
+    )
 
 
-@then("infeasible causal groups abstain completely and ex-post Risk@k uses floor(c * N) with null risk on zero acceptance")
+@then(
+    "infeasible causal groups abstain completely and ex-post Risk@k uses floor(c * N) with null risk on zero acceptance"
+)
 def check_expost_and_zero_acceptance(expost_res):
     by_cov = {r["coverage_target"]: r for r in expost_res}
     assert by_cov[0.05]["accepted"] == 0
@@ -126,7 +164,10 @@ def test_h01_h05_within_fold_bootstrap():
     pass
 
 
-@given("annual test folds with fixed acceptance masks and daily returns", target_fixture="boot_data")
+@given(
+    "annual test folds with fixed acceptance masks and daily returns",
+    target_fixture="boot_data",
+)
 def boot_data():
     rng = np.random.default_rng(7)
     folds = np.array(["2020"] * 40 + ["2021"] * 40)
@@ -134,26 +175,49 @@ def boot_data():
     return folds, diff
 
 
-@when("the seven primary comparisons are evaluated with Bonferroni simultaneous CIs", target_fixture="boot_res")
+@when(
+    "the seven primary comparisons are evaluated with Bonferroni simultaneous CIs",
+    target_fixture="boot_res",
+)
 def boot_res(boot_data):
     folds, diff = boot_data
     return _study().paired_within_fold_block_bootstrap(
-        diff, folds, block_length=7, n_resamples=200, seed=20261221, alpha=0.05 / 7.0, min_accepted=30
+        diff,
+        folds,
+        block_length=7,
+        n_resamples=200,
+        seed=20261221,
+        alpha=0.05 / 7.0,
+        min_accepted=30,
     )
 
 
-@then("resampling stays within each fold and low-replicate or low-count comparisons return inconclusive")
+@then(
+    "resampling stays within each fold and low-replicate or low-count comparisons return inconclusive"
+)
 def check_boot_res(boot_res):
-    assert boot_res["status"] in {"positive_evidence", "no_positive_evidence", "inconclusive"}
+    assert boot_res["status"] in {
+        "positive_evidence",
+        "no_positive_evidence",
+        "inconclusive",
+    }
     assert boot_res["ci_level"] == pytest.approx(1.0 - 0.05 / 7.0)
     assert boot_res["invalid_proportion"] == 0.0
     low = _study().paired_within_fold_block_bootstrap(
-        np.array([1.0, 0.0]), np.array(["2020", "2020"]), block_length=7, n_resamples=50, seed=1, alpha=0.05 / 7.0, min_accepted=30
+        np.array([1.0, 0.0]),
+        np.array(["2020", "2020"]),
+        block_length=7,
+        n_resamples=50,
+        seed=1,
+        alpha=0.05 / 7.0,
+        min_accepted=30,
     )
     assert low["status"] == "inconclusive"
 
 
-@scenario(FEATURE, "Reproducible Two-Stage study separates canonical outputs from metadata")
+@scenario(
+    FEATURE, "Reproducible Two-Stage study separates canonical outputs from metadata"
+)
 def test_reproducible_outputs_and_metadata(tmp_path):
     pass
 
@@ -167,44 +231,82 @@ def run_ctx(tmp_path):
     digest = hashlib.sha256(raw).hexdigest()
     manifest_path = tmp_path / "manifest.yaml"
     manifest_path.write_text(
-        yaml.safe_dump({
-            "id": "test-snap",
-            "dataset_version": "1.0",
-            "source_id": "test",
-            "hash_scope": "manifest",
-            "sha256": digest,
-            "members": [{"path": "etfs/SPY.csv", "sha256": digest}],
-            "validation": {"integrity": "passed", "point_in_time": "unverified"},
-        }),
+        yaml.safe_dump(
+            {
+                "id": "test-snap",
+                "dataset_version": "1.0",
+                "source_id": "test",
+                "hash_scope": "manifest",
+                "sha256": digest,
+                "members": [{"path": "etfs/SPY.csv", "sha256": digest}],
+                "validation": {"integrity": "passed", "point_in_time": "unverified"},
+            }
+        ),
         encoding="utf-8",
     )
-    return df, {"snapshot": "test-snap", "input_digest": digest, "point_in_time": "unverified"}, tmp_path / "out"
+    return (
+        df,
+        {
+            "snapshot": "test-snap",
+            "input_digest": digest,
+            "point_in_time": "unverified",
+        },
+        tmp_path / "out",
+    )
 
 
 @when("the Two-Stage study runner executes", target_fixture="study_out")
 def study_out(run_ctx):
     df, prov, out_dir = run_ctx
+
     class DummyPrimary:
-        def forecast_mc_paths(self, windows, start_prices, horizon, *, num_samples=30, seed=17, batch_size=16):
+        def forecast_mc_paths(
+            self,
+            windows,
+            start_prices,
+            horizon,
+            *,
+            num_samples=30,
+            seed=17,
+            batch_size=16,
+        ):
             rng = np.random.default_rng(seed)
-            out = start_prices[:, None] * (1.0 + rng.normal(0.003, 0.01, size=(len(windows), num_samples)))
+            out = start_prices[:, None] * (
+                1.0 + rng.normal(0.003, 0.01, size=(len(windows), num_samples))
+            )
             return out.astype(np.float32)
 
     return _study().run_two_stage_study(
-        df, prov, "SPY", protocol="E2", output_dir=out_dir, execution_id="exec-test-1",
-        primary_model=DummyPrimary(), seeds=(17,), bootstrap_resamples=50, random_control_draws=50,
+        df,
+        prov,
+        "SPY",
+        protocol="E2",
+        output_dir=out_dir,
+        execution_id="exec-test-1",
+        primary_model=DummyPrimary(),
+        seeds=(17,),
+        bootstrap_resamples=50,
+        random_control_draws=50,
         m2_epochs=2,
     ), out_dir
 
 
-@then("canonical research files and checksums are emitted with unverified PIT and contamination disclosures")
+@then(
+    "canonical research files and checksums are emitted with unverified PIT and contamination disclosures"
+)
 def check_study_out(study_out):
     record, out_dir = study_out
     for fname in (
-        "predictions.csv", "outcomes.csv", "risk_coverage_metrics.csv",
-        "causal_selection_metrics.csv", "economic_diagnostics.csv",
-        "hypotheses.json", "fold_diagnostics.csv", "canonical_hashes.json",
-        "run.json", "checksums.json",
+        "predictions.csv",
+        "outcomes.csv",
+        "risk_coverage_metrics.csv",
+        "causal_selection_metrics.csv",
+        "economic_diagnostics.csv",
+        "hypotheses.json",
+        "fold_diagnostics.csv",
+        "canonical_hashes.json",
+        "run.json",
+        "checksums.json",
     ):
         assert (Path(out_dir) / fname).exists(), f"Missing {fname}"
     assert record["point_in_time"] == "unverified"

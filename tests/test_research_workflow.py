@@ -1038,6 +1038,7 @@ def test_workflow_topology_permissions_and_three_state_compatibility():
         "confidence-pilot-study.yml",
         "shmm-study.yml",
         "vard-study.yml",
+        "two-stage-study.yml",
     }
     actual_files = {p.name for p in workflows_dir.glob("*.yml")}
     assert actual_files == expected_files

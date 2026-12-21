@@ -122,7 +122,7 @@ def expost_coverage_curve(
         ranked = np.empty(0, dtype=np.int64)
     rows: list[dict[str, Any]] = []
     for c in coverages:
-        k = int(math.floor(float(c) * n))
+        k = math.floor(float(c) * n)
         k = min(k, len(ranked))
         if k == 0:
             rows.append(
@@ -173,10 +173,10 @@ def build_e3_annual_folds(
         )
         if yr_start < lookback + horizon or yr_end <= yr_start:
             continue
-        m1_tr_e = int(math.floor(yr_start * 0.50))
-        m1_va_e = m1_tr_e + int(math.floor(yr_start * 0.10))
-        m2_tr_e = m1_va_e + int(math.floor(yr_start * 0.28))
-        m2_mv_e = m2_tr_e + int(math.floor(yr_start * 0.06))
+        m1_tr_e = math.floor(yr_start * 0.50)
+        m1_va_e = m1_tr_e + math.floor(yr_start * 0.10)
+        m2_tr_e = m1_va_e + math.floor(yr_start * 0.28)
+        m2_mv_e = m2_tr_e + math.floor(yr_start * 0.06)
         m2_th_e = yr_start  # absorbs remainder
         boundaries = {
             "m1_training_end": m1_tr_e,
@@ -191,7 +191,11 @@ def build_e3_annual_folds(
             "m1_validation": (m1_tr_e, m1_va_e, "m1_validation_end"),
             "m2_training": (m1_va_e, m2_tr_e, "m2_training_end"),
             "m2_model_validation": (m2_tr_e, m2_mv_e, "m2_model_validation_end"),
-            "m2_threshold_validation": (m2_mv_e, m2_th_e, "m2_threshold_validation_end"),
+            "m2_threshold_validation": (
+                m2_mv_e,
+                m2_th_e,
+                "m2_threshold_validation_end",
+            ),
             "final_test": (yr_start, yr_end, "final_test_end"),
         }
         stage_indices: dict[str, np.ndarray] = {}
@@ -292,9 +296,7 @@ def paired_within_fold_block_bootstrap(
             L = min(block_length, m)
             n_blocks = math.ceil(m / L)
             starts = rng.integers(0, m, size=n_blocks)
-            idx = np.concatenate(
-                [(s + np.arange(L)) % m for s in starts]
-            )[:m]
+            idx = np.concatenate([(s + np.arange(L)) % m for s in starts])[:m]
             total_sum += float(arr[idx].sum())
             total_len += m
         if total_len > 0:
@@ -360,7 +362,9 @@ def simulate_fixed_exposure_1x_0x(
     opens = pd.to_numeric(df["Open"], errors="raise").to_numpy(dtype=np.float64)
     closes = pd.to_numeric(df["Close"], errors="raise").to_numpy(dtype=np.float64)
     divs = (
-        pd.to_numeric(df["Dividends"], errors="coerce").fillna(0.0).to_numpy(dtype=np.float64)
+        pd.to_numeric(df["Dividends"], errors="coerce")
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
         if "Dividends" in df.columns
         else np.zeros(len(df), dtype=np.float64)
     )
@@ -441,8 +445,8 @@ class ChronosMCPrimary:
     """Pinned Chronos pipeline returning raw 30 MC endpoint forecasts."""
 
     def __init__(self, source: dict[str, Any], device: str = "cpu"):
-        from chronos import ChronosPipeline
         import torch
+        from chronos import ChronosPipeline
 
         self.device = device
         self.samples = int(source["samples"])
@@ -478,7 +482,11 @@ class ChronosMCPrimary:
             )
             endpoints = forecast[:, :, -1].detach().float().cpu().numpy()
             outputs.append(endpoints.astype(np.float32))
-        return np.concatenate(outputs, axis=0) if outputs else np.empty((0, num_samples), dtype=np.float32)
+        return (
+            np.concatenate(outputs, axis=0)
+            if outputs
+            else np.empty((0, num_samples), dtype=np.float32)
+        )
 
 
 def _fit_m2_with_wd(
@@ -496,6 +504,7 @@ def _fit_m2_with_wd(
     import torch
     from torch import nn
     from torch.utils.data import DataLoader, TensorDataset
+
     from .two_stage_models import make_reliability_model
 
     torch.manual_seed(seed)
@@ -511,7 +520,9 @@ def _fit_m2_with_wd(
     ).to(device)
     gen = torch.Generator().manual_seed(seed)
     loader = DataLoader(
-        TensorDataset(torch.from_numpy(x_train).float(), torch.from_numpy(y_train).float()),
+        TensorDataset(
+            torch.from_numpy(x_train).float(), torch.from_numpy(y_train).float()
+        ),
         batch_size=int(model_config["batch_size"]),
         shuffle=True,
         generator=gen,
@@ -612,18 +623,27 @@ def run_two_stage_study(
         raise ValueError(f"Unsupported protocol: {protocol}")
 
     close = pd.to_numeric(df["Close"], errors="raise")
-    windows = build_windows(close, lookback=lookback, horizon=horizon, movement_threshold=movement_threshold)
+    windows = build_windows(
+        close, lookback=lookback, horizon=horizon, movement_threshold=movement_threshold
+    )
     vol20 = negative_trailing_volatility(close, window=20)
     vol20_by_win = vol20.iloc[windows.decision_indices].to_numpy(dtype=np.float64)
 
     if protocol == "E3":
-        folds = build_e3_annual_folds(df.index, lookback=lookback, horizon=horizon, years=tuple(range(2015, 2027)))
+        folds = build_e3_annual_folds(
+            df.index, lookback=lookback, horizon=horizon, years=tuple(range(2015, 2027))
+        )
     else:
         split = build_split_plan(
             len(df),
             windows.decision_indices,
             windows.target_indices,
-            {"primary_train": 0.50, "primary_validation": 0.10, "meta_train": 0.70, "meta_validation": 0.15},
+            {
+                "primary_train": 0.50,
+                "primary_validation": 0.10,
+                "meta_train": 0.70,
+                "meta_validation": 0.15,
+            },
         )
         folds = [
             {
@@ -669,7 +689,9 @@ def run_two_stage_study(
         cached_paths = data["mc_paths"]
         pos_map = {int(p): i for i, p in enumerate(cached_pos.tolist())}
         if all(int(p) in pos_map for p in needed_positions.tolist()):
-            mc_paths = np.stack([cached_paths[pos_map[int(p)]] for p in needed_positions])
+            mc_paths = np.stack(
+                [cached_paths[pos_map[int(p)]] for p in needed_positions]
+            )
             cache_hit = True
         else:
             raise ValueError("M1 cache does not cover all required forecast positions")
@@ -695,7 +717,6 @@ def run_two_stage_study(
                 mc_paths=mc_paths,
             )
 
-    pos_lookup = {int(p): i for i, p in enumerate(needed_positions.tolist())}
     all_p_up = np.full(len(windows.labels), np.nan, dtype=np.float64)
     all_p_dn = np.full(len(windows.labels), np.nan, dtype=np.float64)
     all_pi = np.full(len(windows.labels), np.nan, dtype=np.float64)
@@ -740,7 +761,12 @@ def run_two_stage_study(
             test_idx = f_idx["final_test"]
             if len(m1_val_idx) < 2 or len(test_idx) == 0:
                 fold_rows.append(
-                    {"seed": seed, "fold_id": fid, "status": "insufficient_m1_val_or_test", "n_test": len(test_idx)}
+                    {
+                        "seed": seed,
+                        "fold_id": fid,
+                        "status": "insufficient_m1_val_or_test",
+                        "n_test": len(test_idx),
+                    }
                 )
                 continue
 
@@ -748,23 +774,39 @@ def run_two_stage_study(
                 all_p_up[m1_val_idx], all_p_dn[m1_val_idx], windows.labels[m1_val_idx]
             )
             preds = np.zeros(len(windows.labels), dtype=np.int8)
-            eval_pool = np.unique(np.concatenate([m2_tr_idx, m2_mv_idx, m2_th_idx, test_idx]))
-            preds[eval_pool] = classify_directions(all_p_up[eval_pool], all_p_dn[eval_pool], **dir_thr)
+            eval_pool = np.unique(
+                np.concatenate([m2_tr_idx, m2_mv_idx, m2_th_idx, test_idx])
+            )
+            preds[eval_pool] = classify_directions(
+                all_p_up[eval_pool], all_p_dn[eval_pool], **dir_thr
+            )
 
             # Build per-method scores & causal acceptance on test_idx.
-            method_scores: dict[str, np.ndarray] = {m: np.full(len(test_idx), np.nan, dtype=np.float64) for m in COMPARISON_METHODS}
-            method_acc: dict[str, np.ndarray] = {m: np.zeros(len(test_idx), dtype=bool) for m in COMPARISON_METHODS}
-            method_thr: dict[str, dict[str, float | None]] = {m: {"up": None, "down": None} for m in COMPARISON_METHODS}
-            method_status: dict[str, dict[str, str]] = {m: {"up": "not_applicable", "down": "not_applicable"} for m in COMPARISON_METHODS}
+            method_scores: dict[str, np.ndarray] = {
+                m: np.full(len(test_idx), np.nan, dtype=np.float64)
+                for m in COMPARISON_METHODS
+            }
+            method_acc: dict[str, np.ndarray] = {
+                m: np.zeros(len(test_idx), dtype=bool) for m in COMPARISON_METHODS
+            }
+            method_thr: dict[str, dict[str, float | None]] = {
+                m: {"up": None, "down": None} for m in COMPARISON_METHODS
+            }
+            method_status: dict[str, dict[str, str]] = {
+                m: {"up": "not_applicable", "down": "not_applicable"}
+                for m in COMPARISON_METHODS
+            }
 
             # Method A: M1 Only (accept every directional signal)
             method_acc["A"] = preds[test_idx] != 0
             method_scores["A"] = np.where(preds[test_idx] != 0, 1.0, np.nan)
 
             # Static scores (B, C, F)
-            def _side_scores(arr_up, arr_dn, idxs):
-                d = preds[idxs]
-                return np.where(d == 1, arr_up[idxs], np.where(d == -1, arr_dn[idxs], np.nan))
+            def _side_scores(arr_up, arr_dn, idxs, _preds=preds):
+                d = _preds[idxs]
+                return np.where(
+                    d == 1, arr_up[idxs], np.where(d == -1, arr_dn[idxs], np.nan)
+                )
 
             for method_key, full_up, full_dn in (
                 ("B", all_p_up, all_p_dn),
@@ -775,24 +817,39 @@ def run_two_stage_study(
                 te_sc = _side_scores(full_up, full_dn, test_idx)
                 method_scores[method_key] = te_sc
                 for side, sname in ((1, "up"), (-1, "down")):
-                    cal_m = np.flatnonzero((preds[m2_th_idx] == side) & np.isfinite(th_sc))
+                    cal_m = np.flatnonzero(
+                        (preds[m2_th_idx] == side) & np.isfinite(th_sc)
+                    )
                     te_m = np.flatnonzero(preds[test_idx] == side)
                     if len(cal_m) < 5:
-                        method_status[method_key][sname] = "insufficient_calibration_samples"
+                        method_status[method_key][sname] = (
+                            "insufficient_calibration_samples"
+                        )
                         continue
                     # Normalize finite scores to [0, 1] using calibration min/max strictly for threshold solver compatibility.
                     c_raw = th_sc[cal_m]
                     lo, hi = float(np.min(c_raw)), float(np.max(c_raw))
                     if hi > lo:
                         c_norm = np.clip((c_raw - lo) / (hi - lo), 0.0, 1.0)
-                        t_norm = np.clip((np.nan_to_num(te_sc[te_m], nan=lo - 1.0) - lo) / (hi - lo), 0.0, 1.0)
+                        t_norm = np.clip(
+                            (np.nan_to_num(te_sc[te_m], nan=lo - 1.0) - lo) / (hi - lo),
+                            0.0,
+                            1.0,
+                        )
                     else:
                         c_norm = np.full(len(c_raw), 0.5)
                         t_norm = np.full(len(te_m), 0.5)
                     op = select_reliability_threshold(
-                        c_norm, preds[m2_th_idx[cal_m]] == windows.labels[m2_th_idx[cal_m]], risk_cap=risk_cap, minimum_coverage=minimum_coverage
+                        c_norm,
+                        preds[m2_th_idx[cal_m]] == windows.labels[m2_th_idx[cal_m]],
+                        risk_cap=risk_cap,
+                        minimum_coverage=minimum_coverage,
                     )
-                    method_status[method_key][sname] = "feasible" if op["feasible"] else "no_feasible_validation_threshold"
+                    method_status[method_key][sname] = (
+                        "feasible"
+                        if op["feasible"]
+                        else "no_feasible_validation_threshold"
+                    )
                     method_thr[method_key][sname] = _finite_or_none(op["threshold"])
                     if op["feasible"] and len(te_m):
                         valid_te = np.isfinite(te_sc[te_m])
@@ -813,14 +870,16 @@ def run_two_stage_study(
                 s_te = test_idx[s_te_local]
                 y_tr = (preds[s_tr] == windows.labels[s_tr]).astype(np.float32)
                 y_mv = (preds[s_mv] == windows.labels[s_mv]).astype(np.float32)
-                y_th = (preds[s_th] == windows.labels[s_th])
+                y_th = preds[s_th] == windows.labels[s_th]
 
                 # D: Random Forest
                 if len(s_tr) < 10 or len(s_th) < 5:
                     method_status["D"][sname] = "insufficient_samples"
                 else:
                     n_rf_fits += 1
-                    rf = RandomForestClassifier(n_estimators=200, min_samples_leaf=10, random_state=seed)
+                    rf = RandomForestClassifier(
+                        n_estimators=200, min_samples_leaf=10, random_state=seed
+                    )
                     rf.fit(windows.windows[s_tr], y_tr.astype(np.int8))
                     if len(rf.classes_) == 1:
                         const_p = float(rf.classes_[0])
@@ -829,13 +888,25 @@ def run_two_stage_study(
                     else:
                         pos_col = int(np.flatnonzero(rf.classes_ == 1)[0])
                         th_p = rf.predict_proba(windows.windows[s_th])[:, pos_col]
-                        te_p = rf.predict_proba(windows.windows[s_te])[:, pos_col] if len(s_te) else np.empty(0)
-                    op = select_reliability_threshold(th_p, y_th, risk_cap=risk_cap, minimum_coverage=minimum_coverage)
-                    method_status["D"][sname] = "feasible" if op["feasible"] else "no_feasible_validation_threshold"
+                        te_p = (
+                            rf.predict_proba(windows.windows[s_te])[:, pos_col]
+                            if len(s_te)
+                            else np.empty(0)
+                        )
+                    op = select_reliability_threshold(
+                        th_p, y_th, risk_cap=risk_cap, minimum_coverage=minimum_coverage
+                    )
+                    method_status["D"][sname] = (
+                        "feasible"
+                        if op["feasible"]
+                        else "no_feasible_validation_threshold"
+                    )
                     method_thr["D"][sname] = _finite_or_none(op["threshold"])
                     if len(s_te):
                         method_scores["D"][s_te_local] = te_p
-                        method_acc["D"][s_te_local] = apply_reliability_threshold(te_p, op)
+                        method_acc["D"][s_te_local] = apply_reliability_threshold(
+                            te_p, op
+                        )
 
                 # G1/G2/G3: M2 CNN-Transformer
                 for m_key, variant in M2_VARIANT_MAP.items():
@@ -855,13 +926,21 @@ def run_two_stage_study(
                         device=device,
                     )
                     th_p = _score_m2(model, windows.windows[s_th], device)
-                    op = select_reliability_threshold(th_p, y_th, risk_cap=risk_cap, minimum_coverage=minimum_coverage)
-                    method_status[m_key][sname] = "feasible" if op["feasible"] else "no_feasible_validation_threshold"
+                    op = select_reliability_threshold(
+                        th_p, y_th, risk_cap=risk_cap, minimum_coverage=minimum_coverage
+                    )
+                    method_status[m_key][sname] = (
+                        "feasible"
+                        if op["feasible"]
+                        else "no_feasible_validation_threshold"
+                    )
                     method_thr[m_key][sname] = _finite_or_none(op["threshold"])
                     if len(s_te):
                         te_p = _score_m2(model, windows.windows[s_te], device)
                         method_scores[m_key][s_te_local] = te_p
-                        method_acc[m_key][s_te_local] = apply_reliability_threshold(te_p, op)
+                        method_acc[m_key][s_te_local] = apply_reliability_threshold(
+                            te_p, op
+                        )
 
             fold_rows.append(
                 {
@@ -925,7 +1004,9 @@ def run_two_stage_study(
                             "decision_date": d_str,
                             "target_end_date": str(te_tgt_dates[i].date()),
                             "primary_direction": int(te_dirs[i]),
-                            "reliability_score": _finite_or_none(method_scores[m_key][i]),
+                            "reliability_score": _finite_or_none(
+                                method_scores[m_key][i]
+                            ),
                             "accepted": bool(method_acc[m_key][i]),
                         }
                     )
@@ -943,7 +1024,9 @@ def run_two_stage_study(
                         "m1_directional_denominator": n_el,
                         "accepted": n_ac,
                         "realized_coverage": (n_ac / n_el) if n_el else None,
-                        "selective_risk": float(1.0 - te_correct[sel].mean()) if n_ac else None,
+                        "selective_risk": float(1.0 - te_correct[sel].mean())
+                        if n_ac
+                        else None,
                         "status_up": method_status[m_key]["up"],
                         "status_down": method_status[m_key]["down"],
                     }
@@ -954,11 +1037,22 @@ def run_two_stage_study(
                 for side, sname in ((1, "up"), (-1, "down")):
                     smask = np.flatnonzero(te_dirs == side)
                     scurve = expost_coverage_curve(
-                        method_scores[m_key][smask], te_correct[smask], date_ord[smask], EXPOST_COVERAGES
+                        method_scores[m_key][smask],
+                        te_correct[smask],
+                        date_ord[smask],
+                        EXPOST_COVERAGES,
                     )
                     side_curves[sname] = scurve
                     for r in scurve:
-                        rc_rows.append({"seed": seed, "fold_id": fid, "method": m_key, "side": sname, **r})
+                        rc_rows.append(
+                            {
+                                "seed": seed,
+                                "fold_id": fid,
+                                "method": m_key,
+                                "side": sname,
+                                **r,
+                            }
+                        )
                 for ci, c_target in enumerate(EXPOST_COVERAGES):
                     up_r = side_curves["up"][ci]
                     dn_r = side_curves["down"][ci]
@@ -974,9 +1068,13 @@ def run_two_stage_study(
                             "coverage_target": float(c_target),
                             "denominator": den_tot,
                             "accepted": acc_tot,
-                            "realized_coverage": (acc_tot / den_tot) if den_tot else None,
+                            "realized_coverage": (acc_tot / den_tot)
+                            if den_tot
+                            else None,
                             "correct_count": corr_tot,
-                            "selective_risk": (1.0 - corr_tot / acc_tot) if acc_tot else None,
+                            "selective_risk": (1.0 - corr_tot / acc_tot)
+                            if acc_tot
+                            else None,
                         }
                     )
 
@@ -1008,7 +1106,11 @@ def run_two_stage_study(
                         "trades": ev["trades"],
                     }
                 )
-            bh = simulate_fixed_exposure_1x_0x(sub_ohlc, pd.Series(0, index=sub_ohlc.index, dtype=np.int8), cost_bps=0.0)
+            bh = simulate_fixed_exposure_1x_0x(
+                sub_ohlc,
+                pd.Series(0, index=sub_ohlc.index, dtype=np.int8),
+                cost_bps=0.0,
+            )
             econ_rows.append(
                 {
                     "seed": seed,
@@ -1027,7 +1129,11 @@ def run_two_stage_study(
                 vdf = voo_ohlc.sort_index()
                 vsub = vdf.loc[(vdf.index >= start_dt) & (vdf.index <= end_dt)]
                 if len(vsub) >= 2:
-                    vbh = simulate_fixed_exposure_1x_0x(vsub, pd.Series(0, index=vsub.index, dtype=np.int8), cost_bps=0.0)
+                    vbh = simulate_fixed_exposure_1x_0x(
+                        vsub,
+                        pd.Series(0, index=vsub.index, dtype=np.int8),
+                        cost_bps=0.0,
+                    )
                     econ_rows.append(
                         {
                             "seed": seed,
@@ -1058,46 +1164,71 @@ def run_two_stage_study(
             )
             seed_h: dict[str, Any] = {}
             for pname, (ps, pe) in periods.items():
-                pdf = rec_df[(rec_df["decision_date"] >= ps) & (rec_df["decision_date"] <= pe)].copy()
+                pdf = rec_df[
+                    (rec_df["decision_date"] >= ps) & (rec_df["decision_date"] <= pe)
+                ].copy()
                 if pdf.empty:
                     continue
                 dir_pdf = pdf[pdf["primary_direction"] != 0].copy()
                 fids = dir_pdf["fold_id"].to_numpy()
-                m1_corr = (dir_pdf["primary_direction"] == dir_pdf["truth"]).astype(np.float64).to_numpy()
+                m1_corr = (
+                    (dir_pdf["primary_direction"] == dir_pdf["truth"])
+                    .astype(np.float64)
+                    .to_numpy()
+                )
                 always_up = (dir_pdf["truth"] == 1).astype(np.float64).to_numpy()
                 p_out: dict[str, Any] = {
                     "H01": paired_within_fold_block_bootstrap(
-                        m1_corr - always_up, fids, block_length=7, n_resamples=bootstrap_resamples, seed=bootstrap_seed, alpha=alpha_bonf
+                        m1_corr - always_up,
+                        fids,
+                        block_length=7,
+                        n_resamples=bootstrap_resamples,
+                        seed=bootstrap_seed,
+                        alpha=alpha_bonf,
                     ),
                 }
+
                 # Helper: ex-post 20% accepted correctness array aligned per fold/side.
-                def _expost20_mask(method_key: str) -> np.ndarray:
-                    mask = np.zeros(len(dir_pdf), dtype=bool)
-                    for (fid, side), grp in dir_pdf.groupby(["fold_id", "primary_direction"]):
+                def _expost20_mask(method_key: str, _df=dir_pdf) -> np.ndarray:
+                    mask = np.zeros(len(_df), dtype=bool)
+                    for (_fid, _side), grp in _df.groupby(
+                        ["fold_id", "primary_direction"]
+                    ):
                         sc = grp[f"score_{method_key}"].to_numpy(dtype=np.float64)
                         valid = np.flatnonzero(np.isfinite(sc))
-                        k = min(int(math.floor(0.20 * len(grp))), len(valid))
+                        k = min(math.floor(0.20 * len(grp)), len(valid))
                         if k > 0:
-                            ord_idx = valid[np.lexsort((np.arange(len(valid)), -sc[valid]))][:k]
+                            ord_idx = valid[
+                                np.lexsort((np.arange(len(valid)), -sc[valid]))
+                            ][:k]
                             pos = grp.index[ord_idx]
-                            mask[dir_pdf.index.get_indexer(pos)] = True
+                            mask[_df.index.get_indexer(pos)] = True
                     return mask
 
                 g3_mask = _expost20_mask("G3")
                 # H02: G3 vs expected random (E) at same 20% accepted count
-                e_exp = np.full(len(dir_pdf), float(m1_corr.mean()) if len(m1_corr) else np.nan)
-                p_out["H02"] = paired_within_fold_block_bootstrap(
-                    (m1_corr - e_exp)[g3_mask], fids[g3_mask], block_length=7, n_resamples=bootstrap_resamples, seed=bootstrap_seed + 1, alpha=alpha_bonf
+                e_exp = np.full(
+                    len(dir_pdf), float(m1_corr.mean()) if len(m1_corr) else np.nan
                 )
-                for h_name, ctrl in (("H03", "B"), ("H04_vs_C", "C"), ("H04_vs_D", "D"), ("H04_vs_F", "F")):
+                p_out["H02"] = paired_within_fold_block_bootstrap(
+                    (m1_corr - e_exp)[g3_mask],
+                    fids[g3_mask],
+                    block_length=7,
+                    n_resamples=bootstrap_resamples,
+                    seed=bootstrap_seed + 1,
+                    alpha=alpha_bonf,
+                )
+                for h_name, ctrl in (
+                    ("H03", "B"),
+                    ("H04_vs_C", "C"),
+                    ("H04_vs_D", "D"),
+                    ("H04_vs_F", "F"),
+                ):
                     c_mask = _expost20_mask(ctrl)
-                    # Compare paired per-date contribution at Risk@20%: accepted correctness rate difference (G3 - ctrl).
-                    g3_rate = np.where(g3_mask, m1_corr, np.nan)
-                    c_rate = np.where(c_mask, m1_corr, np.nan)
-                    # Use paired fold-level mean difference when both accept, or aligned non-null indicator.
                     both_dates = g3_mask | c_mask
                     p_out[h_name] = paired_within_fold_block_bootstrap(
-                        np.where(g3_mask, m1_corr, 0.0)[both_dates] - np.where(c_mask, m1_corr, 0.0)[both_dates],
+                        np.where(g3_mask, m1_corr, 0.0)[both_dates]
+                        - np.where(c_mask, m1_corr, 0.0)[both_dates],
                         fids[both_dates],
                         block_length=7,
                         n_resamples=bootstrap_resamples,
@@ -1108,9 +1239,17 @@ def run_two_stage_study(
                     p_out[h_name][f"n_accepted_{ctrl}"] = int(c_mask.sum())
                 # H05: causal G3 vs A daily return diff (10 bps)
                 if "G3_10bps" in seed_econ and "A_10bps" in seed_econ:
-                    g3_ret = pd.Series(seed_econ["G3_10bps"]["daily_returns"], index=seed_econ["G3_10bps"]["dates"])
-                    a_ret = pd.Series(seed_econ["A_10bps"]["daily_returns"], index=seed_econ["A_10bps"]["dates"])
-                    pr_diff = (g3_ret - a_ret).loc[(g3_ret.index >= ps) & (g3_ret.index <= pe)]
+                    g3_ret = pd.Series(
+                        seed_econ["G3_10bps"]["daily_returns"],
+                        index=seed_econ["G3_10bps"]["dates"],
+                    )
+                    a_ret = pd.Series(
+                        seed_econ["A_10bps"]["daily_returns"],
+                        index=seed_econ["A_10bps"]["dates"],
+                    )
+                    pr_diff = (g3_ret - a_ret).loc[
+                        (g3_ret.index >= ps) & (g3_ret.index <= pe)
+                    ]
                     p_out["H05"] = paired_within_fold_block_bootstrap(
                         pr_diff.to_numpy(dtype=np.float64) * 252.0,
                         pr_diff.index.year.astype(str).to_numpy(),
@@ -1120,7 +1259,10 @@ def run_two_stage_study(
                         alpha=alpha_bonf,
                     )
                 else:
-                    p_out["H05"] = {"status": "not_applicable", "reason": "prediction_only_instrument"}
+                    p_out["H05"] = {
+                        "status": "not_applicable",
+                        "reason": "prediction_only_instrument",
+                    }
                 seed_h[pname] = p_out
             h_results[f"seed_{seed}"] = seed_h
 
@@ -1134,7 +1276,9 @@ def run_two_stage_study(
     (out / "hypotheses.json").write_text(_canonical_json(h_results), encoding="utf-8")
 
     canonical_hashes = {name: _sha256_file(out / name) for name in CANONICAL_FILES}
-    (out / "canonical_hashes.json").write_text(_canonical_json(canonical_hashes), encoding="utf-8")
+    (out / "canonical_hashes.json").write_text(
+        _canonical_json(canonical_hashes), encoding="utf-8"
+    )
 
     run_record = {
         "execution_id": execution_id,
@@ -1168,7 +1312,7 @@ def run_two_stage_study(
             "scikit_learn": _dist_version("scikit-learn"),
             "device": device,
             "m1_cache_hit": cache_hit,
-            "m1_unique_windows": int(len(needed_positions)),
+            "m1_unique_windows": len(needed_positions),
             "n_rf_fits": n_rf_fits,
             "n_m2_fits": n_m2_fits,
         },
@@ -1180,6 +1324,9 @@ def run_two_stage_study(
     }
     (out / "run.json").write_text(_canonical_json(run_record), encoding="utf-8")
 
-    checksums = {name: _sha256_file(out / name) for name in (*CANONICAL_FILES, "canonical_hashes.json", "run.json")}
+    checksums = {
+        name: _sha256_file(out / name)
+        for name in (*CANONICAL_FILES, "canonical_hashes.json", "run.json")
+    }
     (out / "checksums.json").write_text(_canonical_json(checksums), encoding="utf-8")
     return run_record
