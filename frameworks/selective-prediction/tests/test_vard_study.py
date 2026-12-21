@@ -200,3 +200,41 @@ def test_next_open_allocation_includes_cost_and_cash_dividend():
     assert result.iloc[0]['transaction_cost'] > 0
     assert result.iloc[1]['dividend_cash'] > 0
     assert result.iloc[1]['target_weight'] == 1.0
+
+
+@pytest.mark.requirement('SP-071')
+def test_resume_is_same_execution_only_and_rejects_corruption(study_case):
+    prices, manifest, root = study_case
+    settings = VardSettings(iterations=12, ensembles=2, rank_window=2, min_train_rows=252)
+    output = root / 'resumable'
+    first = run_vard_study(prices, manifest, output, instrument='X', start='2020-01', end='2020-03',
+                           execution_id='same-run', settings=settings, max_fits=1)
+    assert first['status'] == 'incomplete' and first['trained_months'] == 1
+    with pytest.raises(ValueError, match='fingerprint'):
+        run_vard_study(prices, manifest, output, instrument='X', start='2020-01', end='2020-03',
+                       execution_id='different-run', settings=settings, resume=True)
+    checkpoints = sorted((output / 'checkpoints').glob('month-*.json'))
+    assert len(checkpoints) == 1
+    checkpoints[0].write_text('{"invalid":true}')
+    with pytest.raises(ValueError, match='checkpoint'):
+        run_vard_study(prices, manifest, output, instrument='X', start='2020-01', end='2020-03',
+                       execution_id='same-run', settings=settings, resume=True)
+
+
+@pytest.mark.requirement('SP-071')
+def test_resume_matches_fresh_execution_without_retraining_cached_fits(study_case):
+    prices, manifest, root = study_case
+    settings = VardSettings(iterations=12, ensembles=2, rank_window=2, min_train_rows=252)
+    output = root / 'resumable'
+    run_vard_study(prices, manifest, output, instrument='X', start='2020-01', end='2020-03',
+                   execution_id='same-run', settings=settings, max_fits=1)
+    resumed = run_vard_study(prices, manifest, output, instrument='X', start='2020-01', end='2020-03',
+                             execution_id='same-run', settings=settings, resume=True)
+    fresh = run_vard_study(prices, manifest, root / 'fresh', instrument='X', start='2020-01', end='2020-03',
+                           execution_id='fresh-run', settings=settings)
+    assert resumed['checkpoint_cache_hits'] == 1
+    assert resumed['trained_months'] + resumed['checkpoint_cache_hits'] == fresh['trained_months']
+    assert resumed['canonical_hashes'] == fresh['canonical_hashes']
+    evidence = json.loads((output / 'fit_evidence.json').read_text())
+    assert len(evidence) == fresh['trained_months']
+    assert all(item['fit_performed'] is True for item in evidence)
