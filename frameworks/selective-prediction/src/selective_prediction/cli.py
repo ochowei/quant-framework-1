@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from .confidence import confidence
-from .data import market_data_from_verified_prices
+from .data import load_prices, market_data_from_verified_prices
 from .evaluation import metrics, risk_coverage
 from .shmm import METHOD_IDS, ShmmSettings, evaluate_shmm, shmm
 from .shmm_batching import run_shmm_batched
@@ -444,7 +444,6 @@ def main():
             cli.error("two-stage-study requires the registered --member path")
         import pandas as pd
 
-        from .data import load_prices
         from .two_stage_study import run_two_stage_study
 
         try:
