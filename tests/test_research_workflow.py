@@ -1845,7 +1845,7 @@ def test_two_stage_study_rew_validation_command_and_integrity(tmp_path):
         execution_id="ts-rew-test",
     )
     assert req.study_params["inference_batch_size"] == 64
-    cmd, out_dir = rw.build_command(req, repo_root=ROOT)
+    cmd, out_dir = rw.build_script_command(req, repo_root=ROOT)
     assert "scripts.two_stage_study" in cmd
     assert "--inference-batch-size" in cmd
     assert "64" in cmd
@@ -1868,7 +1868,9 @@ def test_two_stage_study_rew_validation_command_and_integrity(tmp_path):
             (out_dir / f).write_text("{}\n", encoding="utf-8")
         else:
             (out_dir / f).write_text("col\nval\n", encoding="utf-8")
-    ch = {f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest() for f in canon_files}
+    ch = {
+        f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest() for f in canon_files
+    }
     (out_dir / "canonical_hashes.json").write_text(json.dumps(ch), encoding="utf-8")
     (out_dir / "run.json").write_text(
         json.dumps(
@@ -1892,7 +1894,7 @@ def test_two_stage_study_rew_validation_command_and_integrity(tmp_path):
 
     ver = rw.verify_study_outputs(req, out_dir)
     assert ver["study_id"] == "two_stage_study"
-    summary = rw.render_summary(req, out_dir, ver, commit="01f8272")
+    summary = rw.render_study_summary(req, out_dir, ver, repo_commit="01f8272")
     assert "two_stage_study" in summary or "Two-Stage" in summary
 
     # Negative: corrupted hash rejected
