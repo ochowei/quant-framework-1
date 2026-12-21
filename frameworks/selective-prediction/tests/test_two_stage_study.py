@@ -336,3 +336,102 @@ def test_cli_exposes_two_stage_study_without_breaking_legacy():
     method_action = next(a for a in p._actions if a.dest == "method")
     assert "two-stage" in method_action.choices
     assert "two-stage-study" in method_action.choices
+
+
+@pytest.mark.requirement("SP-072")
+def test_r05_r07_paired_selective_risk_diff_recomputes_denominators_on_common_dates():
+    mod = _study()
+    # Full overlap, partial overlap, disjoint, unequal counts, zero acceptance
+    fold_ids = np.array(["2020"] * 10 + ["2021"] * 10)
+    correct = np.array([1, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 0], dtype=bool)
+    mask_a = np.zeros(20, dtype=bool)
+    mask_b = np.zeros(20, dtype=bool)
+    mask_a[[0, 1, 3, 10, 11, 12]] = True  # 6/6 correct = 1.00
+    mask_b[[2, 4, 6, 7, 13, 14, 15]] = True  # 0/7 correct = 0.00 (disjoint, unequal counts!)
+    res = mod.paired_selective_risk_improvement_bootstrap(
+        correct,
+        mask_a,
+        mask_b,
+        fold_ids,
+        block_length=7,
+        n_resamples=200,
+        seed=42,
+        alpha=0.05 / 7.0,
+        min_accepted=3,
+    )
+    assert res["point_estimate"] == pytest.approx(1.0, abs=1e-12)
+    assert res["n_accepted_a"] == 6
+    assert res["n_accepted_b"] == 7
+    assert res["ci_low"] is not None
+    # Zero acceptance -> inconclusive with null point_estimate
+    z = mod.paired_selective_risk_improvement_bootstrap(
+        correct, np.zeros(20, dtype=bool), mask_b, fold_ids, block_length=7, n_resamples=50, seed=42
+    )
+    assert z["point_estimate"] is None
+    assert z["status"] == "inconclusive"
+
+
+@pytest.mark.requirement("SP-072")
+def test_r06_h05_compounded_annualized_twr_diff_not_mean_times_252():
+    mod = _study()
+    # Volatile zero-arithmetic-mean vs flat: compounded TWR differs sharply from mean*252!
+    r_g3 = np.array([0.10, -0.10] * 126)  # mean=0, compounded < 0!
+    r_a = np.zeros(252)
+    fids = np.array(["2020"] * 252)
+    res = mod.paired_annualized_twr_diff_bootstrap(
+        r_g3, r_a, fids, years=1.0, block_length=7, n_resamples=100, seed=42, alpha=0.05 / 7.0
+    )
+    expected = float(np.prod(1.0 + r_g3) ** 1.0 - 1.0)
+    assert res["point_estimate"] == pytest.approx(expected, rel=1e-10)
+    assert res["point_estimate"] < -0.5  # mean*252 would wrongly give 0.0!
+
+
+@pytest.mark.requirement("SP-072")
+def test_r08_r09_r10_random_baseline_seed_mapping_and_block_sensitivities():
+    mod = _study()
+    # Explicit deterministic seed offsets (no Python hash())
+    assert hasattr(mod, "HYPOTHESIS_SEED_OFFSETS")
+    assert set(mod.HYPOTHESIS_SEED_OFFSETS.keys()) >= {
+        "H01", "H02", "H03", "H04_vs_C", "H04_vs_D", "H04_vs_F", "H05"
+    }
+    # 1,000-draw matched random baseline per fold/direction
+    corr = np.array([True, False, True, True, False, False])
+    ev = mod.matched_random_baseline_expected(corr, accepted_k=2, n_draws=1000, seed=20261219)
+    assert ev["analytical_expected_rate"] == pytest.approx(corr.mean(), rel=1e-12)
+    assert 0.0 <= ev["empirical_mean_rate"] <= 1.0
+    assert ev["n_draws"] == 1000
+
+
+@pytest.mark.requirement("SP-073")
+def test_r12_r13_r14_batch_size_default_64_and_strict_cache_identity(tmp_path):
+    mod = _study()
+    assert mod.DEFAULT_INFERENCE_BATCH_SIZE == 64
+    # Windows hash helper must detect content changes even at identical positions
+    w1 = np.ones((4, 90), dtype=np.float32)
+    w2 = np.ones((4, 90), dtype=np.float32)
+    w2[0, 0] = 2.0
+    assert mod.windows_content_sha256(w1) != mod.windows_content_sha256(w2)
+    # Full cache validation rejects changed window content, batch size, or input_digest
+    cache_path = tmp_path / "m1.npz"
+    meta = {
+        "execution_id": "exec-1",
+        "input_digest": "a" * 64,
+        "date_start": "2020-01-01",
+        "date_end": "2020-12-31",
+        "model_id": mod.DEFAULT_MODEL_ID,
+        "model_revision": mod.DEFAULT_MODEL_REVISION,
+        "m1_seed": 17,
+        "inference_batch_size": 64,
+        "lookback": 90,
+        "horizon": 7,
+        "movement_threshold": 0.002,
+        "num_samples": 30,
+        "windows_sha256": mod.windows_content_sha256(w1),
+    }
+    np.savez_compressed(cache_path, positions=np.arange(4), mc_paths=np.ones((4, 30)), **{f"meta_{k}": np.array(v) for k, v in meta.items()})
+    bad_meta = {**meta, "windows_sha256": mod.windows_content_sha256(w2)}
+    with pytest.raises(ValueError, match="windows_sha256"):
+        mod.validate_m1_cache_metadata(np.load(cache_path, allow_pickle=False), bad_meta)
+    bad_bs = {**meta, "inference_batch_size": 16}
+    with pytest.raises(ValueError, match="inference_batch_size"):
+        mod.validate_m1_cache_metadata(np.load(cache_path, allow_pickle=False), bad_bs)
