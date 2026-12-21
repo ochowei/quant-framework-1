@@ -968,7 +968,14 @@ def _write_study_analyses(
     rows = predictions.merge(
         outcomes, on=["instrument", "target_month"], how="left", validate="one_to_one"
     )
-    hypotheses, metrics, calibration, volatility, controls = {}, {}, {}, {}, {}
+    hypotheses, metrics, calibration, volatility, controls, paper = (
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+    )
     rng = np.random.default_rng(int(analysis.get("random_control_seed", 20261219)))
     for name, bounds in sorted(periods.items()):
         if (
@@ -992,6 +999,7 @@ def _write_study_analyses(
                 "reason": "no monthly records",
             }
             controls[name] = None
+            paper[name] = None
             continue
         hypotheses[name] = evaluate_vard_hypotheses(
             part,
@@ -999,6 +1007,7 @@ def _write_study_analyses(
             block_lengths=lengths,
             seed=int(analysis.get("bootstrap_seed", 20261220)),
         )
+        paper[name] = paper_selection_diagnostics(part)
         metrics[name] = _prediction_metrics(part)
         cal = uncertainty_calibration(part)
         for component in ("aleatoric", "epistemic"):
@@ -1030,7 +1039,149 @@ def _write_study_analyses(
         "volatility_control.json": volatility,
         "economic_value.json": _economic_diagnostics(rows, market),
         "random_controls.json": controls,
+        "paper_diagnostics.json": paper,
     }
     for filename, document in documents.items():
         _write_json(output_dir / filename, document)
     return ["selections.csv", *documents]
+
+
+def _hypergeometric_tail(
+    population: int, hits: int, draws: int, observed: int
+) -> float | None:
+    import math
+
+    if population <= 0 or not 0 <= hits <= population or not 0 <= draws <= population:
+        return None
+    if not 0 <= observed <= min(hits, draws):
+        return None
+
+    def log_choose(n, k):
+        if k < 0 or k > n:
+            return float("-inf")
+        return math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
+
+    denominator = log_choose(population, draws)
+    low, high = max(observed, draws - (population - hits)), min(hits, draws)
+    return min(
+        1.0,
+        sum(
+            math.exp(
+                log_choose(hits, k)
+                + log_choose(population - hits, draws - k)
+                - denominator
+            )
+            for k in range(low, high + 1)
+        ),
+    )
+
+
+def _binomial_tail(successes: int, trials: int, probability: float) -> float | None:
+    import math
+
+    if trials <= 0 or not 0 <= probability <= 1 or not 0 <= successes <= trials:
+        return None
+    if probability == 0:
+        return float(successes == 0)
+    if probability == 1:
+        return 1.0
+    logp, logq = math.log(probability), math.log1p(-probability)
+    return min(
+        1.0,
+        sum(
+            math.exp(
+                math.lgamma(trials + 1)
+                - math.lgamma(k + 1)
+                - math.lgamma(trials - k + 1)
+                + k * logp
+                + (trials - k) * logq
+            )
+            for k in range(successes, trials + 1)
+        ),
+    )
+
+
+def paper_selection_diagnostics(rows: pd.DataFrame) -> dict:
+    """Calculate paper-style finite-sample tests as descriptive diagnostics only."""
+    periods = pd.PeriodIndex(rows["target_month"], freq="M")
+    if periods.has_duplicates or not periods.is_monotonic_increasing:
+        raise ValueError("months must be unique and ordered")
+    observed = rows.dropna(subset=["prediction", "actual"]).copy()
+    down = observed["actual"].to_numpy(dtype=float) < 0
+    a = observed["accepted_A"].to_numpy(dtype=bool)
+    b = observed["accepted_B"].to_numpy(dtype=bool)
+    c = observed["accepted_C"].to_numpy(dtype=bool)
+    d = observed["accepted_D"].to_numpy(dtype=bool)
+    if ((b & ~a) | (c & ~a) | (d != (b & c))).any():
+        raise ValueError("invalid ablation selection sets")
+    false = a & ~down
+    groups = {
+        "B_only": int((false & ~b & c).sum()),
+        "C_only": int((false & b & ~c).sum()),
+        "both": int((false & ~b & ~c).sum()),
+        "neither": int((false & b & c).sum()),
+    }
+    n, k, draws, hits = (
+        int(a.sum()),
+        int((a & down).sum()),
+        int(d.sum()),
+        int((d & down).sum()),
+    )
+    conditional = {
+        "population": n,
+        "population_hits": k,
+        "selected": draws,
+        "selected_hits": hits,
+        "p_value": _hypergeometric_tail(n, k, draws, hits) if draws else None,
+    }
+    nall, kall = len(observed), int(down.sum())
+    binomial, fisher, shifts = {}, {}, {}
+    complete = (
+        len(observed) == len(rows)
+        and len(rows) >= 2
+        and periods.equals(pd.period_range(periods[0], periods[-1], freq="M"))
+    )
+    for variant, mask in (("A", a), ("D", d)):
+        selected, successes = int(mask.sum()), int((mask & down).sum())
+        binomial[variant] = {
+            "selected": selected,
+            "hits": successes,
+            "p_value": _binomial_tail(successes, selected, kall / nall)
+            if nall
+            else None,
+        }
+        fisher[variant] = {
+            "p_value": _hypergeometric_tail(nall, kall, selected, successes)
+            if selected
+            else None
+        }
+        if not complete:
+            shifts[variant] = {
+                "p_value": None,
+                "rotations": 0,
+                "reason": "missing_monthly_outcome",
+            }
+        elif not selected:
+            shifts[variant] = {
+                "p_value": None,
+                "rotations": nall - 1,
+                "reason": "no_selected_defense",
+            }
+        else:
+            greater = sum(
+                int((mask & np.roll(down, k)).sum()) >= successes
+                for k in range(1, nall)
+            )
+            shifts[variant] = {
+                "p_value": (greater + 1) / nall,
+                "rotations": nall - 1,
+                "reason": None,
+            }
+    return {
+        "false_defense_groups": groups,
+        "conditional_selection": conditional,
+        "binomial": binomial,
+        "fisher_exact": fisher,
+        "circular_shift": shifts,
+        "interpretation": "descriptive finite-sample diagnostics; not a substitute for time-series inference",
+    }
