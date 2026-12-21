@@ -55,6 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--m2-patience", type=int, default=8)
     parser.add_argument("--bootstrap-resamples", type=int, default=5000)
     parser.add_argument("--random-control-draws", type=int, default=1000)
+    parser.add_argument("--inference-batch-size", type=int, default=64)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--m1-cache", type=Path)
     parser.add_argument("--dry-run", action="store_true")
@@ -64,6 +65,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.inference_batch_size < 1:
+        parser.error("--inference-batch-size must be positive")
     repo_root = Path(__file__).resolve().parents[1]
     fw_dir = repo_root / "frameworks" / "selective-prediction"
     inst_cfg = INSTRUMENT_MAP[args.instrument]
@@ -78,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         "m2_patience": args.m2_patience,
         "bootstrap_resamples": args.bootstrap_resamples,
         "random_control_draws": args.random_control_draws,
+        "inference_batch_size": args.inference_batch_size,
     }
     if args.m1_cache is not None:
         analysis["m1_cache_path"] = str(args.m1_cache.resolve())

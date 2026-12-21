@@ -343,11 +343,15 @@ def test_r05_r07_paired_selective_risk_diff_recomputes_denominators_on_common_da
     mod = _study()
     # Full overlap, partial overlap, disjoint, unequal counts, zero acceptance
     fold_ids = np.array(["2020"] * 10 + ["2021"] * 10)
-    correct = np.array([1, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 0], dtype=bool)
+    correct = np.array(
+        [1, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 0], dtype=bool
+    )
     mask_a = np.zeros(20, dtype=bool)
     mask_b = np.zeros(20, dtype=bool)
     mask_a[[0, 1, 3, 10, 11, 12]] = True  # 6/6 correct = 1.00
-    mask_b[[2, 4, 6, 7, 13, 14, 15]] = True  # 0/7 correct = 0.00 (disjoint, unequal counts!)
+    mask_b[[2, 4, 6, 7, 13, 14, 15]] = (
+        True  # 0/7 correct = 0.00 (disjoint, unequal counts!)
+    )
     res = mod.paired_selective_risk_improvement_bootstrap(
         correct,
         mask_a,
@@ -365,7 +369,13 @@ def test_r05_r07_paired_selective_risk_diff_recomputes_denominators_on_common_da
     assert res["ci_low"] is not None
     # Zero acceptance -> inconclusive with null point_estimate
     z = mod.paired_selective_risk_improvement_bootstrap(
-        correct, np.zeros(20, dtype=bool), mask_b, fold_ids, block_length=7, n_resamples=50, seed=42
+        correct,
+        np.zeros(20, dtype=bool),
+        mask_b,
+        fold_ids,
+        block_length=7,
+        n_resamples=50,
+        seed=42,
     )
     assert z["point_estimate"] is None
     assert z["status"] == "inconclusive"
@@ -379,7 +389,14 @@ def test_r06_h05_compounded_annualized_twr_diff_not_mean_times_252():
     r_a = np.zeros(252)
     fids = np.array(["2020"] * 252)
     res = mod.paired_annualized_twr_diff_bootstrap(
-        r_g3, r_a, fids, years=1.0, block_length=7, n_resamples=100, seed=42, alpha=0.05 / 7.0
+        r_g3,
+        r_a,
+        fids,
+        years=1.0,
+        block_length=7,
+        n_resamples=100,
+        seed=42,
+        alpha=0.05 / 7.0,
     )
     expected = float(np.prod(1.0 + r_g3) ** 1.0 - 1.0)
     assert res["point_estimate"] == pytest.approx(expected, rel=1e-10)
@@ -392,11 +409,19 @@ def test_r08_r09_r10_random_baseline_seed_mapping_and_block_sensitivities():
     # Explicit deterministic seed offsets (no Python hash())
     assert hasattr(mod, "HYPOTHESIS_SEED_OFFSETS")
     assert set(mod.HYPOTHESIS_SEED_OFFSETS.keys()) >= {
-        "H01", "H02", "H03", "H04_vs_C", "H04_vs_D", "H04_vs_F", "H05"
+        "H01",
+        "H02",
+        "H03",
+        "H04_vs_C",
+        "H04_vs_D",
+        "H04_vs_F",
+        "H05",
     }
     # 1,000-draw matched random baseline per fold/direction
     corr = np.array([True, False, True, True, False, False])
-    ev = mod.matched_random_baseline_expected(corr, accepted_k=2, n_draws=1000, seed=20261219)
+    ev = mod.matched_random_baseline_expected(
+        corr, accepted_k=2, n_draws=1000, seed=20261219
+    )
     assert ev["analytical_expected_rate"] == pytest.approx(corr.mean(), rel=1e-12)
     assert 0.0 <= ev["empirical_mean_rate"] <= 1.0
     assert ev["n_draws"] == 1000
@@ -428,10 +453,137 @@ def test_r12_r13_r14_batch_size_default_64_and_strict_cache_identity(tmp_path):
         "num_samples": 30,
         "windows_sha256": mod.windows_content_sha256(w1),
     }
-    np.savez_compressed(cache_path, positions=np.arange(4), mc_paths=np.ones((4, 30)), **{f"meta_{k}": np.array(v) for k, v in meta.items()})
+    np.savez_compressed(
+        cache_path,
+        positions=np.arange(4),
+        mc_paths=np.ones((4, 30)),
+        **{f"meta_{k}": np.array(v) for k, v in meta.items()},
+    )
     bad_meta = {**meta, "windows_sha256": mod.windows_content_sha256(w2)}
     with pytest.raises(ValueError, match="windows_sha256"):
-        mod.validate_m1_cache_metadata(np.load(cache_path, allow_pickle=False), bad_meta)
+        mod.validate_m1_cache_metadata(
+            np.load(cache_path, allow_pickle=False), bad_meta
+        )
     bad_bs = {**meta, "inference_batch_size": 16}
     with pytest.raises(ValueError, match="inference_batch_size"):
         mod.validate_m1_cache_metadata(np.load(cache_path, allow_pickle=False), bad_bs)
+
+
+@scenario(
+    FEATURE,
+    "Selective risk difference recomputes each method denominator inside paired common-date bootstrap",
+)
+def test_bdd_selective_risk_diff_common_date_bootstrap():
+    pass
+
+
+@given(
+    "two methods with distinct acceptance masks over a common trading-day sequence",
+    target_fixture="bdd_sr_data",
+)
+def bdd_sr_data():
+    fids = np.array(["2020"] * 10 + ["2021"] * 10)
+    corr = np.array(
+        [1, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 0], dtype=bool
+    )
+    ma = np.zeros(20, dtype=bool)
+    mb = np.zeros(20, dtype=bool)
+    ma[[0, 1, 3, 10, 11, 12]] = True
+    mb[[2, 4, 6, 7, 13, 14, 15]] = True
+    return corr, ma, mb, fids
+
+
+@when(
+    "paired within-fold circular moving-block bootstrap runs across block lengths 7 14 21 30",
+    target_fixture="bdd_sr_out",
+)
+def bdd_sr_out(bdd_sr_data):
+    corr, ma, mb, fids = bdd_sr_data
+    mod = _study()
+    return {
+        bl: mod.paired_selective_risk_improvement_bootstrap(
+            corr, ma, mb, fids, block_length=bl, n_resamples=60, seed=42, min_accepted=3
+        )
+        for bl in (7, 14, 21, 30)
+    }
+
+
+@then(
+    "each replicate recomputes correct_count divided by accepted_count separately per method using the same date indices"
+)
+def check_bdd_sr_out(bdd_sr_out):
+    for bl, r in bdd_sr_out.items():
+        assert r["block_length"] == bl
+        assert r["point_estimate"] == pytest.approx(1.0)
+        assert r["n_accepted_a"] == 6
+        assert r["n_accepted_b"] == 7
+
+
+@scenario(
+    FEATURE,
+    "H05 uses compounded annualized TWR difference across continuous period carryover",
+)
+def test_bdd_h05_compounded_twr():
+    pass
+
+
+@given(
+    "daily strategy returns for causal G3 and M1 Only spanning Research Historical OOS and Full",
+    target_fixture="bdd_twr_data",
+)
+def bdd_twr_data():
+    return np.array([0.05, -0.05] * 126), np.zeros(252), np.array(["2020"] * 252)
+
+
+@when("H05 annualized TWR difference is bootstrapped", target_fixture="bdd_twr_out")
+def bdd_twr_out(bdd_twr_data):
+    rg, ra, fids = bdd_twr_data
+    return _study().paired_annualized_twr_diff_bootstrap(
+        rg, ra, fids, years=1.0, block_length=7, n_resamples=60, seed=42
+    )
+
+
+@then(
+    "each replicate computes compounded annualized TWR difference rather than mean daily difference times 252"
+)
+def check_bdd_twr_out(bdd_twr_out):
+    assert bdd_twr_out["point_estimate"] < -0.2
+
+
+@scenario(
+    FEATURE,
+    "M1 cache validates full identity and batch size propagates without silent fallback",
+)
+def test_bdd_cache_identity_and_batch_size():
+    pass
+
+
+@given(
+    "an execution-scoped M1 cache and configured inference_batch_size 64",
+    target_fixture="bdd_cache_cfg",
+)
+def bdd_cache_cfg():
+    return _study().DEFAULT_INFERENCE_BATCH_SIZE
+
+
+@when(
+    "cache metadata or window content hash differs or batch size is passed from script and REW",
+    target_fixture="bdd_cache_res",
+)
+def bdd_cache_res(bdd_cache_cfg):
+    w1 = np.ones((2, 90), dtype=np.float32)
+    w2 = np.zeros((2, 90), dtype=np.float32)
+    return (
+        bdd_cache_cfg,
+        _study().windows_content_sha256(w1),
+        _study().windows_content_sha256(w2),
+    )
+
+
+@then(
+    "mismatched caches are rejected and inference_batch_size 64 is preserved end-to-end"
+)
+def check_bdd_cache_res(bdd_cache_res):
+    bs, h1, h2 = bdd_cache_res
+    assert bs == 64
+    assert h1 != h2

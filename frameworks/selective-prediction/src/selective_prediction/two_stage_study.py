@@ -33,8 +33,19 @@ M2_VARIANT_MAP: dict[str, str] = {
     "G3": "revin_learned_pe",
 }
 EXPOST_COVERAGES: tuple[float, ...] = (0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.75, 1.00)
+BLOCK_LENGTHS: tuple[int, ...] = (7, 14, 21, 30)
+HYPOTHESIS_SEED_OFFSETS: dict[str, int] = {
+    "H01": 0,
+    "H02": 100,
+    "H03": 200,
+    "H04_vs_C": 300,
+    "H04_vs_D": 400,
+    "H04_vs_F": 500,
+    "H05": 600,
+}
 DEFAULT_MODEL_ID = "amazon/chronos-t5-tiny"
 DEFAULT_MODEL_REVISION = "29d808298f1a62493e7b9a5e08529d0d930fa189"
+DEFAULT_INFERENCE_BATCH_SIZE = 64  # D16 approved default; no silent fallback to 16.
 DEFAULT_M2_CONFIG: dict[str, Any] = {
     "conv_channels": 64,
     "conv_kernel_size": 5,
@@ -81,6 +92,30 @@ def _finite_or_none(value: Any) -> float | None:
     return f if math.isfinite(f) else None
 
 
+def windows_content_sha256(windows: np.ndarray) -> str:
+    """Hash exact float32 window contents and order (R13 cache identity)."""
+    arr = np.ascontiguousarray(windows, dtype=np.float32)
+    h = hashlib.sha256()
+    h.update(str(arr.shape).encode("utf-8"))
+    h.update(arr.tobytes())
+    return h.hexdigest()
+
+
+def validate_m1_cache_metadata(npz_data: Any, expected: dict[str, Any]) -> None:
+    """Strictly verify full M1 cache identity (R13); reject any mismatch."""
+    for key, exp_val in expected.items():
+        field = f"meta_{key}"
+        if field not in npz_data:
+            raise ValueError(f"M1 cache missing required metadata key: {key}")
+        actual_raw = npz_data[field].item()
+        actual_str = str(actual_raw)
+        exp_str = str(exp_val)
+        if actual_str != exp_str:
+            raise ValueError(
+                f"M1 cache mismatch on {key}: expected {exp_str!r}, got {actual_str!r}"
+            )
+
+
 def predictive_interval_score(endpoints: np.ndarray, decision_close: float) -> float:
     """Paper Sec 5.4 (R01 approved): -(q0.9 - q0.1) / decision_close."""
     pts = np.asarray(endpoints, dtype=np.float64)
@@ -115,7 +150,6 @@ def expost_coverage_curve(
     valid_mask = np.isfinite(sc)
     order_indices = np.flatnonzero(valid_mask)
     if len(order_indices):
-        # Stable sort: higher score first, earlier date first on tie.
         sort_keys = np.lexsort((dt[order_indices], -sc[order_indices]))
         ranked = order_indices[sort_keys]
     else:
@@ -149,6 +183,41 @@ def expost_coverage_curve(
                 }
             )
     return rows
+
+
+def matched_random_baseline_expected(
+    correct: np.ndarray,
+    accepted_k: int,
+    *,
+    n_draws: int = 1000,
+    seed: int = 20261219,
+) -> dict[str, Any]:
+    """Per-fold, per-direction uniform random baseline matching accepted_k (R08)."""
+    ok = np.asarray(correct, dtype=np.float64)
+    n = len(ok)
+    if n == 0 or accepted_k <= 0:
+        return {
+            "pool_size": n,
+            "accepted_k": max(0, accepted_k),
+            "n_draws": n_draws,
+            "analytical_expected_rate": None,
+            "empirical_mean_rate": None,
+            "empirical_std_rate": None,
+        }
+    k = min(accepted_k, n)
+    rng = np.random.default_rng(seed)
+    draws = np.empty(n_draws, dtype=np.float64)
+    for i in range(n_draws):
+        idx = rng.choice(n, size=k, replace=False)
+        draws[i] = float(ok[idx].mean())
+    return {
+        "pool_size": n,
+        "accepted_k": k,
+        "n_draws": n_draws,
+        "analytical_expected_rate": float(ok.mean()),
+        "empirical_mean_rate": float(draws.mean()),
+        "empirical_std_rate": float(draws.std(ddof=1)) if n_draws > 1 else 0.0,
+    }
 
 
 def build_e3_annual_folds(
@@ -202,7 +271,6 @@ def build_e3_annual_folds(
         for name, (start, end, mat_key) in intervals.items():
             in_stage = (all_dec >= start) & (all_dec < end)
             if name == "final_test":
-                # Cross-year matured targets remain in decision year, bounded by series end.
                 matured = all_tgt < n_total
             else:
                 matured = all_tgt < boundaries[mat_key]
@@ -220,6 +288,41 @@ def build_e3_annual_folds(
     return folds
 
 
+def _circular_within_fold_indices(
+    fold_positions: list[np.ndarray],
+    block_length: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Sample circular moving-block indices strictly inside each fold (R07)."""
+    sampled: list[np.ndarray] = []
+    for pos in fold_positions:
+        m = len(pos)
+        if m == 0:
+            continue
+        blk = min(block_length, m)
+        n_blocks = math.ceil(m / blk)
+        starts = rng.integers(0, m, size=n_blocks)
+        rel = np.concatenate([(s + np.arange(blk)) % m for s in starts])[:m]
+        sampled.append(pos[rel])
+    return np.concatenate(sampled) if sampled else np.empty(0, dtype=np.int64)
+
+
+def _classify_ci(
+    lo: float | None,
+    hi: float | None,
+    valid_reps: int,
+    n_resamples: int,
+) -> tuple[str, str | None, float]:
+    invalid_prop = 1.0 - (valid_reps / n_resamples) if n_resamples > 0 else 1.0
+    if invalid_prop > 0.05 or lo is None or hi is None:
+        return "inconclusive", "insufficient_valid_replicates", float(invalid_prop)
+    if lo > 0.0:
+        return "positive_evidence", None, float(invalid_prop)
+    if hi <= 0.0:
+        return "no_positive_evidence", None, float(invalid_prop)
+    return "inconclusive", None, float(invalid_prop)
+
+
 def paired_within_fold_block_bootstrap(
     diffs: np.ndarray,
     fold_ids: np.ndarray,
@@ -230,25 +333,10 @@ def paired_within_fold_block_bootstrap(
     alpha: float = 0.05 / 7.0,
     min_accepted: int = 30,
 ) -> dict[str, Any]:
-    """Circular moving-block bootstrap resampling strictly inside each fold."""
+    """Paired circular moving-block bootstrap over a common chronological index."""
     x = np.asarray(diffs, dtype=np.float64)
     f = np.asarray(fold_ids)
-    n_total = len(x)
     ci_level = 1.0 - alpha
-    if n_total == 0:
-        return {
-            "point_estimate": None,
-            "ci_low": None,
-            "ci_high": None,
-            "ci_level": ci_level,
-            "n_obs": 0,
-            "block_length": block_length,
-            "n_resamples": n_resamples,
-            "valid_replicates": 0,
-            "invalid_proportion": 1.0,
-            "status": "inconclusive",
-            "reason": "empty_sample",
-        }
     finite_mask = np.isfinite(x)
     valid_n = int(finite_mask.sum())
     if valid_n == 0:
@@ -263,7 +351,7 @@ def paired_within_fold_block_bootstrap(
             "valid_replicates": 0,
             "invalid_proportion": 1.0,
             "status": "inconclusive",
-            "reason": "no_finite_values",
+            "reason": "empty_or_nonfinite_sample",
         }
     point = float(np.mean(x[finite_mask]))
     if valid_n < min_accepted:
@@ -282,64 +370,218 @@ def paired_within_fold_block_bootstrap(
         }
     rng = np.random.default_rng(seed)
     unique_folds = list(dict.fromkeys(f.tolist()))
-    fold_arrays = [x[(f == fid) & finite_mask] for fid in unique_folds]
-    fold_arrays = [arr for arr in fold_arrays if len(arr) > 0]
-    boot_means = np.empty(n_resamples, dtype=np.float64)
+    fold_positions = [np.flatnonzero(f == fid) for fid in unique_folds]
+    boot_vals = np.empty(n_resamples, dtype=np.float64)
     valid_reps = 0
     for b in range(n_resamples):
-        total_sum = 0.0
-        total_len = 0
-        for arr in fold_arrays:
-            m = len(arr)
-            if m == 0:
-                continue
-            L = min(block_length, m)
-            n_blocks = math.ceil(m / L)
-            starts = rng.integers(0, m, size=n_blocks)
-            idx = np.concatenate([(s + np.arange(L)) % m for s in starts])[:m]
-            total_sum += float(arr[idx].sum())
-            total_len += m
-        if total_len > 0:
-            boot_means[b] = total_sum / total_len
+        idx = _circular_within_fold_indices(fold_positions, block_length, rng)
+        sub = x[idx]
+        fin = np.isfinite(sub)
+        if fin.any():
+            boot_vals[b] = float(sub[fin].mean())
             valid_reps += 1
         else:
-            boot_means[b] = np.nan
-    invalid_prop = 1.0 - (valid_reps / n_resamples)
-    valid_vals = boot_means[np.isfinite(boot_means)]
-    if invalid_prop > 0.05 or len(valid_vals) == 0:
-        return {
-            "point_estimate": point,
-            "ci_low": None,
-            "ci_high": None,
-            "ci_level": ci_level,
-            "n_obs": valid_n,
-            "block_length": block_length,
-            "n_resamples": n_resamples,
-            "valid_replicates": len(valid_vals),
-            "invalid_proportion": float(invalid_prop),
-            "status": "inconclusive",
-            "reason": "insufficient_valid_replicates",
-        }
-    lo = float(np.quantile(valid_vals, alpha / 2.0))
-    hi = float(np.quantile(valid_vals, 1.0 - alpha / 2.0))
-    if lo > 0.0:
-        status = "positive_evidence"
-    elif hi <= 0.0:
-        status = "no_positive_evidence"
+            boot_vals[b] = np.nan
+    good = boot_vals[np.isfinite(boot_vals)]
+    if len(good) == 0:
+        lo, hi = None, None
     else:
-        status = "inconclusive"
+        lo = float(np.quantile(good, alpha / 2.0))
+        hi = float(np.quantile(good, 1.0 - alpha / 2.0))
+    status, reason, invalid_prop = _classify_ci(lo, hi, len(good), n_resamples)
     return {
         "point_estimate": point,
-        "ci_low": lo,
-        "ci_high": hi,
+        "ci_low": lo if reason is None else None,
+        "ci_high": hi if reason is None else None,
         "ci_level": ci_level,
         "n_obs": valid_n,
         "block_length": block_length,
         "n_resamples": n_resamples,
-        "valid_replicates": len(valid_vals),
-        "invalid_proportion": float(invalid_prop),
+        "valid_replicates": len(good),
+        "invalid_proportion": invalid_prop,
         "status": status,
-        "reason": None,
+        "reason": reason,
+    }
+
+
+def paired_selective_risk_improvement_bootstrap(
+    correct: np.ndarray,
+    mask_a: np.ndarray,
+    mask_b: np.ndarray,
+    fold_ids: np.ndarray,
+    *,
+    block_length: int = 7,
+    n_resamples: int = 5000,
+    seed: int = 20261221,
+    alpha: float = 0.05 / 7.0,
+    min_accepted: int = 30,
+    expected_rate_b: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """R05 + R07: Exact paired selective risk improvement (Risk_B - Risk_A = Rate_A - Rate_B).
+
+    Resamples the FULL common chronological trading-day index strictly within each fold,
+    applying identical indices to both methods and recomputing each method's own
+    `correct_count / accepted_count` denominator inside every replicate.
+    """
+    corr = np.asarray(correct, dtype=np.float64)
+    ma = np.asarray(mask_a, dtype=bool)
+    mb = np.asarray(mask_b, dtype=bool)
+    f = np.asarray(fold_ids)
+    ci_level = 1.0 - alpha
+    n_a = int(ma.sum())
+    n_b = int(mb.sum())
+    rate_a = float(corr[ma].mean()) if n_a > 0 else None
+    if expected_rate_b is not None:
+        exp_b = np.asarray(expected_rate_b, dtype=np.float64)
+        valid_b = np.isfinite(exp_b) & mb
+        n_b = int(valid_b.sum())
+        rate_b = float(exp_b[valid_b].mean()) if n_b > 0 else None
+    else:
+        exp_b = None
+        rate_b = float(corr[mb].mean()) if n_b > 0 else None
+    point = (rate_a - rate_b) if (rate_a is not None and rate_b is not None) else None
+    if point is None or n_a < min_accepted or n_b < min_accepted:
+        return {
+            "point_estimate": point,
+            "rate_a": rate_a,
+            "rate_b": rate_b,
+            "n_accepted_a": n_a,
+            "n_accepted_b": n_b,
+            "ci_low": None,
+            "ci_high": None,
+            "ci_level": ci_level,
+            "block_length": block_length,
+            "n_resamples": n_resamples,
+            "valid_replicates": 0,
+            "invalid_proportion": 0.0 if point is not None else 1.0,
+            "status": "inconclusive",
+            "reason": (
+                "zero_acceptance"
+                if point is None
+                else f"accepted_count_below_{min_accepted}"
+            ),
+        }
+    rng = np.random.default_rng(seed)
+    unique_folds = list(dict.fromkeys(f.tolist()))
+    fold_positions = [np.flatnonzero(f == fid) for fid in unique_folds]
+    boot_diffs = np.full(n_resamples, np.nan, dtype=np.float64)
+    for b in range(n_resamples):
+        idx = _circular_within_fold_indices(fold_positions, block_length, rng)
+        ma_b = ma[idx]
+        mb_b = mb[idx]
+        den_a = int(ma_b.sum())
+        if exp_b is not None:
+            vb = np.isfinite(exp_b[idx]) & mb_b
+            den_b = int(vb.sum())
+            if den_a > 0 and den_b > 0:
+                boot_diffs[b] = float(corr[idx][ma_b].mean() - exp_b[idx][vb].mean())
+        else:
+            den_b = int(mb_b.sum())
+            if den_a > 0 and den_b > 0:
+                boot_diffs[b] = float(corr[idx][ma_b].mean() - corr[idx][mb_b].mean())
+    good = boot_diffs[np.isfinite(boot_diffs)]
+    if len(good) == 0:
+        lo, hi = None, None
+    else:
+        lo = float(np.quantile(good, alpha / 2.0))
+        hi = float(np.quantile(good, 1.0 - alpha / 2.0))
+    status, reason, invalid_prop = _classify_ci(lo, hi, len(good), n_resamples)
+    return {
+        "point_estimate": point,
+        "rate_a": rate_a,
+        "rate_b": rate_b,
+        "n_accepted_a": n_a,
+        "n_accepted_b": n_b,
+        "ci_low": lo if reason is None else None,
+        "ci_high": hi if reason is None else None,
+        "ci_level": ci_level,
+        "block_length": block_length,
+        "n_resamples": n_resamples,
+        "valid_replicates": len(good),
+        "invalid_proportion": invalid_prop,
+        "status": status,
+        "reason": reason,
+    }
+
+
+def _compounded_ann_twr(rets: np.ndarray, years: float) -> float | None:
+    if len(rets) == 0 or years <= 0:
+        return None
+    gross = float(np.prod(1.0 + rets))
+    if gross <= 0 or not math.isfinite(gross):
+        return None
+    return float(gross ** (1.0 / years) - 1.0)
+
+
+def paired_annualized_twr_diff_bootstrap(
+    rets_g3: np.ndarray,
+    rets_a: np.ndarray,
+    fold_ids: np.ndarray,
+    *,
+    years: float,
+    block_length: int = 7,
+    n_resamples: int = 5000,
+    seed: int = 20261221,
+    alpha: float = 0.05 / 7.0,
+    min_obs: int = 30,
+) -> dict[str, Any]:
+    """R06: Compounded annualized TWR difference inside paired within-fold bootstrap."""
+    rg = np.asarray(rets_g3, dtype=np.float64)
+    ra = np.asarray(rets_a, dtype=np.float64)
+    f = np.asarray(fold_ids)
+    ci_level = 1.0 - alpha
+    twr_g = _compounded_ann_twr(rg, years)
+    twr_a = _compounded_ann_twr(ra, years)
+    point = (twr_g - twr_a) if (twr_g is not None and twr_a is not None) else None
+    if point is None or len(rg) < min_obs or len(rg) != len(ra):
+        return {
+            "point_estimate": point,
+            "annualized_twr_g3": twr_g,
+            "annualized_twr_a": twr_a,
+            "n_obs": len(rg),
+            "years": years,
+            "ci_low": None,
+            "ci_high": None,
+            "ci_level": ci_level,
+            "block_length": block_length,
+            "n_resamples": n_resamples,
+            "valid_replicates": 0,
+            "invalid_proportion": 0.0 if point is not None else 1.0,
+            "status": "inconclusive",
+            "reason": "insufficient_observations_or_invalid_twr",
+        }
+    rng = np.random.default_rng(seed)
+    unique_folds = list(dict.fromkeys(f.tolist()))
+    fold_positions = [np.flatnonzero(f == fid) for fid in unique_folds]
+    boot_diffs = np.full(n_resamples, np.nan, dtype=np.float64)
+    for b in range(n_resamples):
+        idx = _circular_within_fold_indices(fold_positions, block_length, rng)
+        bg = _compounded_ann_twr(rg[idx], years)
+        ba = _compounded_ann_twr(ra[idx], years)
+        if bg is not None and ba is not None:
+            boot_diffs[b] = bg - ba
+    good = boot_diffs[np.isfinite(boot_diffs)]
+    if len(good) == 0:
+        lo, hi = None, None
+    else:
+        lo = float(np.quantile(good, alpha / 2.0))
+        hi = float(np.quantile(good, 1.0 - alpha / 2.0))
+    status, reason, invalid_prop = _classify_ci(lo, hi, len(good), n_resamples)
+    return {
+        "point_estimate": point,
+        "annualized_twr_g3": twr_g,
+        "annualized_twr_a": twr_a,
+        "n_obs": len(rg),
+        "years": years,
+        "ci_low": lo if reason is None else None,
+        "ci_high": hi if reason is None else None,
+        "ci_level": ci_level,
+        "block_length": block_length,
+        "n_resamples": n_resamples,
+        "valid_replicates": len(good),
+        "invalid_proportion": invalid_prop,
+        "status": status,
+        "reason": reason,
     }
 
 
@@ -352,6 +594,8 @@ def simulate_fixed_exposure_1x_0x(
 ) -> dict[str, Any]:
     """Causal 1x/0x next-open economic diagnostic with cash dividends and costs.
 
+    Yahoo Finance Close/Open are already split-adjusted (verified on QQQ 2000-03-20
+    and VOO 2013-10-24), so shares are NOT multiplied by Stock Splits (no double-count).
     Signal on close of session t:
       - -1 (accepted DOWN) -> target exposure 0.0 at open of t+1
       - +1 (accepted UP), 0 (rejected or non-candidate) -> target exposure 1.0 at open of t+1
@@ -382,23 +626,21 @@ def simulate_fixed_exposure_1x_0x(
             "trades": 0,
             "daily_returns": np.empty(0, dtype=np.float64),
             "dates": pd.DatetimeIndex([]),
+            "equity_curve": np.empty(0, dtype=np.float64),
         }
-    # Start 100% invested at session 0 close without initial entry cost (consistent with B3).
     shares = initial_capital / closes[0]
     cash = 0.0
     equity_curve = np.empty(n, dtype=np.float64)
     exposures = np.empty(n, dtype=np.float64)
+    trade_flags = np.zeros(n, dtype=np.int64)
+    cost_arr = np.zeros(n, dtype=np.float64)
+    traded_arr = np.zeros(n, dtype=np.float64)
     equity_curve[0] = initial_capital
     exposures[0] = 1.0
-    total_cost = 0.0
-    total_traded = 0.0
-    trades = 0
     for t in range(1, n):
-        # Credit cash dividend on ex-date.
         if divs[t] > 0.0 and shares > 0.0:
             cash += shares * divs[t]
         target_exp = 0.0 if sig[t - 1] == -1 else 1.0
-        # Rebalance at open[t].
         eq_open = shares * opens[t] + cash
         target_val = eq_open * target_exp
         cur_val = shares * opens[t]
@@ -407,25 +649,29 @@ def simulate_fixed_exposure_1x_0x(
             traded = abs(delta_val)
             cost = traded * fee_rate
             if delta_val > 0:
-                buy_val = max(0.0, cash - cost)
+                buy_val = (
+                    max(0.0, cash / (1.0 + fee_rate))
+                    if fee_rate > 0
+                    else max(0.0, cash)
+                )
                 cost = buy_val * fee_rate
                 shares += buy_val / opens[t]
                 cash -= buy_val + cost
-                total_traded += buy_val
+                traded_arr[t] = buy_val
             else:
                 sell_val = cur_val - target_val
                 shares -= sell_val / opens[t]
                 cash += sell_val - cost
-                total_traded += sell_val
-            total_cost += cost
-            trades += 1
+                traded_arr[t] = sell_val
+            cost_arr[t] = cost
+            trade_flags[t] = 1
         eq_close = shares * closes[t] + cash
         equity_curve[t] = eq_close
         exposures[t] = (shares * closes[t] / eq_close) if eq_close > 0 else 0.0
     daily_rets = np.diff(equity_curve) / equity_curve[:-1]
     cum_twr = float(equity_curve[-1] / equity_curve[0] - 1.0)
     years = max((idx[-1] - idx[0]).days / 365.25, 1e-6)
-    ann_twr = float((equity_curve[-1] / equity_curve[0]) ** (1.0 / years) - 1.0)
+    ann_twr = _compounded_ann_twr(daily_rets, years)
     peaks = np.maximum.accumulate(equity_curve)
     mdd = float(np.min(equity_curve / peaks - 1.0))
     return {
@@ -433,11 +679,74 @@ def simulate_fixed_exposure_1x_0x(
         "cumulative_twr": cum_twr,
         "max_drawdown": mdd,
         "avg_exposure": float(np.mean(exposures)),
-        "turnover": float(total_traded / initial_capital),
-        "total_cost": float(total_cost),
-        "trades": trades,
+        "turnover": float(traded_arr.sum() / initial_capital),
+        "total_cost": float(cost_arr.sum()),
+        "trades": int(trade_flags.sum()),
         "daily_returns": daily_rets,
         "dates": idx[1:],
+        "equity_curve": equity_curve,
+        "exposures": exposures,
+        "cost_arr": cost_arr,
+        "traded_arr": traded_arr,
+        "trade_flags": trade_flags,
+        "full_dates": idx,
+    }
+
+
+def _slice_econ_period(ev: dict[str, Any], ps: str, pe: str) -> dict[str, Any]:
+    """Slice continuous equity simulation into a period preserving carryover (R11)."""
+    if len(ev["daily_returns"]) == 0:
+        return {
+            "annualized_twr": None,
+            "cumulative_twr": None,
+            "max_drawdown": None,
+            "avg_exposure": None,
+            "turnover": 0.0,
+            "total_cost": 0.0,
+            "trades": 0,
+            "daily_returns": np.empty(0, dtype=np.float64),
+            "dates": pd.DatetimeIndex([]),
+            "years": 0.0,
+        }
+    dt = ev["dates"]
+    mask = (dt >= pd.Timestamp(ps)) & (dt <= pd.Timestamp(pe))
+    if not mask.any():
+        return {
+            "annualized_twr": None,
+            "cumulative_twr": None,
+            "max_drawdown": None,
+            "avg_exposure": None,
+            "turnover": 0.0,
+            "total_cost": 0.0,
+            "trades": 0,
+            "daily_returns": np.empty(0, dtype=np.float64),
+            "dates": pd.DatetimeIndex([]),
+            "years": 0.0,
+        }
+    sub_rets = ev["daily_returns"][mask]
+    sub_dates = dt[mask]
+    first_pos = int(np.flatnonzero(mask)[0])
+    anchor_date = ev["full_dates"][first_pos]
+    anchor_eq = ev["equity_curve"][first_pos]
+    sub_eq = np.concatenate([[anchor_eq], ev["equity_curve"][1:][mask]])
+    years = max((sub_dates[-1] - anchor_date).days / 365.25, 1e-6)
+    cum_twr = float(sub_eq[-1] / sub_eq[0] - 1.0)
+    ann_twr = _compounded_ann_twr(sub_rets, years)
+    peaks = np.maximum.accumulate(sub_eq)
+    mdd = float(np.min(sub_eq / peaks - 1.0))
+    return {
+        "annualized_twr": ann_twr,
+        "cumulative_twr": cum_twr,
+        "max_drawdown": mdd,
+        "avg_exposure": float(ev["exposures"][1:][mask].mean()),
+        "turnover": float(ev["traded_arr"][1:][mask].sum() / anchor_eq)
+        if anchor_eq > 0
+        else 0.0,
+        "total_cost": float(ev["cost_arr"][1:][mask].sum()),
+        "trades": int(ev["trade_flags"][1:][mask].sum()),
+        "daily_returns": sub_rets,
+        "dates": sub_dates,
+        "years": years,
     }
 
 
@@ -466,7 +775,7 @@ class ChronosMCPrimary:
         *,
         num_samples: int = 30,
         seed: int = 17,
-        batch_size: int = 16,
+        batch_size: int = DEFAULT_INFERENCE_BATCH_SIZE,
     ) -> np.ndarray:
         import torch
 
@@ -565,7 +874,7 @@ def _fit_m2_with_wd(
     return model, best_epoch
 
 
-def _score_m2(model, x: np.ndarray, device: str) -> np.ndarray:
+def _score_m2(model: Any, x: np.ndarray, device: str) -> np.ndarray:
     import torch
 
     if len(x) == 0:
@@ -599,7 +908,7 @@ def run_two_stage_study(
     m2_weight_decay: float = 0.01,
     m2_epochs: int = 60,
     m2_patience: int = 8,
-    inference_batch_size: int = 16,
+    inference_batch_size: int = DEFAULT_INFERENCE_BATCH_SIZE,
     bootstrap_resamples: int = 5000,
     bootstrap_seed: int = 20261221,
     random_control_draws: int = 1000,
@@ -608,6 +917,8 @@ def run_two_stage_study(
     m1_cache_path: Path | None = None,
 ) -> dict[str, Any]:
     """Execute one reproducible B4 Two-Stage study protocol (E1/E2/E3)."""
+    if inference_batch_size < 1:
+        raise ValueError("inference_batch_size must be positive")
     out = Path(output_dir)
     if out.exists() and any(out.iterdir()):
         raise FileExistsError(f"Output directory must be empty: {out}")
@@ -656,7 +967,6 @@ def run_two_stage_study(
             }
         ]
 
-    # Collect unique forecast window positions strictly within this execution.
     needed_positions = np.unique(
         np.concatenate(
             [
@@ -673,61 +983,10 @@ def run_two_stage_study(
             ]
         )
     )
+    win_sha = windows_content_sha256(windows.windows[needed_positions])
     source = resolve_primary_source(
         {"model_id": model_id, "revision": model_revision, "samples": num_samples}
     )
-    cache_hit = False
-    if m1_cache_path is not None and m1_cache_path.exists():
-        data = np.load(m1_cache_path, allow_pickle=False)
-        if str(data["execution_id"].item()) != execution_id:
-            raise ValueError("M1 cache belongs to a different execution_id")
-        if str(data["model_revision"].item()) != model_revision:
-            raise ValueError("M1 cache model_revision mismatch")
-        if str(data["instrument"].item()) != instrument:
-            raise ValueError("M1 cache instrument mismatch")
-        cached_pos = data["positions"]
-        cached_paths = data["mc_paths"]
-        pos_map = {int(p): i for i, p in enumerate(cached_pos.tolist())}
-        if all(int(p) in pos_map for p in needed_positions.tolist()):
-            mc_paths = np.stack(
-                [cached_paths[pos_map[int(p)]] for p in needed_positions]
-            )
-            cache_hit = True
-        else:
-            raise ValueError("M1 cache does not cover all required forecast positions")
-    else:
-        if primary_model is None:
-            primary_model = ChronosMCPrimary(source, device=device)
-        mc_paths = primary_model.forecast_mc_paths(
-            windows.windows[needed_positions],
-            windows.start_prices[needed_positions],
-            horizon=horizon,
-            num_samples=num_samples,
-            seed=seeds[0],
-            batch_size=inference_batch_size,
-        )
-        if m1_cache_path is not None:
-            m1_cache_path.parent.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(
-                m1_cache_path,
-                execution_id=np.array(execution_id),
-                model_revision=np.array(model_revision),
-                instrument=np.array(instrument),
-                positions=needed_positions,
-                mc_paths=mc_paths,
-            )
-
-    all_p_up = np.full(len(windows.labels), np.nan, dtype=np.float64)
-    all_p_dn = np.full(len(windows.labels), np.nan, dtype=np.float64)
-    all_pi = np.full(len(windows.labels), np.nan, dtype=np.float64)
-    for local_i, win_pos in enumerate(needed_positions.tolist()):
-        pts = mc_paths[local_i]
-        sp = float(windows.start_prices[win_pos])
-        rets = pts / sp - 1.0
-        all_p_up[win_pos] = float((rets > movement_threshold).mean())
-        all_p_dn[win_pos] = float((rets < -movement_threshold).mean())
-        all_pi[win_pos] = predictive_interval_score(pts, sp)
-
     m2_cfg = {
         **DEFAULT_M2_CONFIG,
         "learning_rate": float(m2_learning_rate),
@@ -743,14 +1002,85 @@ def run_two_stage_study(
     rc_rows: list[dict[str, Any]] = []
     econ_rows: list[dict[str, Any]] = []
     h_results: dict[str, Any] = {}
-
-    rng_rand = np.random.default_rng(random_control_seed)
     n_rf_fits = 0
     n_m2_fits = 0
+    cache_hits = 0
 
     for seed in seeds:
-        # Collect per-seed test records for statistical tests & economic diagnostics.
+        # R14: Explicit per-seed M1 stream (never silently reuse seeds[0] across sensitivity seeds).
+        expected_cache_meta = {
+            "execution_id": execution_id,
+            "input_digest": str(provenance.get("input_digest", "")),
+            "date_start": str(df.index[0].date()),
+            "date_end": str(df.index[-1].date()),
+            "model_id": model_id,
+            "model_revision": model_revision,
+            "m1_seed": int(seed),
+            "inference_batch_size": int(inference_batch_size),
+            "lookback": int(lookback),
+            "horizon": int(horizon),
+            "movement_threshold": float(movement_threshold),
+            "num_samples": int(num_samples),
+            "windows_sha256": win_sha,
+        }
+        seed_cache_file = (
+            m1_cache_path.with_name(
+                f"{m1_cache_path.stem}_s{seed}{m1_cache_path.suffix}"
+            )
+            if m1_cache_path is not None
+            else None
+        )
+        if seed_cache_file is not None and seed_cache_file.exists():
+            data = np.load(seed_cache_file, allow_pickle=False)
+            validate_m1_cache_metadata(data, expected_cache_meta)
+            cached_pos = data["positions"]
+            cached_paths = data["mc_paths"]
+            pos_map = {int(p): i for i, p in enumerate(cached_pos.tolist())}
+            if not all(int(p) in pos_map for p in needed_positions.tolist()):
+                raise ValueError(
+                    "M1 cache does not cover all required forecast positions"
+                )
+            mc_paths = np.stack(
+                [cached_paths[pos_map[int(p)]] for p in needed_positions]
+            )
+            cache_hits += 1
+        else:
+            if primary_model is None:
+                primary_model = ChronosMCPrimary(source, device=device)
+            mc_paths = primary_model.forecast_mc_paths(
+                windows.windows[needed_positions],
+                windows.start_prices[needed_positions],
+                horizon=horizon,
+                num_samples=num_samples,
+                seed=int(seed),
+                batch_size=int(inference_batch_size),
+            )
+            if seed_cache_file is not None:
+                seed_cache_file.parent.mkdir(parents=True, exist_ok=True)
+                np.savez_compressed(
+                    seed_cache_file,
+                    positions=needed_positions,
+                    mc_paths=mc_paths,
+                    **{
+                        f"meta_{k}": np.array(v) for k, v in expected_cache_meta.items()
+                    },
+                )
+
+        all_p_up = np.full(len(windows.labels), np.nan, dtype=np.float64)
+        all_p_dn = np.full(len(windows.labels), np.nan, dtype=np.float64)
+        all_pi = np.full(len(windows.labels), np.nan, dtype=np.float64)
+        for local_i, win_pos in enumerate(needed_positions.tolist()):
+            pts = mc_paths[local_i]
+            sp = float(windows.start_prices[win_pos])
+            rets = pts / sp - 1.0
+            all_p_up[win_pos] = float((rets > movement_threshold).mean())
+            all_p_dn[win_pos] = float((rets < -movement_threshold).mean())
+            all_pi[win_pos] = predictive_interval_score(pts, sp)
+
+        rng_rand = np.random.default_rng(random_control_seed + int(seed))
         seed_test_records: list[dict[str, Any]] = []
+        fold_majority_map: dict[str, int] = {}
+
         for fold in folds:
             fid = fold["fold_id"]
             f_idx = fold["indices"]
@@ -770,6 +1100,13 @@ def run_two_stage_study(
                 )
                 continue
 
+            # Historical majority class strictly from pre-test labels (R10).
+            pre_labels = windows.labels[
+                np.unique(np.concatenate([m1_val_idx, m2_tr_idx, m2_mv_idx, m2_th_idx]))
+            ]
+            vals, cnts = np.unique(pre_labels, return_counts=True)
+            fold_majority_map[fid] = int(vals[int(np.argmax(cnts))]) if len(vals) else 1
+
             dir_thr = calibrate_direction_thresholds(
                 all_p_up[m1_val_idx], all_p_dn[m1_val_idx], windows.labels[m1_val_idx]
             )
@@ -781,7 +1118,6 @@ def run_two_stage_study(
                 all_p_up[eval_pool], all_p_dn[eval_pool], **dir_thr
             )
 
-            # Build per-method scores & causal acceptance on test_idx.
             method_scores: dict[str, np.ndarray] = {
                 m: np.full(len(test_idx), np.nan, dtype=np.float64)
                 for m in COMPARISON_METHODS
@@ -789,19 +1125,14 @@ def run_two_stage_study(
             method_acc: dict[str, np.ndarray] = {
                 m: np.zeros(len(test_idx), dtype=bool) for m in COMPARISON_METHODS
             }
-            method_thr: dict[str, dict[str, float | None]] = {
-                m: {"up": None, "down": None} for m in COMPARISON_METHODS
-            }
             method_status: dict[str, dict[str, str]] = {
                 m: {"up": "not_applicable", "down": "not_applicable"}
                 for m in COMPARISON_METHODS
             }
 
-            # Method A: M1 Only (accept every directional signal)
             method_acc["A"] = preds[test_idx] != 0
             method_scores["A"] = np.where(preds[test_idx] != 0, 1.0, np.nan)
 
-            # Static scores (B, C, F)
             def _side_scores(arr_up, arr_dn, idxs, _preds=preds):
                 d = _preds[idxs]
                 return np.where(
@@ -826,7 +1157,6 @@ def run_two_stage_study(
                             "insufficient_calibration_samples"
                         )
                         continue
-                    # Normalize finite scores to [0, 1] using calibration min/max strictly for threshold solver compatibility.
                     c_raw = th_sc[cal_m]
                     lo, hi = float(np.min(c_raw)), float(np.max(c_raw))
                     if hi > lo:
@@ -850,18 +1180,15 @@ def run_two_stage_study(
                         if op["feasible"]
                         else "no_feasible_validation_threshold"
                     )
-                    method_thr[method_key][sname] = _finite_or_none(op["threshold"])
                     if op["feasible"] and len(te_m):
                         valid_te = np.isfinite(te_sc[te_m])
-                        ok = apply_reliability_threshold(t_norm, op) & valid_te
-                        method_acc[method_key][te_m] = ok
+                        method_acc[method_key][te_m] = (
+                            apply_reliability_threshold(t_norm, op) & valid_te
+                        )
 
-            # Method E: Uniform random ranking (1 fixed draw for causal mask, analytical expectation for H02)
             rand_scores = rng_rand.random(len(test_idx))
             method_scores["E"] = np.where(preds[test_idx] != 0, rand_scores, np.nan)
-            method_acc["E"] = np.zeros(len(test_idx), dtype=bool)
 
-            # Method D (Random Forest) & G1/G2/G3 (M2 variants)
             for side, sname in ((1, "up"), (-1, "down")):
                 s_tr = m2_tr_idx[preds[m2_tr_idx] == side]
                 s_mv = m2_mv_idx[preds[m2_mv_idx] == side]
@@ -872,13 +1199,12 @@ def run_two_stage_study(
                 y_mv = (preds[s_mv] == windows.labels[s_mv]).astype(np.float32)
                 y_th = preds[s_th] == windows.labels[s_th]
 
-                # D: Random Forest
                 if len(s_tr) < 10 or len(s_th) < 5:
                     method_status["D"][sname] = "insufficient_samples"
                 else:
                     n_rf_fits += 1
                     rf = RandomForestClassifier(
-                        n_estimators=200, min_samples_leaf=10, random_state=seed
+                        n_estimators=200, min_samples_leaf=10, random_state=int(seed)
                     )
                     rf.fit(windows.windows[s_tr], y_tr.astype(np.int8))
                     if len(rf.classes_) == 1:
@@ -901,14 +1227,12 @@ def run_two_stage_study(
                         if op["feasible"]
                         else "no_feasible_validation_threshold"
                     )
-                    method_thr["D"][sname] = _finite_or_none(op["threshold"])
                     if len(s_te):
                         method_scores["D"][s_te_local] = te_p
                         method_acc["D"][s_te_local] = apply_reliability_threshold(
                             te_p, op
                         )
 
-                # G1/G2/G3: M2 CNN-Transformer
                 for m_key, variant in M2_VARIANT_MAP.items():
                     if len(s_tr) < 20 or len(s_mv) < 5 or len(s_th) < 5:
                         method_status[m_key][sname] = "insufficient_samples"
@@ -922,7 +1246,7 @@ def run_two_stage_study(
                         variant=variant,
                         lookback=lookback,
                         model_config=m2_cfg,
-                        seed=seed,
+                        seed=int(seed),
                         device=device,
                     )
                     th_p = _score_m2(model, windows.windows[s_th], device)
@@ -934,7 +1258,6 @@ def run_two_stage_study(
                         if op["feasible"]
                         else "no_feasible_validation_threshold"
                     )
-                    method_thr[m_key][sname] = _finite_or_none(op["threshold"])
                     if len(s_te):
                         te_p = _score_m2(model, windows.windows[s_te], device)
                         method_scores[m_key][s_te_local] = te_p
@@ -953,12 +1276,12 @@ def run_two_stage_study(
                     "n_m2_threshold_val": len(m2_th_idx),
                     "n_test": len(test_idx),
                     "n_m1_directional_test": int((preds[test_idx] != 0).sum()),
+                    "historical_majority_class": fold_majority_map[fid],
                     "tau_up": dir_thr["tau_up"],
                     "tau_down": dir_thr["tau_down"],
                 }
             )
 
-            # Record predictions, outcomes, causal metrics, and ex-post curves.
             te_dates = windows.decision_dates[test_idx]
             te_tgt_dates = windows.target_end_dates[test_idx]
             te_dirs = preds[test_idx]
@@ -967,7 +1290,7 @@ def run_two_stage_study(
 
             for i in range(len(test_idx)):
                 d_str = str(te_dates[i].date())
-                rec = {
+                rec: dict[str, Any] = {
                     "seed": seed,
                     "protocol": protocol,
                     "fold_id": fid,
@@ -976,6 +1299,7 @@ def run_two_stage_study(
                     "target_end_date": str(te_tgt_dates[i].date()),
                     "primary_direction": int(te_dirs[i]),
                     "truth": int(te_truth[i]),
+                    "historical_majority_class": fold_majority_map[fid],
                     "p_up": float(all_p_up[test_idx[i]]),
                     "p_down": float(all_p_dn[test_idx[i]]),
                 }
@@ -1031,7 +1355,6 @@ def run_two_stage_study(
                         "status_down": method_status[m_key]["down"],
                     }
                 )
-                # Ex-post curve per side & merged acceptance-weighted.
                 date_ord = np.arange(len(test_idx))
                 side_curves = {}
                 for side, sname in ((1, "up"), (-1, "down")):
@@ -1078,10 +1401,20 @@ def run_two_stage_study(
                         }
                     )
 
-        # Per-seed Economic Diagnostics (SPY / QQQ only; ^GSPC prediction-only)
-        seed_econ: dict[str, dict[str, Any]] = {}
-        if instrument in {"SPY", "QQQ"} and seed_test_records:
-            rec_df = pd.DataFrame(seed_test_records)
+        periods = (
+            {
+                "research": ("2015-01-01", "2019-12-31"),
+                "historical_oos": ("2020-01-01", "2026-12-31"),
+                "full": ("2015-01-01", "2026-12-31"),
+            }
+            if protocol == "E3"
+            else {protocol.lower(): ("1900-01-01", "2100-01-01")}
+        )
+
+        # R11: Continuous economic simulation sliced by period with carryover.
+        seed_econ_full: dict[str, dict[str, Any]] = {}
+        rec_df = pd.DataFrame(seed_test_records)
+        if instrument in {"SPY", "QQQ"} and not rec_df.empty:
             rec_df["decision_ts"] = pd.to_datetime(rec_df["decision_date"])
             start_dt, end_dt = rec_df["decision_ts"].min(), rec_df["decision_ts"].max()
             sub_ohlc = df.loc[(df.index >= start_dt) & (df.index <= end_dt)]
@@ -1091,107 +1424,72 @@ def run_two_stage_study(
                     if bool(r[f"acc_{m_key}"]):
                         sig.loc[r["decision_ts"]] = int(r["primary_direction"])
                 ev = simulate_fixed_exposure_1x_0x(sub_ohlc, sig, cost_bps=bps)
-                seed_econ[f"{m_key}_{int(bps)}bps"] = ev
-                econ_rows.append(
-                    {
-                        "seed": seed,
-                        "instrument": instrument,
-                        "strategy": f"{m_key}_{int(bps)}bps",
-                        "annualized_twr": ev["annualized_twr"],
-                        "cumulative_twr": ev["cumulative_twr"],
-                        "max_drawdown": ev["max_drawdown"],
-                        "avg_exposure": ev["avg_exposure"],
-                        "turnover": ev["turnover"],
-                        "total_cost": ev["total_cost"],
-                        "trades": ev["trades"],
-                    }
-                )
-            bh = simulate_fixed_exposure_1x_0x(
+                seed_econ_full[f"{m_key}_{int(bps)}bps"] = ev
+            seed_econ_full[f"{instrument}_BH"] = simulate_fixed_exposure_1x_0x(
                 sub_ohlc,
                 pd.Series(0, index=sub_ohlc.index, dtype=np.int8),
                 cost_bps=0.0,
-            )
-            econ_rows.append(
-                {
-                    "seed": seed,
-                    "instrument": instrument,
-                    "strategy": f"{instrument}_BH",
-                    "annualized_twr": bh["annualized_twr"],
-                    "cumulative_twr": bh["cumulative_twr"],
-                    "max_drawdown": bh["max_drawdown"],
-                    "avg_exposure": bh["avg_exposure"],
-                    "turnover": bh["turnover"],
-                    "total_cost": bh["total_cost"],
-                    "trades": bh["trades"],
-                }
             )
             if voo_ohlc is not None:
                 vdf = voo_ohlc.sort_index()
                 vsub = vdf.loc[(vdf.index >= start_dt) & (vdf.index <= end_dt)]
                 if len(vsub) >= 2:
-                    vbh = simulate_fixed_exposure_1x_0x(
+                    seed_econ_full["VOO_BH"] = simulate_fixed_exposure_1x_0x(
                         vsub,
                         pd.Series(0, index=vsub.index, dtype=np.int8),
                         cost_bps=0.0,
                     )
+            for pname, (ps, pe) in periods.items():
+                for strat_name, full_ev in seed_econ_full.items():
+                    sl = _slice_econ_period(full_ev, ps, pe)
                     econ_rows.append(
                         {
                             "seed": seed,
-                            "instrument": "VOO",
-                            "strategy": "VOO_BH",
-                            "annualized_twr": vbh["annualized_twr"],
-                            "cumulative_twr": vbh["cumulative_twr"],
-                            "max_drawdown": vbh["max_drawdown"],
-                            "avg_exposure": vbh["avg_exposure"],
-                            "turnover": vbh["turnover"],
-                            "total_cost": vbh["total_cost"],
-                            "trades": vbh["trades"],
+                            "period": pname,
+                            "instrument": "VOO"
+                            if strat_name == "VOO_BH"
+                            else instrument,
+                            "strategy": strat_name,
+                            "annualized_twr": sl["annualized_twr"],
+                            "cumulative_twr": sl["cumulative_twr"],
+                            "max_drawdown": sl["max_drawdown"],
+                            "avg_exposure": sl["avg_exposure"],
+                            "turnover": sl["turnover"],
+                            "total_cost": sl["total_cost"],
+                            "trades": sl["trades"],
                         }
                     )
 
-        # Statistical Tests H01..H05 (7 primary Bonferroni comparisons)
+        # R05–R10: Statistical tests over FULL common chronological trading-day index.
         alpha_bonf = 0.05 / 7.0
-        rec_df = pd.DataFrame(seed_test_records)
         if not rec_df.empty:
-            periods = (
-                {
-                    "research": ("2015-01-01", "2019-12-31"),
-                    "historical_oos": ("2020-01-01", "2026-12-31"),
-                    "full": ("2015-01-01", "2026-12-31"),
-                }
-                if protocol == "E3"
-                else {protocol.lower(): ("1900-01-01", "2100-01-01")}
-            )
             seed_h: dict[str, Any] = {}
             for pname, (ps, pe) in periods.items():
-                pdf = rec_df[
-                    (rec_df["decision_date"] >= ps) & (rec_df["decision_date"] <= pe)
-                ].copy()
+                pdf = (
+                    rec_df[
+                        (rec_df["decision_date"] >= ps)
+                        & (rec_df["decision_date"] <= pe)
+                    ]
+                    .sort_values("decision_date")
+                    .reset_index(drop=True)
+                )
                 if pdf.empty:
                     continue
-                dir_pdf = pdf[pdf["primary_direction"] != 0].copy()
-                fids = dir_pdf["fold_id"].to_numpy()
-                m1_corr = (
-                    (dir_pdf["primary_direction"] == dir_pdf["truth"])
-                    .astype(np.float64)
-                    .to_numpy()
+                common_fids = pdf["fold_id"].to_numpy()
+                is_dir = (pdf["primary_direction"] != 0).to_numpy(dtype=bool)
+                is_corr = (pdf["primary_direction"] == pdf["truth"]).to_numpy(
+                    dtype=bool
                 )
-                always_up = (dir_pdf["truth"] == 1).astype(np.float64).to_numpy()
-                p_out: dict[str, Any] = {
-                    "H01": paired_within_fold_block_bootstrap(
-                        m1_corr - always_up,
-                        fids,
-                        block_length=7,
-                        n_resamples=bootstrap_resamples,
-                        seed=bootstrap_seed,
-                        alpha=alpha_bonf,
-                    ),
-                }
+                always_up = (pdf["truth"] == 1).to_numpy(dtype=bool)
+                maj_ok = (pdf["historical_majority_class"] == pdf["truth"]).to_numpy(
+                    dtype=bool
+                )
 
-                # Helper: ex-post 20% accepted correctness array aligned per fold/side.
-                def _expost20_mask(method_key: str, _df=dir_pdf) -> np.ndarray:
-                    mask = np.zeros(len(_df), dtype=bool)
-                    for (_fid, _side), grp in _df.groupby(
+                # Build ex-post Risk@20% masks aligned to FULL common trading-day index.
+                def _expost20_full_mask(method_key: str, _pdf=pdf) -> np.ndarray:
+                    mask = np.zeros(len(_pdf), dtype=bool)
+                    dir_sub = _pdf[_pdf["primary_direction"] != 0]
+                    for (_fid, _side), grp in dir_sub.groupby(
                         ["fold_id", "primary_direction"]
                     ):
                         sc = grp[f"score_{method_key}"].to_numpy(dtype=np.float64)
@@ -1201,72 +1499,115 @@ def run_two_stage_study(
                             ord_idx = valid[
                                 np.lexsort((np.arange(len(valid)), -sc[valid]))
                             ][:k]
-                            pos = grp.index[ord_idx]
-                            mask[_df.index.get_indexer(pos)] = True
+                            mask[grp.index[ord_idx].to_numpy()] = True
                     return mask
 
-                g3_mask = _expost20_mask("G3")
-                # H02: G3 vs expected random (E) at same 20% accepted count
-                e_exp = np.full(
-                    len(dir_pdf), float(m1_corr.mean()) if len(m1_corr) else np.nan
-                )
-                p_out["H02"] = paired_within_fold_block_bootstrap(
-                    (m1_corr - e_exp)[g3_mask],
-                    fids[g3_mask],
-                    block_length=7,
-                    n_resamples=bootstrap_resamples,
-                    seed=bootstrap_seed + 1,
-                    alpha=alpha_bonf,
-                )
-                for h_name, ctrl in (
-                    ("H03", "B"),
-                    ("H04_vs_C", "C"),
-                    ("H04_vs_D", "D"),
-                    ("H04_vs_F", "F"),
+                g3_mask = _expost20_full_mask("G3")
+                b_mask = _expost20_full_mask("B")
+                c_mask = _expost20_full_mask("C")
+                d_mask = _expost20_full_mask("D")
+                f_mask = _expost20_full_mask("F")
+
+                # R08: Per-fold, per-direction 1,000-draw matched random baseline E.
+                expected_e = np.full(len(pdf), np.nan, dtype=np.float64)
+                e_diag: dict[str, Any] = {}
+                dir_sub = pdf[pdf["primary_direction"] != 0]
+                for (fid_v, side_v), grp in dir_sub.groupby(
+                    ["fold_id", "primary_direction"]
                 ):
-                    c_mask = _expost20_mask(ctrl)
-                    both_dates = g3_mask | c_mask
-                    p_out[h_name] = paired_within_fold_block_bootstrap(
-                        np.where(g3_mask, m1_corr, 0.0)[both_dates]
-                        - np.where(c_mask, m1_corr, 0.0)[both_dates],
-                        fids[both_dates],
-                        block_length=7,
-                        n_resamples=bootstrap_resamples,
-                        seed=bootstrap_seed + hash(h_name) % 1000,
-                        alpha=alpha_bonf,
+                    g_idx = grp.index.to_numpy()
+                    k_g3 = int(g3_mask[g_idx].sum())
+                    rb = matched_random_baseline_expected(
+                        is_corr[g_idx],
+                        k_g3,
+                        n_draws=random_control_draws,
+                        seed=random_control_seed + int(seed) + int(side_v == 1),
                     )
-                    p_out[h_name]["n_accepted_g3"] = int(g3_mask.sum())
-                    p_out[h_name][f"n_accepted_{ctrl}"] = int(c_mask.sum())
-                # H05: causal G3 vs A daily return diff (10 bps)
-                if "G3_10bps" in seed_econ and "A_10bps" in seed_econ:
-                    g3_ret = pd.Series(
-                        seed_econ["G3_10bps"]["daily_returns"],
-                        index=seed_econ["G3_10bps"]["dates"],
-                    )
-                    a_ret = pd.Series(
-                        seed_econ["A_10bps"]["daily_returns"],
-                        index=seed_econ["A_10bps"]["dates"],
-                    )
-                    pr_diff = (g3_ret - a_ret).loc[
-                        (g3_ret.index >= ps) & (g3_ret.index <= pe)
-                    ]
-                    p_out["H05"] = paired_within_fold_block_bootstrap(
-                        pr_diff.to_numpy(dtype=np.float64) * 252.0,
-                        pr_diff.index.year.astype(str).to_numpy(),
-                        block_length=7,
-                        n_resamples=bootstrap_resamples,
-                        seed=bootstrap_seed + 5,
-                        alpha=alpha_bonf,
-                    )
-                else:
-                    p_out["H05"] = {
-                        "status": "not_applicable",
-                        "reason": "prediction_only_instrument",
+                    e_diag[f"{fid_v}:{side_v}"] = rb
+                    if rb["analytical_expected_rate"] is not None:
+                        expected_e[g_idx] = rb["analytical_expected_rate"]
+
+                # R10: Actually execute L=7 (primary) AND L=14/21/30 sensitivities!
+                suites: dict[int, dict[str, Any]] = {}
+                for block_len in BLOCK_LENGTHS:
+                    out_b: dict[str, Any] = {
+                        "H01": paired_selective_risk_improvement_bootstrap(
+                            is_corr,
+                            is_dir,
+                            np.ones(len(pdf), dtype=bool) & is_dir,
+                            common_fids,
+                            block_length=block_len,
+                            n_resamples=bootstrap_resamples,
+                            seed=bootstrap_seed + HYPOTHESIS_SEED_OFFSETS["H01"],
+                            alpha=alpha_bonf,
+                            expected_rate_b=always_up.astype(np.float64),
+                        ),
+                        "H02": paired_selective_risk_improvement_bootstrap(
+                            is_corr,
+                            g3_mask,
+                            g3_mask,
+                            common_fids,
+                            block_length=block_len,
+                            n_resamples=bootstrap_resamples,
+                            seed=bootstrap_seed + HYPOTHESIS_SEED_OFFSETS["H02"],
+                            alpha=alpha_bonf,
+                            expected_rate_b=expected_e,
+                        ),
                     }
+                    out_b["H01"]["historical_majority_class_accuracy"] = (
+                        float(maj_ok[is_dir].mean()) if is_dir.any() else None
+                    )
+                    out_b["H02"]["random_baseline_by_fold_side"] = e_diag
+                    for h_name, ctrl_mask in (
+                        ("H03", b_mask),
+                        ("H04_vs_C", c_mask),
+                        ("H04_vs_D", d_mask),
+                        ("H04_vs_F", f_mask),
+                    ):
+                        out_b[h_name] = paired_selective_risk_improvement_bootstrap(
+                            is_corr,
+                            g3_mask,
+                            ctrl_mask,
+                            common_fids,
+                            block_length=block_len,
+                            n_resamples=bootstrap_resamples,
+                            seed=bootstrap_seed + HYPOTHESIS_SEED_OFFSETS[h_name],
+                            alpha=alpha_bonf,
+                        )
+                    if "G3_10bps" in seed_econ_full and "A_10bps" in seed_econ_full:
+                        sl_g = _slice_econ_period(seed_econ_full["G3_10bps"], ps, pe)
+                        sl_a = _slice_econ_period(seed_econ_full["A_10bps"], ps, pe)
+                        if len(sl_g["daily_returns"]) > 0 and len(
+                            sl_g["daily_returns"]
+                        ) == len(sl_a["daily_returns"]):
+                            out_b["H05"] = paired_annualized_twr_diff_bootstrap(
+                                sl_g["daily_returns"],
+                                sl_a["daily_returns"],
+                                sl_g["dates"].year.astype(str).to_numpy(),
+                                years=sl_g["years"],
+                                block_length=block_len,
+                                n_resamples=bootstrap_resamples,
+                                seed=bootstrap_seed + HYPOTHESIS_SEED_OFFSETS["H05"],
+                                alpha=alpha_bonf,
+                            )
+                        else:
+                            out_b["H05"] = {
+                                "status": "inconclusive",
+                                "reason": "empty_period",
+                            }
+                    else:
+                        out_b["H05"] = {
+                            "status": "not_applicable",
+                            "reason": "prediction_only_instrument",
+                        }
+                    suites[block_len] = out_b
+                p_out = suites[7]
+                p_out["block_length_sensitivity"] = {
+                    f"L_{bl}": suites[bl] for bl in BLOCK_LENGTHS if bl != 7
+                }
                 seed_h[pname] = p_out
             h_results[f"seed_{seed}"] = seed_h
 
-    # Write canonical outputs with deterministic ordering.
     pd.DataFrame(pred_rows).to_csv(out / "predictions.csv", index=False)
     pd.DataFrame(outcome_rows).to_csv(out / "outcomes.csv", index=False)
     pd.DataFrame(rc_rows).to_csv(out / "risk_coverage_metrics.csv", index=False)
@@ -1295,6 +1636,7 @@ def run_two_stage_study(
             "horizon": horizon,
             "movement_threshold": movement_threshold,
             "num_samples": num_samples,
+            "inference_batch_size": int(inference_batch_size),
             "predictive_interval_formula": "-(q0.9 - q0.1) / decision_close (R01 approved 80% interval)",
             "risk_cap": risk_cap,
             "minimum_coverage": minimum_coverage,
@@ -1302,7 +1644,8 @@ def run_two_stage_study(
             "m2_config": m2_cfg,
             "bootstrap_resamples": bootstrap_resamples,
             "bootstrap_seed": bootstrap_seed,
-            "block_lengths": [7, 14, 21, 30],
+            "hypothesis_seed_offsets": HYPOTHESIS_SEED_OFFSETS,
+            "block_lengths": list(BLOCK_LENGTHS),
             "bonferroni_tests": 7,
         },
         "execution_metadata": {
@@ -1311,8 +1654,10 @@ def run_two_stage_study(
             "chronos_forecasting": _dist_version("chronos-forecasting"),
             "scikit_learn": _dist_version("scikit-learn"),
             "device": device,
-            "m1_cache_hit": cache_hit,
+            "inference_batch_size": int(inference_batch_size),
+            "m1_cache_hits": cache_hits,
             "m1_unique_windows": len(needed_positions),
+            "windows_sha256": win_sha,
             "n_rf_fits": n_rf_fits,
             "n_m2_fits": n_m2_fits,
         },
@@ -1320,6 +1665,7 @@ def run_two_stage_study(
             "Uses public pretrained amazon/chronos-t5-tiny, NOT the paper's fine-tuned T5-Large checkpoint.",
             "Snapshot point-in-time availability and model pretraining contamination are unverified.",
             "Historical OOS is not prospective out-of-sample validation.",
+            "Yahoo Close/Open are split-adjusted; Cash dividends are credited on ex-date without double-counting splits.",
         ],
     }
     (out / "run.json").write_text(_canonical_json(run_record), encoding="utf-8")

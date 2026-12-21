@@ -241,6 +241,8 @@ STUDY_REGISTRY: dict[str, StudySpec] = {
                 "seeds",
                 "m2_learning_rate",
                 "m2_weight_decay",
+                "inference_batch_size",
+                "execution_id",
                 "bootstrap_resamples",
             }
         ),

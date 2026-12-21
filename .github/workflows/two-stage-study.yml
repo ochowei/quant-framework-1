@@ -38,6 +38,22 @@ on:
         description: "Comma-separated random seeds"
         type: string
         default: "17"
+      inference_batch_size:
+        description: "Chronos inference batch size (D16 frozen default 64)"
+        type: string
+        default: "64"
+      m2_learning_rate:
+        description: "M2 AdamW learning rate"
+        type: string
+        default: "0.0003"
+      m2_weight_decay:
+        description: "M2 AdamW weight decay"
+        type: string
+        default: "0.01"
+      execution_id:
+        description: "Explicit isolated execution ID (optional)"
+        type: string
+        default: ""
       bootstrap_resamples:
         description: "Paired circular moving-block bootstrap resamples"
         type: string

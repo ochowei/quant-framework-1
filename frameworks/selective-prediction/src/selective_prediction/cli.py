@@ -482,6 +482,7 @@ def main():
                 m2_patience=int(analysis.get("m2_patience", 8)),
                 bootstrap_resamples=int(analysis.get("bootstrap_resamples", 5000)),
                 random_control_draws=int(analysis.get("random_control_draws", 1000)),
+                inference_batch_size=int(analysis.get("inference_batch_size", 64)),
                 device=args.device,
                 m1_cache_path=m1_cache,
             )
