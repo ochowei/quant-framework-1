@@ -1037,6 +1037,7 @@ def test_workflow_topology_permissions_and_three_state_compatibility():
         "gradual-sma-study.yml",
         "confidence-pilot-study.yml",
         "shmm-study.yml",
+        "vard-study.yml",
     }
     actual_files = {p.name for p in workflows_dir.glob("*.yml")}
     assert actual_files == expected_files
@@ -1073,6 +1074,7 @@ def test_workflow_topology_permissions_and_three_state_compatibility():
         "gradual-sma-study.yml",
         "confidence-pilot-study.yml",
         "shmm-study.yml",
+        "vard-study.yml",
     )
     for fname in study_callers:
         wf = _load_workflow_yaml(fname)
@@ -1596,6 +1598,7 @@ def test_artifact_upload_policy_and_formal_result_isolation():
         "gradual-sma-study.yml",
         "confidence-pilot-study.yml",
         "shmm-study.yml",
+        "vard-study.yml",
     ):
         wf = _load_workflow_yaml(fname)
         assert wf["permissions"] == {"contents": "read"}
@@ -1737,5 +1740,76 @@ def test_shmm_study_workflow_registration_and_dry_run():
                 "publish_results_confirmed": False,
             },
             execution_id="shmm-denied-1",
+            repo_root=ROOT,
+        )
+
+
+@pytest.mark.requirement("REW-001", "REW-002", "REW-003", "REW-004", "REW-005")
+def test_vard_study_workflow_registration_and_dry_run():
+    mod = _require_workflow_tool()
+    assert "vard_study" in mod.STUDY_REGISTRY
+    spec = mod.STUDY_REGISTRY["vard_study"]
+    assert spec.script_module == "scripts.vard_study"
+    assert spec.asset == "vard_study"
+    assert spec.artifact_prefix == "vard-study"
+    assert spec.uses_voo is False
+
+    wf = _load_workflow_yaml("vard-study.yml")
+    assert wf["name"] == "Research 04 — Selective Prediction VARD Study"
+    assert wf["on"]["workflow_dispatch"]["inputs"]["mode"]["default"] == "dry_run"
+    assert (
+        wf["on"]["workflow_dispatch"]["inputs"]["data_rights_confirmed"]["default"]
+        == "false"
+    )
+    assert (
+        wf["on"]["workflow_dispatch"]["inputs"]["publish_results_confirmed"]["default"]
+        == "false"
+    )
+
+    req = mod.validate_request(
+        {
+            "study_id": "vard_study",
+            "profile": "spy",
+            "mode": "dry_run",
+            "data_rights_confirmed": False,
+            "publish_results_confirmed": False,
+            "seed": 42,
+            "workers": 4,
+            "study_mode": "spy_bridge",
+        },
+        execution_id="vard-dry-1",
+        repo_root=ROOT,
+    )
+    cmd, _ = mod.build_script_command(req, repo_root=ROOT)
+    assert "scripts.vard_study" in cmd
+    assert "--output" in cmd
+    assert "--dry-run" in cmd
+    assert "--study-mode" in cmd
+    assert "spy_bridge" in cmd
+    assert "--workers" in cmd
+    assert "4" in cmd
+
+    with pytest.raises(mod.WorkflowValidationError):
+        mod.validate_request(
+            {
+                "study_id": "vard_study",
+                "profile": "spy",
+                "mode": "dry_run",
+                "workers": 99,
+            },
+            execution_id="vard-bad-workers",
+            repo_root=ROOT,
+        )
+
+    with pytest.raises(mod.WorkflowValidationError):
+        mod.validate_request(
+            {
+                "study_id": "vard_study",
+                "profile": "spy",
+                "mode": "exploratory_union",
+                "data_rights_confirmed": False,
+                "publish_results_confirmed": False,
+            },
+            execution_id="vard-denied-1",
             repo_root=ROOT,
         )

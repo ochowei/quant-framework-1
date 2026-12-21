@@ -1,0 +1,56 @@
+name: Research 04 — Selective Prediction VARD Study
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode (dry_run by default; exploratory_union requires rights confirmations)"
+        type: choice
+        options:
+          - dry_run
+          - exploratory_union
+        default: dry_run
+      data_rights_confirmed:
+        description: "I have verified rights to execute using the selected data"
+        type: boolean
+        default: false
+      publish_results_confirmed:
+        description: "I have verified rights to share results and logs on this public repository"
+        type: boolean
+        default: false
+      study_mode:
+        description: "Frozen B3D-F1 study mode"
+        type: choice
+        options:
+          - spy_bridge
+          - gspc_long_history
+        default: spy_bridge
+      seed:
+        description: "CatBoost random seed"
+        type: string
+        default: "42"
+      bootstrap_resamples:
+        description: "Circular moving-block bootstrap resamples"
+        type: string
+        default: "10000"
+      workers:
+        description: "Parallel monthly fit worker count (1..16)"
+        type: string
+        default: "4"
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    uses: ./.github/workflows/reusable-research-study.yml
+    with:
+      study_id: vard_study
+      profile: spy
+      mode: ${{ inputs.mode }}
+      data_rights_confirmed: ${{ inputs.data_rights_confirmed }}
+      publish_results_confirmed: ${{ inputs.publish_results_confirmed }}
+      study_params_json: ${{ toJSON(inputs) }}
+      retention_days: 30
+      artifact_prefix: vard-study
+      timeout_minutes: 360

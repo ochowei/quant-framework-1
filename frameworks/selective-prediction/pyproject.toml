@@ -102,4 +102,7 @@ markers = [
   "SP-066: confidence pilot study runner and CLI execution",
   "SP-067: sHMM shared-fit multi-coverage evaluation, H04/H05 and bootstrap",
   "SP-068: sHMM study runner and CLI execution",
+  "SP-069: VARD shared stream and selection",
+  "SP-070: VARD matched inference and diagnostics",
+  "SP-071: VARD reproducible study execution",
 ]

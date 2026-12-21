@@ -101,3 +101,16 @@ shmm_study.py:
     locator: https://proceedings.neurips.cc/paper/2011/file/dd458505749b2941217ddd59394240e8-Paper.pdf
     type: paper
     relation: method-reference
+vard_study.py:
+  - title: Yahoo Finance SPY historical data
+    locator: https://finance.yahoo.com/quote/SPY/history/
+    type: documentation
+    relation: data-source-documentation
+  - title: Yahoo Finance S&P 500 (^GSPC) historical data
+    locator: https://finance.yahoo.com/quote/%5EGSPC/history/
+    type: documentation
+    relation: data-source-documentation
+  - title: Selective Index Timing via Probabilistic Gradient Boosting - Evidence from KOSPI 200
+    locator: https://doi.org/10.2139/ssrn.6836098
+    type: paper
+    relation: method-reference
