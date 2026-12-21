@@ -250,6 +250,55 @@ def _sample_effects(records: pd.DataFrame, indices: np.ndarray) -> list[float]:
     return output
 
 
+def _prepare_effect_arrays(records: pd.DataFrame) -> tuple[np.ndarray, ...]:
+    """Precompute complete-month arrays, retaining year identity across resamples."""
+    prediction = pd.to_numeric(records["prediction"], errors="coerce").to_numpy(float)
+    actual = pd.to_numeric(records["actual"], errors="coerce").to_numpy(float)
+    valid = np.isfinite(prediction) & np.isfinite(actual)
+    columns = [f"accepted_{variant}" for variant in "ABCD"]
+    if records.loc[valid, columns].isna().any(axis=None):
+        raise ValueError("missing selection status for mature prediction")
+    selected = [
+        records[column].fillna(False).to_numpy(dtype=bool) for column in columns
+    ]
+    a, b, c, d = selected
+    if ((b & ~a) | (c & ~a) | (d & ~(b & c)))[valid].any():
+        raise ValueError("VARD selection sets are inconsistent")
+    years = pd.PeriodIndex(records["target_month"], freq="M").year
+    year_codes, _ = pd.factorize(years, sort=True)
+    return (prediction, actual, valid, year_codes, *selected)
+
+
+def _sample_effects_fast(
+    arrays: tuple[np.ndarray, ...], indices: np.ndarray
+) -> list[float]:
+    prediction, actual, valid, years, *selected = (item[indices] for item in arrays)
+    if not valid.any():
+        return [np.nan] * 6
+    prediction, actual, years = prediction[valid], actual[valid], years[valid]
+    a, b, c, d = (item[valid] for item in selected)
+    error = actual >= 0
+    h01 = float(np.mean((prediction < 0) == (actual < 0)) - np.mean(actual >= 0))
+    result = [h01]
+    for pool, chosen in ((a, b), (a, c), (a, d), (b, d), (c, d)):
+        accepted = int(chosen.sum())
+        if not accepted:
+            result.append(np.nan)
+            continue
+        n_pool = np.bincount(years, weights=pool.astype(float))
+        pool_errors = np.bincount(years, weights=(pool & error).astype(float))
+        n_selected = np.bincount(years, weights=chosen.astype(float))
+        occupied = n_selected > 0
+        if (n_pool[occupied] == 0).any():
+            raise ValueError("accepted count has empty pool")
+        expected = (
+            np.sum(n_selected[occupied] * pool_errors[occupied] / n_pool[occupied])
+            / accepted
+        )
+        result.append(float(expected - np.mean(error[chosen])))
+    return result
+
+
 def evaluate_vard_hypotheses(
     records: pd.DataFrame,
     *,
@@ -276,7 +325,8 @@ def evaluate_vard_hypotheses(
     if not periods.equals(pd.period_range(periods[0], periods[-1], freq="M")):
         raise ValueError("missing months must remain explicit records")
     n = len(records)
-    point = _sample_effects(records, np.arange(n))
+    arrays = _prepare_effect_arrays(records)
+    point = _sample_effects_fast(arrays, np.arange(n))
     observed = records.loc[records["prediction"].notna() & records["actual"].notna()]
     bootstrap = {length: np.full((resamples, 6), np.nan) for length in block_lengths}
     rng = np.random.default_rng(seed)
@@ -285,7 +335,7 @@ def evaluate_vard_hypotheses(
         for k in range(resamples):
             starts = rng.integers(0, n, size=blocks)
             idx = ((starts[:, None] + np.arange(length)) % n).ravel()[:n]
-            bootstrap[length][k] = _sample_effects(records, idx)
+            bootstrap[length][k] = _sample_effects_fast(arrays, idx)
     primary = block_lengths[0]
     labels = ("H01", "H02", "H03", "H04", "H05_B", "H05_C")
     output = {}
