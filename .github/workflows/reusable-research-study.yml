@@ -12,7 +12,7 @@ on:
         type: string
         required: true
       mode:
-        description: "Execution mode: dry_run, exploratory_union, explicit_calendar, or approved formal_research"
+        description: "Execution mode: dry_run, exploration (legacy calendar aliases supported), or approved formal_research"
         type: string
         required: false
         default: dry_run
@@ -168,7 +168,7 @@ jobs:
           set -euo pipefail
           case "$REW_MODE" in
             dry_run) ;;
-            exploratory_union|explicit_calendar|formal_research)
+            exploration|exploratory_union|explicit_calendar|formal_research)
               if [[ "$REW_DATA_RIGHTS_CONFIRMED" != true || "$REW_PUBLISH_RESULTS_CONFIRMED" != true ]]; then
                 echo "::error::Verify both data-use and public-output rights before execution."
                 exit 1

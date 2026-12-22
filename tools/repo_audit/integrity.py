@@ -266,6 +266,127 @@ class Integrity:
             seen.add(target)
             self.historical_snapshot(data.get("git_commit"), item, path)
 
+        self.result_v2(path, data)
+
+    def result_v2(self, path, data):
+        version = data.get("schema_version")
+        if version is None or version == 1:
+            return
+        if type(version) is not int or version != 2:
+            self.error(path, "unsupported formal Result schema_version")
+            return
+
+        if data.get("sha256_scope") != "result_record_canonical_json_v1":
+            self.error(path, "invalid result_record sha256_scope")
+        result_record = data.get("result_record")
+        if not isinstance(result_record, dict) or not result_record:
+            self.error(path, "result_record must be a nonempty mapping")
+        else:
+            if (
+                not isinstance(result_record.get("summary"), dict)
+                or not result_record["summary"]
+            ):
+                self.error(path, "result_record.summary must be a nonempty mapping")
+            hypotheses = result_record.get("hypothesis_results")
+            if (
+                not isinstance(hypotheses, list)
+                or not hypotheses
+                or any(
+                    not isinstance(item, dict)
+                    or not nonempty(item.get("id"))
+                    or not nonempty(item.get("status"))
+                    for item in hypotheses
+                )
+            ):
+                self.error(
+                    path,
+                    "result_record.hypothesis_results must record IDs and statuses",
+                )
+            candidates = result_record.get("candidate_records")
+            if not isinstance(candidates, list) or not candidates:
+                self.error(path, "result_record.candidate_records must be nonempty")
+            else:
+                for item in candidates:
+                    if (
+                        not isinstance(item, dict)
+                        or not nonempty(item.get("candidate_id"))
+                        or not isinstance(item.get("configuration"), dict)
+                        or item.get("status")
+                        not in {"completed", "failed", "uncompleted", "not_run"}
+                    ):
+                        self.error(path, "invalid result_record candidate/status entry")
+            if (
+                not isinstance(result_record.get("execution_conditions"), dict)
+                or not result_record["execution_conditions"]
+            ):
+                self.error(
+                    path,
+                    "result_record.execution_conditions must be a nonempty mapping",
+                )
+            if (
+                not isinstance(result_record.get("independent_reproduction"), dict)
+                or not result_record["independent_reproduction"]
+            ):
+                self.error(
+                    path,
+                    "result_record.independent_reproduction must be a nonempty mapping",
+                )
+            try:
+                canonical = json.dumps(
+                    result_record,
+                    sort_keys=True,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+            except (TypeError, ValueError):
+                self.error(path, "result_record is not canonical JSON data")
+            else:
+                if (
+                    hashlib.sha256(canonical).hexdigest()
+                    != str(data.get("sha256")).lower()
+                ):
+                    self.error(path, "result_record canonical sha256 mismatch")
+
+        execution = data.get("execution_evidence")
+        if not isinstance(execution, dict):
+            self.error(path, "execution_evidence must be a mapping")
+            return
+        if not matches(HASH, execution.get("manifest_sha256")):
+            self.error(path, "execution_evidence.manifest_sha256 must be a SHA-256")
+        members = execution.get("output_files")
+        if not isinstance(members, list) or not members:
+            self.error(path, "execution_evidence.output_files must be nonempty")
+            return
+        seen = set()
+        for item in members:
+            if not isinstance(item, dict) or not safe_path(item.get("path")):
+                self.error(path, "invalid execution output member path")
+                continue
+            member_path = item["path"]
+            if member_path in seen:
+                self.error(path, "duplicate execution output member path")
+            seen.add(member_path)
+            if not matches(HASH, item.get("sha256")):
+                self.error(path, "invalid execution output member SHA-256")
+            if item.get("integrity_verified") is not True:
+                self.error(path, "execution output member integrity was not verified")
+            disposition = item.get("disposition")
+            retrievable = item.get("retrievable")
+            if disposition == "discarded_after_required_gates":
+                if retrievable is not False:
+                    self.error(path, "discarded output cannot be retrievable")
+            elif disposition == "retained":
+                if (
+                    retrievable is not True
+                    or item.get("retrieval_verified") is not True
+                ):
+                    self.error(
+                        path, "retained output requires verified authorized retrieval"
+                    )
+            else:
+                self.error(path, "invalid execution output disposition")
+
     def static(self):
         executions = set()
         for rel in sorted(self.audit.paths):
