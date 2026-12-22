@@ -2113,9 +2113,13 @@ def write_workflow_manifest(
     fw_lock = repo_root / "frameworks" / "selective-prediction" / "uv.lock"
 
     channel = _execution_channel(env_map)
-    if req.mode == "formal_research" and channel not in req.spec.formal_execution_channels:
+    if (
+            req.mode == "formal_research"
+            and channel not in req.spec.formal_execution_channels
+        ):
         raise WorkflowValidationError(
-            f"Study {req.study_id!r} does not authorize formal execution through {channel!r}"
+            f"Study {req.study_id!r} does not authorize formal execution "
+            f"through {channel!r}"
         )
     run_id = env_map.get("GITHUB_RUN_ID") if channel == "github_actions" else None
     run_attempt = (
@@ -2878,7 +2882,7 @@ def render_study_summary(
     manifest: Mapping[str, Any] | None = None,
     repo_commit: str | None = None,
 ) -> str:
-    """Render Markdown GitHub Actions summary strictly from verified study outputs."""
+    """Render Markdown execution summary strictly from verified study outputs."""
     commit = repo_commit or (manifest.get("repository_commit") if manifest else None)
     if req.study_id == "three_state_regime":
         summary = _render_three_state_summary(req, output_dir, verification, commit)
@@ -3218,7 +3222,7 @@ def execute_workflow_request(
         )
         if step_summary_path is not None:
             _append_text(step_summary_path, failure_summary)
-        elif not env_map.get("GITHUB_ACTIONS", "").lower() == "true":
+        elif env_map.get("GITHUB_ACTIONS", "").lower() != "true":
             print(failure_summary, file=sys.stderr)
         raise
 
