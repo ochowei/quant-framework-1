@@ -456,6 +456,54 @@ def result_record(base, execution="run-1"):
     }
 
 
+def version_2_result_record(base, execution="run-v2"):
+    record = result_record(base, execution)
+    record["schema_version"] = 2
+    record["sha256_scope"] = "result_record_canonical_json_v1"
+    record["result_record"] = {
+        "summary": {"conclusion": "synthetic fixture; no empirical claim"},
+        "hypothesis_results": [{"id": "H01", "status": "inconclusive"}],
+        "candidate_records": [
+            {
+                "candidate_id": "candidate-1",
+                "configuration": {"seed": 17},
+                "status": "completed",
+            },
+            {
+                "candidate_id": "candidate-2",
+                "configuration": {"seed": 18},
+                "status": "failed",
+            },
+        ],
+        "execution_conditions": {"environment": "synthetic", "seed": 17},
+        "independent_reproduction": {
+            "status": "passed",
+            "paired_execution_ids": ["run-a", "run-b"],
+        },
+    }
+    record["sha256"] = hashlib.sha256(
+        json.dumps(
+            record["result_record"],
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    record["execution_evidence"] = {
+        "manifest_sha256": "c" * 64,
+        "output_files": [
+            {
+                "path": "result.json",
+                "sha256": "d" * 64,
+                "integrity_verified": True,
+                "disposition": "discarded_after_required_gates",
+                "retrievable": False,
+            }
+        ],
+    }
+    return record
+
+
 @pytest.mark.requirement("RESULT-006", "RESULT-007")
 def test_result_history_and_rename(history):
     repo, base, _ = history
@@ -503,6 +551,39 @@ def test_result_empty_datasets_and_duplicate_id(history):
     dump(repo, "outputs/index/duplicate.yaml", record)
     stage_tree(repo)
     assert any("duplicate execution_id" in e for e in Audit(repo).run(base))
+
+
+@pytest.mark.requirement("RESULT-009", "RESULT-010")
+def test_version_2_result_record_validates_canonical_hash_and_disposition(history):
+    repo, base, _ = history
+    record = version_2_result_record(base)
+    dump(repo, "outputs/index/run-v2.yaml", record)
+    stage_tree(repo)
+    assert Audit(repo).run(base) == []
+
+
+@pytest.mark.requirement("RESULT-009")
+def test_version_2_result_record_rejects_mismatched_canonical_hash(history):
+    repo, base, _ = history
+    record = version_2_result_record(base)
+    record["sha256"] = "0" * 64
+    dump(repo, "outputs/index/run-v2.yaml", record)
+    stage_tree(repo)
+    assert any(
+        "result_record canonical sha256 mismatch" in e for e in Audit(repo).run(base)
+    )
+
+
+@pytest.mark.requirement("RESULT-010")
+def test_version_2_result_record_rejects_discarded_output_as_retrievable(history):
+    repo, base, _ = history
+    record = version_2_result_record(base)
+    record["execution_evidence"]["output_files"][0]["retrievable"] = True
+    dump(repo, "outputs/index/run-v2.yaml", record)
+    stage_tree(repo)
+    assert any(
+        "discarded output cannot be retrievable" in e for e in Audit(repo).run(base)
+    )
 
 
 @pytest.mark.requirement("RESULT-007")
@@ -1733,6 +1814,26 @@ def test_bdd_reject_referenced_removal():
     pass
 
 
+@scenario(HISTORY_FEATURE, "Accept a compact Result record with its canonical hash")
+def test_bdd_accept_v2_result():
+    pass
+
+
+@scenario(HISTORY_FEATURE, "Reject a compact Result record with a mismatched hash")
+def test_bdd_reject_v2_result_hash():
+    pass
+
+
+@scenario(HISTORY_FEATURE, "Record verified outputs as discarded and unavailable")
+def test_bdd_record_discarded_outputs():
+    pass
+
+
+@scenario(HISTORY_FEATURE, "Reject a discarded output marked retrievable")
+def test_bdd_reject_retrievable_discarded_output():
+    pass
+
+
 @given("a recorded formal result", target_fixture="recorded_result")
 def recorded_result(history):
     repo, base, snapshot = history
@@ -1740,6 +1841,84 @@ def recorded_result(history):
     dump(repo, path, result_record(base))
     recorded = commit_tree(repo)
     return repo, base, recorded, path, snapshot, (repo / path).read_bytes()
+
+
+@given(
+    "a valid version 2 formal Result record with synthetic research conclusions",
+    target_fixture="version_2_result",
+)
+def given_version_2_result(history):
+    repo, base, _ = history
+    path = "outputs/index/run-v2.yaml"
+    record = version_2_result_record(base)
+    dump(repo, path, record)
+    stage_tree(repo)
+    return {"repo": repo, "base": base, "path": path, "record": record}
+
+
+@when("the formal Result index is audited", target_fixture="version_2_errors")
+def audit_version_2_result(version_2_result):
+    return Audit(version_2_result["repo"]).run(version_2_result["base"])
+
+
+@then("the record passes its canonical saved-result hash check")
+def accept_version_2_result(version_2_result, version_2_errors):
+    assert version_2_errors == []
+    record = version_2_result["record"]
+    expected = hashlib.sha256(
+        json.dumps(
+            record["result_record"],
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    assert record["sha256"] == expected
+
+
+@when("its canonical saved-result hash is changed")
+def change_version_2_result_hash(version_2_result):
+    record = version_2_result["record"]
+    record["sha256"] = "0" * 64
+    dump(version_2_result["repo"], version_2_result["path"], record)
+    stage_tree(version_2_result["repo"])
+
+
+@then("the formal Result index fails validation")
+def reject_version_2_result(version_2_result):
+    errors = Audit(version_2_result["repo"]).run(version_2_result["base"])
+    assert any("result_record canonical sha256 mismatch" in error for error in errors)
+
+
+@when("every source output is recorded as discarded after required gates")
+def mark_version_2_outputs_discarded(version_2_result):
+    members = version_2_result["record"]["execution_evidence"]["output_files"]
+    for item in members:
+        item.update(
+            integrity_verified=True,
+            disposition="discarded_after_required_gates",
+            retrievable=False,
+        )
+    dump(version_2_result["repo"], version_2_result["path"], version_2_result["record"])
+    stage_tree(version_2_result["repo"])
+
+
+@then("the index identifies each source hash and marks it not retrievable")
+def verify_version_2_discarded_outputs(version_2_result):
+    assert Audit(version_2_result["repo"]).run(version_2_result["base"]) == []
+    for item in version_2_result["record"]["execution_evidence"]["output_files"]:
+        assert len(item["sha256"]) == 64
+        assert item["disposition"] == "discarded_after_required_gates"
+        assert item["retrievable"] is False
+
+
+@when("a discarded source output is marked retrievable")
+def mark_discarded_output_retrievable(version_2_result):
+    version_2_result["record"]["execution_evidence"]["output_files"][0][
+        "retrievable"
+    ] = True
+    dump(version_2_result["repo"], version_2_result["path"], version_2_result["record"])
+    stage_tree(version_2_result["repo"])
 
 
 @when("the recorded index is edited")

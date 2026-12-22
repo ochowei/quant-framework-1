@@ -774,7 +774,7 @@ def test_bdd_write_verified_manifest():
     pass
 
 
-@scenario(FEATURE, "Reject formal mode for an unregistered study")
+@scenario(FEATURE, "Reject formal mode for a study without an approved formal contract")
 def test_bdd_reject_unregistered_formal_mode():
     pass
 
@@ -786,6 +786,11 @@ def test_bdd_formal_mode_requires_rights():
 
 @scenario(FEATURE, "Classify a fixed Two-Stage formal job in its manifest")
 def test_bdd_formal_two_stage_manifest():
+    pass
+
+
+@scenario(FEATURE, "Classify an exploration request with the common mode")
+def test_bdd_common_exploration_mode():
     pass
 
 
@@ -956,6 +961,44 @@ def given_valid_formal_two_stage_outputs(bdd_state: dict[str, Any]):
 
 @given(
     parsers.parse(
+        'a valid synthetic exploration output directory for the Two-Stage study using mode "{mode}"'
+    )
+)
+def given_valid_exploration_outputs(bdd_state: dict[str, Any], mode: str):
+    mod = _require_workflow_tool()
+    bdd_state["validated"] = mod.validate_request(
+        {
+            "study_id": "two_stage_study",
+            "profile": "spy",
+            "mode": mode,
+            "data_rights_confirmed": True,
+            "publish_results_confirmed": True,
+            "study_params_json": json.dumps(
+                {
+                    "instrument": "SPY",
+                    "protocol": "E3",
+                    "seeds": "17",
+                    "inference_batch_size": 64,
+                    "m2_learning_rate": 0.0003,
+                    "m2_weight_decay": 0.01,
+                    "bootstrap_resamples": 5000,
+                }
+            ),
+        },
+        repo_root=bdd_state["root"],
+        execution_id="bdd-exploration-1",
+    )
+    out = _create_two_stage_fixture(bdd_state["root"], "bdd-exploration-1")
+    bdd_state["output_dir"] = out
+    bdd_state["before_hashes"] = {
+        str(path.relative_to(out)): _sha256_bytes(path.read_bytes())
+        for path in sorted(out.rglob("*"))
+        if path.is_file()
+    }
+
+
+@given(
+    parsers.parse(
         'a valid synthetic study output directory for "{study_id}" with metrics, comparisons, and pairing diagnostics'
     )
 )
@@ -1070,12 +1113,10 @@ def then_rights_error(bdd_state: dict[str, Any]):
     assert "publish_results_confirmed" in str(bdd_state["error"])
 
 
-@then("validation fails because formal mode is registered only for the Two-Stage study")
+@then("validation fails because no formal contract is registered for the study")
 def then_formal_mode_study_error(bdd_state: dict[str, Any]):
     assert bdd_state["error"] is not None
-    assert "formal mode is registered only for the Two-Stage study" in str(
-        bdd_state["error"]
-    )
+    assert "no registered formal contract" in str(bdd_state["error"]).lower()
 
 
 @then("the run succeeds without creating an output directory or processing market data")
@@ -1118,10 +1159,14 @@ def then_manifest_created(bdd_state: dict[str, Any]):
     assert len(manifest["output_files"]["metrics.csv"]["sha256"]) == 64
 
 
-@then('"workflow_manifest.json" records formal classification and fixed matrix inputs')
+@then(
+    '"workflow_manifest.json" records formal classification, fixed matrix inputs, and pending Result registration'
+)
 def then_formal_manifest_created(bdd_state: dict[str, Any]):
     manifest = json.loads(bdd_state["manifest_path"].read_text(encoding="utf-8"))
     assert manifest["classification"] == "formal"
+    assert manifest["execution_mode"] == "formal_research"
+    assert manifest["result_registration_status"] == "pending"
     assert manifest["study_id"] == "two_stage_study"
     assert manifest["inputs"]["study_params"] == {
         "instrument": "SPY",
@@ -1132,6 +1177,16 @@ def then_formal_manifest_created(bdd_state: dict[str, Any]):
         "m2_weight_decay": 0.01,
         "bootstrap_resamples": 5000,
     }
+
+
+@then(
+    '"workflow_manifest.json" records exploration classification and no formal Result registration'
+)
+def then_exploration_manifest_created(bdd_state: dict[str, Any]):
+    manifest = json.loads(bdd_state["manifest_path"].read_text(encoding="utf-8"))
+    assert manifest["classification"] == "exploration"
+    assert manifest["execution_mode"] == "exploration"
+    assert manifest["result_registration_status"] == "not_applicable"
 
 
 @then("existing study output files remain byte-unchanged")
@@ -1727,6 +1782,12 @@ def test_artifact_upload_policy_and_formal_result_isolation():
     assert "steps.execute.outputs.executed == 'true'" in upload["if"]
     assert "steps.execute.outputs.output_dir" in upload["with"]["path"]
 
+    two_stage = _load_workflow_yaml("two-stage-study.yml")
+    assert (
+        two_stage["jobs"]["study"]["with"]["retention_days"]
+        == "${{ inputs.mode == 'formal_research' && 90 || 30 }}"
+    )
+
     for fname in (
         "reusable-research-study.yml",
         "three-state-regime-study.yml",
@@ -2050,6 +2111,7 @@ def test_formal_two_stage_mode_enforces_frozen_job_matrix(tmp_path):
     workflow = _load_workflow_yaml("two-stage-study.yml")
     mode_options = workflow["on"]["workflow_dispatch"]["inputs"]["mode"]["options"]
     assert "formal_research" in mode_options
+    assert "exploration" in mode_options
 
     def request(
         *,
@@ -2085,6 +2147,7 @@ def test_formal_two_stage_mode_enforces_frozen_job_matrix(tmp_path):
         request(), repo_root=tmp_path, execution_id="formal-spy-e3-s17"
     )
     assert baseline.mode == "formal_research"
+    assert baseline.spec.formal_contract_id == "SP-074"
     assert baseline.study_params["seeds"] == "17"
 
     sensitivity = mod.validate_request(
@@ -2150,6 +2213,8 @@ def test_formal_two_stage_manifest_classification_and_inputs(tmp_path):
     )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["classification"] == "formal"
+    assert manifest["execution_mode"] == "formal_research"
+    assert manifest["result_registration_status"] == "pending"
     assert manifest["inputs"]["mode"] == "formal_research"
     assert manifest["inputs"]["study_params"]["seeds"] == [17]
     assert (
@@ -2158,9 +2223,7 @@ def test_formal_two_stage_manifest_classification_and_inputs(tmp_path):
     )
     summary = mod.render_study_summary(req, out, verification, manifest=manifest)
     assert "Classification: `formal`" in summary
-    assert (
-        "complete durable preservation and a RESULT index are still required" in summary
-    )
+    assert "Result registration status: `pending`" in summary
     assert "temporary transfer evidence" in summary
 
 
