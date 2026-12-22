@@ -13,6 +13,7 @@ import re
 import shlex
 import subprocess
 import sys
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -107,6 +108,21 @@ class StudySpec:
     allowed_param_keys: frozenset[str]
     uses_voo: bool
     formal_contract_id: str | None = None
+    formal_execution_channels: tuple[str, ...] = ("github_actions",)
+
+
+def _execution_channel(env: Mapping[str, str]) -> str:
+    """Return the execution channel, requiring complete Actions provenance."""
+    if env.get("GITHUB_ACTIONS", "").lower() != "true":
+        return "direct_rew_runner"
+    required = ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_REPOSITORY")
+    missing = [name for name in required if not env.get(name)]
+    if missing:
+        raise WorkflowValidationError(
+            "GitHub Actions execution is missing provenance fields: "
+            + ", ".join(missing)
+        )
+    return "github_actions"
 
 
 STUDY_REGISTRY: dict[str, StudySpec] = {
@@ -255,6 +271,7 @@ STUDY_REGISTRY: dict[str, StudySpec] = {
         ),
         uses_voo=True,
         formal_contract_id="SP-074",
+        formal_execution_channels=("github_actions", "direct_rew_runner"),
     ),
 }
 
@@ -2095,15 +2112,26 @@ def write_workflow_manifest(
     root_lock = repo_root / "uv.lock"
     fw_lock = repo_root / "frameworks" / "selective-prediction" / "uv.lock"
 
-    run_id = env_map.get("GITHUB_RUN_ID")
-    run_attempt = env_map.get("GITHUB_RUN_ATTEMPT")
-    repo_slug = env_map.get("GITHUB_REPOSITORY")
+    channel = _execution_channel(env_map)
+    if req.mode == "formal_research" and channel not in req.spec.formal_execution_channels:
+        raise WorkflowValidationError(
+            f"Study {req.study_id!r} does not authorize formal execution through {channel!r}"
+        )
+    run_id = env_map.get("GITHUB_RUN_ID") if channel == "github_actions" else None
+    run_attempt = (
+        env_map.get("GITHUB_RUN_ATTEMPT") if channel == "github_actions" else None
+    )
+    repo_slug = env_map.get("GITHUB_REPOSITORY") if channel == "github_actions" else None
     server_url = env_map.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = (
         f"{server_url}/{repo_slug}/actions/runs/{run_id}"
         if repo_slug and run_id
         else None
     )
+    try:
+        output_directory = str(output_dir.resolve().relative_to(repo_root.resolve()))
+    except ValueError:
+        output_directory = None
 
     is_formal = req.mode == "formal_research"
     limitations = [
@@ -2127,11 +2155,16 @@ def write_workflow_manifest(
         "study_id": req.study_id,
         "asset": req.spec.asset,
         "execution_id": req.execution_id,
+        "execution_channel": channel,
+        "output_directory": output_directory,
         "classification": "formal" if is_formal else "exploration",
         "execution_mode": _normalized_execution_mode(req.mode),
         "result_registration_status": "pending" if is_formal else "not_applicable",
-        "repository_commit": env_map.get("GITHUB_SHA") or git_commit,
-        "git_ref": env_map.get("GITHUB_REF"),
+        "repository_commit": (
+            env_map.get("GITHUB_SHA") if channel == "github_actions" else None
+        )
+        or git_commit,
+        "git_ref": env_map.get("GITHUB_REF") if channel == "github_actions" else None,
         "worktree_clean_before_execution": worktree_clean,
         "github_run_id": run_id,
         "github_run_attempt": run_attempt,
@@ -2179,10 +2212,14 @@ def write_workflow_manifest(
             "publish_results_confirmed": req.publish_results_confirmed,
             "attestation": "operator_confirmed_not_independently_verified",
         },
-        "artifact": {
-            "name": f"{req.artifact_prefix}-{req.execution_id}",
-            "retention_days": req.retention_days,
-        },
+        "artifact": (
+            {
+                "name": f"{req.artifact_prefix}-{req.execution_id}",
+                "retention_days": req.retention_days,
+            }
+            if channel == "github_actions"
+            else None
+        ),
         "command": list(command),
         "subruns": verification["subruns"],
         "row_count": verification["row_count"],
@@ -2967,11 +3004,25 @@ def render_study_summary(
     else:
         summary = _render_gsa_summary(req, output_dir, verification, commit)
 
+    channel = (manifest or {}).get("execution_channel", "unverified")
+    summary = summary.rstrip() + f"\n\n- Execution channel: `{channel}`\n"
+    if channel == "direct_rew_runner":
+        output_directory = (manifest or {}).get("output_directory")
+        location = f" in `{output_directory}`" if output_directory else ""
+        summary += f"- Actions Artifact: none; preserve direct workspace output{location} through required Result gates.\n"
+    elif channel == "github_actions":
+        artifact = (manifest or {}).get("artifact") or {}
+        days = artifact.get("retention_days", req.retention_days)
+        artifact_name = artifact.get("name", f"{req.artifact_prefix}-{req.execution_id}")
+        summary += (
+            f"- Artifact: temporary transfer evidence for {days} days "
+            f"(`{artifact_name}`); it is not a permanent Result record.\n"
+        )
+    else:
+        summary += "- Artifact and workspace provenance: unverified.\n"
     if req.mode == "formal_research":
-        summary = (
-            summary.rstrip()
-            + "\n\n- Result registration status: `pending`; a successful workflow execution is not a registered formal Result.\n"
-            + "- Artifact: temporary transfer evidence under the configured Actions retention period; it is not a permanent Result record.\n"
+        summary += (
+            "- Result registration status: `pending`; a successful workflow execution is not a registered formal Result.\n"
         )
     return summary
 
@@ -3051,7 +3102,12 @@ def execute_workflow_request(
     study_id_raw = _clean_str(raw.get("study_id"))
     exec_id_raw = _clean_str(execution_id or raw.get("execution_id"))
     try:
+        channel = _execution_channel(env_map)
         req = validate_request(raw, repo_root=repo_root, execution_id=execution_id)
+        if req.mode == "formal_research" and channel not in req.spec.formal_execution_channels:
+            raise WorkflowValidationError(
+                f"Study {req.study_id!r} does not authorize formal execution through {channel!r}"
+            )
         cmd, output_dir = build_script_command(req, repo_root=repo_root)
         if req.mode == "dry_run":
             runner(
@@ -3060,27 +3116,38 @@ def execute_workflow_request(
                 env=_clean_subprocess_env(env_map),
                 check=True,
             )
-            _append_text(step_summary_path, render_dry_run_summary(req, cmd))
-            _append_text(
-                github_output_path,
-                "\n".join(
-                    [
-                        "executed=false",
-                        f"execution_id={req.execution_id}",
-                        "output_dir=",
-                        "artifact_name=",
-                    ]
-                ),
-            )
+            dry_summary = render_dry_run_summary(req, cmd)
+            if step_summary_path is not None:
+                _append_text(step_summary_path, dry_summary)
+            if channel == "direct_rew_runner":
+                print(dry_summary)
+            if channel == "github_actions":
+                _append_text(
+                    github_output_path,
+                    "\n".join(
+                        [
+                            "executed=false",
+                            f"execution_id={req.execution_id}",
+                            "output_dir=",
+                            "artifact_name=",
+                        ]
+                    ),
+                )
             payload = {
                 "executed": False,
                 "mode": "dry_run",
                 "study_id": req.study_id,
                 "execution_id": req.execution_id,
+                "execution_channel": channel,
                 "command": cmd,
             }
             print(json.dumps(payload, indent=2))
             return payload
+        if output_dir.exists():
+            raise WorkflowValidationError(
+                f"Output directory already exists for execution ID {req.execution_id!r}; "
+                "use a new execution ID to preserve prior outputs."
+            )
 
         runner(
             cmd,
@@ -3101,25 +3168,34 @@ def execute_workflow_request(
         summary_md = render_study_summary(
             req, output_dir, verification, manifest=manifest
         )
-        _append_text(step_summary_path, summary_md)
+        if step_summary_path is not None:
+            _append_text(step_summary_path, summary_md)
+        if channel == "direct_rew_runner":
+            print(summary_md)
         rel_output = str(output_dir.relative_to(repo_root.resolve()))
-        artifact_name = f"{req.artifact_prefix}-{req.execution_id}"
-        _append_text(
-            github_output_path,
-            "\n".join(
-                [
-                    "executed=true",
-                    f"execution_id={req.execution_id}",
-                    f"output_dir={rel_output}",
-                    f"artifact_name={artifact_name}",
-                ]
-            ),
+        artifact_name = (
+            f"{req.artifact_prefix}-{req.execution_id}"
+            if channel == "github_actions"
+            else None
         )
+        if channel == "github_actions":
+            _append_text(
+                github_output_path,
+                "\n".join(
+                    [
+                        "executed=true",
+                        f"execution_id={req.execution_id}",
+                        f"output_dir={rel_output}",
+                        f"artifact_name={artifact_name}",
+                    ]
+                ),
+            )
         payload = {
             "executed": True,
             "mode": req.mode,
             "study_id": req.study_id,
             "execution_id": req.execution_id,
+            "execution_channel": channel,
             "repository_commit": manifest.get("repository_commit"),
             "output_dir": rel_output,
             "artifact_name": artifact_name,
@@ -3137,12 +3213,13 @@ def execute_workflow_request(
         OSError,
         subprocess.CalledProcessError,
     ) as exc:
-        _append_text(
-            step_summary_path,
-            render_failure_summary(
-                study_id_raw, str(exc), execution_id=exec_id_raw or None
-            ),
+        failure_summary = render_failure_summary(
+            study_id_raw, str(exc), execution_id=exec_id_raw or None
         )
+        if step_summary_path is not None:
+            _append_text(step_summary_path, failure_summary)
+        elif not env_map.get("GITHUB_ACTIONS", "").lower() == "true":
+            print(failure_summary, file=sys.stderr)
         raise
 
 
@@ -3180,13 +3257,14 @@ def _request_from_env(env: Mapping[str, str]) -> dict[str, Any]:
         if env_key in env:
             mapping[key] = env[env_key]
     if not mapping.get("execution_id"):
-        run_id = env.get("GITHUB_RUN_ID")
-        run_attempt = env.get("GITHUB_RUN_ATTEMPT")
-        if run_id and run_attempt:
-            mapping["execution_id"] = f"github-{run_id}-{run_attempt}"
-        else:
+        if env.get("GITHUB_ACTIONS", "").lower() == "true":
+            run_id = env.get("GITHUB_RUN_ID")
+            run_attempt = env.get("GITHUB_RUN_ATTEMPT")
+            if run_id and run_attempt:
+                mapping["execution_id"] = f"github-{run_id}-{run_attempt}"
+        if not mapping.get("execution_id"):
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-            mapping["execution_id"] = f"local-{stamp}"
+            mapping["execution_id"] = f"local-{stamp}-{uuid.uuid4().hex[:12]}"
     return mapping
 
 
@@ -3202,18 +3280,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.subcommand == "run":
-        raw = _request_from_env(os.environ)
-        step_summary = (
-            Path(os.environ["GITHUB_STEP_SUMMARY"])
-            if os.environ.get("GITHUB_STEP_SUMMARY")
-            else None
-        )
-        github_output = (
-            Path(os.environ["GITHUB_OUTPUT"])
-            if os.environ.get("GITHUB_OUTPUT")
-            else None
-        )
         try:
+            channel = _execution_channel(os.environ)
+            raw = _request_from_env(os.environ)
+            step_summary = (
+                Path(os.environ["GITHUB_STEP_SUMMARY"])
+                if channel == "github_actions" and os.environ.get("GITHUB_STEP_SUMMARY")
+                else None
+            )
+            github_output = (
+                Path(os.environ["GITHUB_OUTPUT"])
+                if channel == "github_actions" and os.environ.get("GITHUB_OUTPUT")
+                else None
+            )
             execute_workflow_request(
                 raw,
                 repo_root=args.repo_root.resolve(),
@@ -3228,7 +3307,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             OSError,
             subprocess.CalledProcessError,
         ) as exc:
-            print(f"::error::{exc}", file=sys.stderr)
+            if os.environ.get("GITHUB_ACTIONS", "").lower() == "true":
+                print(f"::error::{exc}", file=sys.stderr)
+            else:
+                print(f"error: {exc}", file=sys.stderr)
             return 1
     return 1  # pragma: no cover
 
