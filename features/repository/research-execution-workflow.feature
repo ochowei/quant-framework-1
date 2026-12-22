@@ -60,6 +60,13 @@ Feature: Unified research execution workflow
     Then "workflow_manifest.json" records exploration classification and no formal Result registration
     And existing study output files remain byte-unchanged
 
+  @REW-007
+  Scenario: Expose common execution modes at every manual research entrypoint
+    Given the repository's registered manual research entrypoints
+    When their workflow mode choices are inspected
+    Then every entrypoint offers dry_run and exploration with dry_run as default
+    And only the contracted Two-Stage entrypoint offers formal_research
+
   @REW-005
   Scenario: Render GitHub Actions summary strictly from study output metrics and diagnostics
     Given a valid synthetic study output directory for "gradual_sma" with metrics, comparisons, and pairing diagnostics
