@@ -41,16 +41,23 @@ Feature: Unified research execution workflow
     Then validation fails with a rights confirmation error
 
   @REW-007
-  Scenario: Reject formal mode for an unregistered study
+  Scenario: Reject formal mode for a study without an approved formal contract
     Given an authorized workflow study request for "static_rebalancing" in mode "formal_research"
     When the workflow request is validated
-    Then validation fails because formal mode is registered only for the Two-Stage study
+    Then validation fails because no formal contract is registered for the study
 
   @REW-007
   Scenario: Classify a fixed Two-Stage formal job in its manifest
     Given a valid synthetic formal output directory for the Two-Stage study
     When output integrity verification and manifest generation run
-    Then "workflow_manifest.json" records formal classification and fixed matrix inputs
+    Then "workflow_manifest.json" records formal classification, fixed matrix inputs, and pending Result registration
+    And existing study output files remain byte-unchanged
+
+  @REW-007
+  Scenario: Classify an exploration request with the common mode
+    Given a valid synthetic exploration output directory for the Two-Stage study using mode "exploration"
+    When output integrity verification and manifest generation run
+    Then "workflow_manifest.json" records exploration classification and no formal Result registration
     And existing study output files remain byte-unchanged
 
   @REW-005
