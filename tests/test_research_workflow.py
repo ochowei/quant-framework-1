@@ -1,4 +1,4 @@
-"""Acceptance and contract tests for the unified research execution workflow (REW-001 to REW-006)."""
+"""Acceptance and contract tests for the unified research execution workflow (REW-001 to REW-007)."""
 
 from __future__ import annotations
 
@@ -691,8 +691,54 @@ def _create_gsa_fixture(
 
 
 # ---------------------------------------------------------------------------
-# BDD Scenarios (REW-002, REW-004, REW-005)
+# BDD Scenarios (REW-002, REW-004, REW-005, REW-007)
 # ---------------------------------------------------------------------------
+
+
+def _create_two_stage_fixture(root: Path, execution_id: str) -> Path:
+    out = root / "outputs" / "local" / "two_stage_study" / execution_id
+    out.mkdir(parents=True, exist_ok=True)
+    canonical = (
+        "predictions.csv",
+        "outcomes.csv",
+        "risk_coverage_metrics.csv",
+        "causal_selection_metrics.csv",
+        "economic_diagnostics.csv",
+        "hypotheses.json",
+        "fold_diagnostics.csv",
+    )
+    for name in canonical:
+        if name.endswith(".json"):
+            (out / name).write_text("{}\n", encoding="utf-8")
+        else:
+            (out / name).write_text("col\nvalue\n", encoding="utf-8")
+    canonical_hashes = {
+        name: _sha256_bytes((out / name).read_bytes()) for name in canonical
+    }
+    (out / "canonical_hashes.json").write_text(
+        json.dumps(canonical_hashes), encoding="utf-8"
+    )
+    (out / "run.json").write_text(
+        json.dumps(
+            {
+                "execution_id": execution_id,
+                "instrument": "SPY",
+                "protocol": "E3",
+                "point_in_time": "unverified",
+                "pretraining_contamination": "unverified",
+                "execution_metadata": {"inference_batch_size": 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (out / "script_run.json").write_text(
+        json.dumps({"asset": "two_stage_study", "status": "ok"}),
+        encoding="utf-8",
+    )
+    checked = (*canonical, "canonical_hashes.json", "run.json", "script_run.json")
+    checksums = {name: _sha256_bytes((out / name).read_bytes()) for name in checked}
+    (out / "checksums.json").write_text(json.dumps(checksums), encoding="utf-8")
+    return out
 
 
 @scenario(FEATURE, "Reject non-dry-run execution without both rights confirmations")
@@ -728,6 +774,21 @@ def test_bdd_write_verified_manifest():
     pass
 
 
+@scenario(FEATURE, "Reject formal mode for an unregistered study")
+def test_bdd_reject_unregistered_formal_mode():
+    pass
+
+
+@scenario(FEATURE, "Reject a formal job without both rights confirmations")
+def test_bdd_formal_mode_requires_rights():
+    pass
+
+
+@scenario(FEATURE, "Classify a fixed Two-Stage formal job in its manifest")
+def test_bdd_formal_two_stage_manifest():
+    pass
+
+
 @scenario(
     FEATURE,
     "Render GitHub Actions summary strictly from study output metrics and diagnostics",
@@ -753,6 +814,23 @@ def given_missing_publish_rights(bdd_state: dict[str, Any], study_id: str, mode:
         "mode": mode,
         "data_rights_confirmed": True,
         "publish_results_confirmed": False,
+    }
+
+
+@given(
+    parsers.parse(
+        'an authorized workflow study request for "{study_id}" in mode "{mode}"'
+    )
+)
+def given_authorized_formal_unregistered_request(
+    bdd_state: dict[str, Any], study_id: str, mode: str
+):
+    bdd_state["request"] = {
+        "study_id": study_id,
+        "profile": "all",
+        "mode": mode,
+        "data_rights_confirmed": True,
+        "publish_results_confirmed": True,
     }
 
 
@@ -839,6 +917,40 @@ def given_valid_static_outputs(bdd_state: dict[str, Any], study_id: str):
         str(p.relative_to(out)): _sha256_bytes(p.read_bytes())
         for p in sorted(out.rglob("*"))
         if p.is_file()
+    }
+
+
+@given("a valid synthetic formal output directory for the Two-Stage study")
+def given_valid_formal_two_stage_outputs(bdd_state: dict[str, Any]):
+    mod = _require_workflow_tool()
+    bdd_state["validated"] = mod.validate_request(
+        {
+            "study_id": "two_stage_study",
+            "profile": "spy",
+            "mode": "formal_research",
+            "data_rights_confirmed": True,
+            "publish_results_confirmed": True,
+            "study_params_json": json.dumps(
+                {
+                    "instrument": "SPY",
+                    "protocol": "E3",
+                    "seeds": "17",
+                    "inference_batch_size": 64,
+                    "m2_learning_rate": 0.0003,
+                    "m2_weight_decay": 0.01,
+                    "bootstrap_resamples": 5000,
+                }
+            ),
+        },
+        repo_root=bdd_state["root"],
+        execution_id="bdd-formal-1",
+    )
+    out = _create_two_stage_fixture(bdd_state["root"], "bdd-formal-1")
+    bdd_state["output_dir"] = out
+    bdd_state["before_hashes"] = {
+        str(path.relative_to(out)): _sha256_bytes(path.read_bytes())
+        for path in sorted(out.rglob("*"))
+        if path.is_file()
     }
 
 
@@ -958,6 +1070,14 @@ def then_rights_error(bdd_state: dict[str, Any]):
     assert "publish_results_confirmed" in str(bdd_state["error"])
 
 
+@then("validation fails because formal mode is registered only for the Two-Stage study")
+def then_formal_mode_study_error(bdd_state: dict[str, Any]):
+    assert bdd_state["error"] is not None
+    assert "formal mode is registered only for the Two-Stage study" in str(
+        bdd_state["error"]
+    )
+
+
 @then("the run succeeds without creating an output directory or processing market data")
 def then_dry_run_no_outputs(bdd_state: dict[str, Any]):
     assert bdd_state["result"]["executed"] is False
@@ -998,6 +1118,22 @@ def then_manifest_created(bdd_state: dict[str, Any]):
     assert len(manifest["output_files"]["metrics.csv"]["sha256"]) == 64
 
 
+@then('"workflow_manifest.json" records formal classification and fixed matrix inputs')
+def then_formal_manifest_created(bdd_state: dict[str, Any]):
+    manifest = json.loads(bdd_state["manifest_path"].read_text(encoding="utf-8"))
+    assert manifest["classification"] == "formal"
+    assert manifest["study_id"] == "two_stage_study"
+    assert manifest["inputs"]["study_params"] == {
+        "instrument": "SPY",
+        "protocol": "E3",
+        "seeds": [17],
+        "inference_batch_size": 64,
+        "m2_learning_rate": 0.0003,
+        "m2_weight_decay": 0.01,
+        "bootstrap_resamples": 5000,
+    }
+
+
 @then("existing study output files remain byte-unchanged")
 def then_existing_outputs_unchanged(bdd_state: dict[str, Any]):
     out = bdd_state["output_dir"]
@@ -1019,7 +1155,7 @@ def then_summary_contains_recorded_metrics(bdd_state: dict[str, Any]):
 
 
 # ---------------------------------------------------------------------------
-# Direct Requirement Contract Tests (REW-001 to REW-006)
+# Direct Requirement Contract Tests (REW-001 to REW-007)
 # ---------------------------------------------------------------------------
 
 
@@ -1906,6 +2042,112 @@ def test_two_stage_study_rew_validation_command_and_integrity(tmp_path):
     (out_dir / "script_run.json").unlink()
     with pytest.raises(rw.OutputIntegrityError, match="missing required"):
         rw.verify_study_outputs(req, out_dir)
+
+
+@pytest.mark.requirement("REW-007")
+def test_formal_two_stage_mode_enforces_frozen_job_matrix(tmp_path):
+    mod = _require_workflow_tool()
+    workflow = _load_workflow_yaml("two-stage-study.yml")
+    mode_options = workflow["on"]["workflow_dispatch"]["inputs"]["mode"]["options"]
+    assert "formal_research" in mode_options
+
+    def request(
+        *,
+        instrument="SPY",
+        protocol="E3",
+        seeds="17",
+        batch_size=64,
+        learning_rate=0.0003,
+        weight_decay=0.01,
+        bootstrap_resamples=5000,
+        study_id="two_stage_study",
+    ):
+        return {
+            "study_id": study_id,
+            "profile": "spy",
+            "mode": "formal_research",
+            "data_rights_confirmed": True,
+            "publish_results_confirmed": True,
+            "study_params_json": json.dumps(
+                {
+                    "instrument": instrument,
+                    "protocol": protocol,
+                    "seeds": seeds,
+                    "inference_batch_size": batch_size,
+                    "m2_learning_rate": learning_rate,
+                    "m2_weight_decay": weight_decay,
+                    "bootstrap_resamples": bootstrap_resamples,
+                }
+            ),
+        }
+
+    baseline = mod.validate_request(
+        request(), repo_root=tmp_path, execution_id="formal-spy-e3-s17"
+    )
+    assert baseline.mode == "formal_research"
+    assert baseline.study_params["seeds"] == [17]
+
+    sensitivity = mod.validate_request(
+        request(learning_rate=0.0005, weight_decay=0.0001),
+        repo_root=tmp_path,
+        execution_id="formal-spy-e3-s17-g3-sensitivity",
+    )
+    assert sensitivity.study_params["m2_learning_rate"] == 0.0005
+
+    invalid = [
+        request(seeds="17,18"),
+        request(instrument="^GSPC", protocol="E1"),
+        request(batch_size=32),
+        request(bootstrap_resamples=1000),
+        request(seeds="18", learning_rate=0.0005, weight_decay=0.0001),
+        request(seeds="17", learning_rate=0.0005, weight_decay=0.01),
+        request(study_id="static_rebalancing"),
+    ]
+    for index, raw in enumerate(invalid):
+        with pytest.raises(mod.WorkflowValidationError):
+            mod.validate_request(
+                raw,
+                repo_root=tmp_path,
+                execution_id=f"formal-invalid-{index}",
+            )
+
+
+@pytest.mark.requirement("REW-004", "REW-007")
+def test_formal_two_stage_manifest_classification_and_inputs(tmp_path):
+    mod = _require_workflow_tool()
+    req = mod.validate_request(
+        {
+            "study_id": "two_stage_study",
+            "profile": "spy",
+            "mode": "formal_research",
+            "data_rights_confirmed": True,
+            "publish_results_confirmed": True,
+            "study_params_json": json.dumps(
+                {
+                    "instrument": "SPY",
+                    "protocol": "E3",
+                    "seeds": "17",
+                    "inference_batch_size": 64,
+                    "m2_learning_rate": 0.0003,
+                    "m2_weight_decay": 0.01,
+                    "bootstrap_resamples": 5000,
+                }
+            ),
+        },
+        repo_root=ROOT,
+        execution_id="formal-manifest-test",
+    )
+    out = _create_two_stage_fixture(tmp_path, req.execution_id)
+    verification = mod.verify_study_outputs(req, out)
+    command, _ = mod.build_script_command(req, repo_root=ROOT)
+    manifest_path = mod.write_workflow_manifest(
+        req, out, verification, command=command, repo_root=ROOT
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["classification"] == "formal"
+    assert manifest["inputs"]["mode"] == "formal_research"
+    assert manifest["inputs"]["study_params"]["seeds"] == [17]
+    assert "formal execution" in " ".join(manifest["limitations"]).lower()
 
 
 def test_two_stage_study_execute_workflow_request_end_to_end(tmp_path, monkeypatch):
