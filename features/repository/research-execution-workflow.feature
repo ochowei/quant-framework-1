@@ -34,6 +34,19 @@ Feature: Unified research execution workflow
     Then "workflow_manifest.json" is created exclusively with output SHA-256 digests and exploration classification
     And existing study output files remain byte-unchanged
 
+  @REW-007
+  Scenario: Reject formal mode for an unregistered study
+    Given an authorized workflow study request for "static_rebalancing" in mode "formal_research"
+    When the workflow request is validated
+    Then validation fails because formal mode is registered only for the Two-Stage study
+
+  @REW-007
+  Scenario: Classify a fixed Two-Stage formal job in its manifest
+    Given a valid synthetic formal output directory for the Two-Stage study
+    When output integrity verification and manifest generation run
+    Then "workflow_manifest.json" records formal classification and fixed matrix inputs
+    And existing study output files remain byte-unchanged
+
   @REW-005
   Scenario: Render GitHub Actions summary strictly from study output metrics and diagnostics
     Given a valid synthetic study output directory for "gradual_sma" with metrics, comparisons, and pairing diagnostics
