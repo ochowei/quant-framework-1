@@ -35,6 +35,12 @@ Feature: Unified research execution workflow
     And existing study output files remain byte-unchanged
 
   @REW-007
+  Scenario: Reject a formal job without both rights confirmations
+    Given a workflow study request for "two_stage_study" in mode "formal_research" without publish confirmation
+    When the workflow request is validated
+    Then validation fails with a rights confirmation error
+
+  @REW-007
   Scenario: Reject formal mode for an unregistered study
     Given an authorized workflow study request for "static_rebalancing" in mode "formal_research"
     When the workflow request is validated
