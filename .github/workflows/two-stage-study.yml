@@ -4,11 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Execution mode (dry_run by default; exploratory_union requires rights confirmations)"
+        description: "Execution mode (formal_research is limited to the fixed Two-Stage matrix and requires rights confirmations)"
         type: choice
         options:
           - dry_run
           - exploratory_union
+          - formal_research
         default: dry_run
       data_rights_confirmed:
         description: "I have verified rights to execute using the selected data"

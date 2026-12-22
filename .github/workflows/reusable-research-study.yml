@@ -12,7 +12,7 @@ on:
         type: string
         required: true
       mode:
-        description: "Execution mode: dry_run, exploratory_union, or explicit_calendar"
+        description: "Execution mode: dry_run, exploratory_union, explicit_calendar, or approved formal_research"
         type: string
         required: false
         default: dry_run
@@ -112,7 +112,7 @@ on:
         required: false
         default: "{}"
       retention_days:
-        description: "Exploratory Artifact retention days (1-90)"
+        description: "Temporary workflow Artifact retention days (1-90)"
         type: number
         required: false
         default: 30
@@ -168,7 +168,7 @@ jobs:
           set -euo pipefail
           case "$REW_MODE" in
             dry_run) ;;
-            exploratory_union|explicit_calendar)
+            exploratory_union|explicit_calendar|formal_research)
               if [[ "$REW_DATA_RIGHTS_CONFIRMED" != true || "$REW_PUBLISH_RESULTS_CONFIRMED" != true ]]; then
                 echo "::error::Verify both data-use and public-output rights before execution."
                 exit 1
@@ -195,7 +195,7 @@ jobs:
         id: execute
         shell: bash
         run: uv run --locked python -m tools.research_workflow run
-      - name: Upload exploratory study artifact
+      - name: Upload study artifact
         if: ${{ success() && steps.execute.outputs.executed == 'true' }}
         uses: actions/upload-artifact@v6
         with:

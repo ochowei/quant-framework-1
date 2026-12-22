@@ -34,7 +34,12 @@ SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 ALLOCATION_RE = re.compile(r"^(\d{1,3})/(\d{1,3})$")
 SMA_PAIR_RE = re.compile(r"^(\d+)[/:](\d+)$")
 
-VALID_MODES = ("dry_run", "exploratory_union", "explicit_calendar")
+VALID_MODES = (
+    "dry_run",
+    "exploratory_union",
+    "explicit_calendar",
+    "formal_research",
+)
 REBALANCE_TIMINGS = ("auto", "period_end_close", "causal_period_boundary")
 STATIC_FREQUENCIES = ("none", "monthly", "quarterly", "semiannual", "annual")
 VT_FREQUENCIES = ("weekly", "monthly")
@@ -778,6 +783,44 @@ def _validate_two_stage_study_params(
     }
 
 
+def _validate_formal_two_stage_params(study_params: Mapping[str, Any]) -> None:
+    """Fail closed unless one request is a member of the approved formal job matrix."""
+    seeds = str(study_params["seeds"]).split(",")
+    if len(seeds) != 1 or seeds[0] not in {"17", "18", "19"}:
+        raise WorkflowValidationError(
+            "formal_research requires exactly one seed from 17, 18, or 19"
+        )
+    seed = int(seeds[0])
+    instrument = study_params["instrument"]
+    protocol = study_params["protocol"]
+    if instrument == "^GSPC" and protocol == "E1":
+        raise WorkflowValidationError(
+            "formal_research does not include the ^GSPC/E1 matrix cell"
+        )
+    if study_params["inference_batch_size"] != 64:
+        raise WorkflowValidationError(
+            "formal_research requires inference_batch_size 64"
+        )
+    if study_params["bootstrap_resamples"] != 5000:
+        raise WorkflowValidationError(
+            "formal_research requires bootstrap_resamples 5000"
+        )
+
+    primary = (
+        study_params["m2_learning_rate"] == 0.0003
+        and study_params["m2_weight_decay"] == 0.01
+    )
+    seed_17_sensitivity = (
+        seed == 17
+        and study_params["m2_learning_rate"] == 0.0005
+        and study_params["m2_weight_decay"] == 0.0001
+    )
+    if not primary and not seed_17_sensitivity:
+        raise WorkflowValidationError(
+            "formal_research requires M2 primary parameters or the approved seed-17 sensitivity pair"
+        )
+
+
 def validate_request(
     raw: Mapping[str, Any],
     *,
@@ -802,6 +845,10 @@ def validate_request(
     if mode not in VALID_MODES:
         raise WorkflowValidationError(
             f"Unsupported mode {mode!r}; allowed: {list(VALID_MODES)}"
+        )
+    if mode == "formal_research" and study_id != "two_stage_study":
+        raise WorkflowValidationError(
+            "formal mode is registered only for the Two-Stage study"
         )
 
     raw_params = raw.get("study_params_json")
@@ -951,6 +998,10 @@ def validate_request(
 
     cal_raw = _clean_str(common_val("calendar_path"))
     cal_sha_raw = _clean_str(common_val("calendar_sha256"))
+    if mode == "formal_research" and (cal_raw or cal_sha_raw):
+        raise WorkflowValidationError(
+            "formal_research does not allow an explicit calendar"
+        )
     if profile == "all" and (mode == "explicit_calendar" or cal_raw or cal_sha_raw):
         raise WorkflowValidationError(
             "Explicit calendar applies to a single profile and cannot be combined with profile='all'"
@@ -1010,6 +1061,8 @@ def validate_request(
             return study_params.get(key)
 
         validated_study_params = _validate_two_stage_study_params(_get_ts_param)
+        if mode == "formal_research":
+            _validate_formal_two_stage_params(validated_study_params)
     else:
         validated_study_params = _validate_study_specific_params(
             spec, raw, study_params
@@ -2021,8 +2074,13 @@ def write_workflow_manifest(
         else None
     )
 
+    is_formal = req.mode == "formal_research"
     limitations = [
-        "Exploratory workflow execution; not a formal registered result index (RESULT-003).",
+        (
+            "Formal research workflow execution; complete durable preservation and a RESULT index are still required."
+            if is_formal
+            else "Exploratory workflow execution; not a formal registered result index (RESULT-003)."
+        ),
         "Dataset snapshot point_in_time availability remains unverified.",
         "Historical out_of_sample / oos partition is not an independent prospective holdout.",
         "US primary 0 bps fee/tax defaults are scenario modeling assumptions (10 bps sensitivity evaluated where applicable).",
@@ -2038,7 +2096,7 @@ def write_workflow_manifest(
         "study_id": req.study_id,
         "asset": req.spec.asset,
         "execution_id": req.execution_id,
-        "classification": "exploration",
+        "classification": "formal" if is_formal else "exploration",
         "repository_commit": env_map.get("GITHUB_SHA") or git_commit,
         "git_ref": env_map.get("GITHUB_REF"),
         "worktree_clean_before_execution": worktree_clean,
@@ -2073,7 +2131,13 @@ def write_workflow_manifest(
             "calendar_path": req.calendar_rel,
             "calendar_sha256": req.calendar_sha256,
             "study_params": {
-                k: list(v) if isinstance(v, tuple) else v
+                k: (
+                    [int(seed) for seed in v.split(",")]
+                    if req.study_id == "two_stage_study" and k == "seeds"
+                    else list(v)
+                    if isinstance(v, tuple)
+                    else v
+                )
                 for k, v in req.study_params.items()
             },
         },
@@ -2762,12 +2826,21 @@ def render_study_summary(
             "",
             f"- Execution ID: `{req.execution_id}`",
             f"- Commit: `{commit or 'unknown'}`",
+            f"- Mode: `{req.mode}`",
+            f"- Classification: `{(manifest or {}).get('classification', 'exploration')}`",
             f"- Instrument: `{run.get('instrument', 'unknown')}`",
             f"- Protocol: `{run.get('protocol', 'unknown')}`",
             f"- Inference batch size: `{meta.get('inference_batch_size', 'unknown')}`",
             f"- PIT verification: `{run.get('point_in_time', 'unverified')}`",
             f"- Pretraining contamination: `{run.get('pretraining_contamination', 'unverified')}`",
         ]
+        if req.mode == "formal_research":
+            lines.extend(
+                [
+                    "- Formal result status: complete durable preservation and a RESULT index are still required.",
+                    "- Artifact: temporary transfer evidence; retention is limited to the configured Actions period.",
+                ]
+            )
         return "\n".join(lines) + "\n"
     if req.study_id == "vard_study":
         hyp = _read_json(output_dir / "hypotheses.json")
