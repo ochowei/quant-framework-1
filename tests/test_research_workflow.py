@@ -789,6 +789,14 @@ def test_bdd_formal_two_stage_manifest():
     pass
 
 
+@scenario(
+    FEATURE,
+    "Preserve truthful provenance for an opted-in direct formal execution",
+)
+def test_bdd_direct_formal_runner_provenance():
+    pass
+
+
 @scenario(FEATURE, "Classify an exploration request with the common mode")
 def test_bdd_common_exploration_mode():
     pass
@@ -1135,6 +1143,29 @@ def when_verify_and_write_manifest(bdd_state: dict[str, Any]):
     bdd_state["manifest_path"] = manifest_path
 
 
+
+@when("the direct REW runner verifies outputs and writes its manifest and summary")
+def when_direct_runner_writes_manifest_and_summary(bdd_state: dict[str, Any]):
+    mod = _require_workflow_tool()
+    req = bdd_state["validated"]
+    verification = mod.verify_study_outputs(req, bdd_state["output_dir"])
+    cmd, _ = mod.build_script_command(req, repo_root=bdd_state["root"])
+    manifest_path = mod.write_workflow_manifest(
+        req,
+        bdd_state["output_dir"],
+        verification,
+        command=cmd,
+        repo_root=bdd_state["root"],
+        env={},
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    bdd_state["verification"] = verification
+    bdd_state["manifest_path"] = manifest_path
+    bdd_state["summary_md"] = mod.render_study_summary(
+        req, bdd_state["output_dir"], verification, manifest=manifest
+    )
+
+
 @when("the GitHub Actions summary is rendered")
 def when_render_summary(bdd_state: dict[str, Any]):
     mod = _require_workflow_tool()
@@ -1219,6 +1250,39 @@ def then_formal_manifest_created(bdd_state: dict[str, Any]):
         "m2_weight_decay": 0.01,
         "bootstrap_resamples": 5000,
     }
+
+
+
+@then("the manifest records direct_rew_runner and pending Result registration")
+def then_direct_manifest_is_pending(bdd_state: dict[str, Any]):
+    manifest = json.loads(bdd_state["manifest_path"].read_text(encoding="utf-8"))
+    assert manifest["execution_channel"] == "direct_rew_runner"
+    assert manifest["classification"] == "formal"
+    assert manifest["result_registration_status"] == "pending"
+
+
+@then("the manifest has no GitHub run identifiers and no Actions Artifact metadata")
+def then_direct_manifest_has_no_github_artifact_claims(bdd_state: dict[str, Any]):
+    manifest = json.loads(bdd_state["manifest_path"].read_text(encoding="utf-8"))
+    assert manifest["github_run_id"] is None
+    assert manifest["github_run_attempt"] is None
+    assert manifest["github_run_url"] is None
+    assert manifest["artifact"] is None
+
+
+@then("the manifest identifies the repository-relative output directory")
+def then_direct_manifest_has_relative_output_directory(bdd_state: dict[str, Any]):
+    manifest = json.loads(bdd_state["manifest_path"].read_text(encoding="utf-8"))
+    expected = str(bdd_state["output_dir"].relative_to(bdd_state["root"]))
+    assert manifest["output_directory"] == expected
+
+
+@then("the summary identifies direct execution without an Actions Artifact retention claim")
+def then_direct_summary_has_truthful_artifact_status(bdd_state: dict[str, Any]):
+    summary = bdd_state["summary_md"]
+    assert "Execution channel: `direct_rew_runner`" in summary
+    assert "Actions Artifact: none" in summary
+    assert "Artifact retention:" not in summary
 
 
 @then(
@@ -2251,7 +2315,7 @@ def test_formal_two_stage_manifest_classification_and_inputs(tmp_path):
     verification = mod.verify_study_outputs(req, out)
     command, _ = mod.build_script_command(req, repo_root=ROOT)
     manifest_path = mod.write_workflow_manifest(
-        req, out, verification, command=command, repo_root=ROOT
+        req, out, verification, command=command, repo_root=ROOT, env={}
     )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["classification"] == "formal"
@@ -2266,7 +2330,118 @@ def test_formal_two_stage_manifest_classification_and_inputs(tmp_path):
     summary = mod.render_study_summary(req, out, verification, manifest=manifest)
     assert "Classification: `formal`" in summary
     assert "Result registration status: `pending`" in summary
-    assert "temporary transfer evidence" in summary
+    assert "Execution channel: `direct_rew_runner`" in summary
+    assert "Actions Artifact: none" in summary
+
+
+@pytest.mark.requirement("REW-003", "REW-004", "REW-005", "REW-006", "REW-007", "SP-074")
+def test_direct_formal_runner_uses_truthful_provenance_and_prints_summary(
+    tmp_path, capsys
+):
+    mod = _require_workflow_tool()
+    execution_id = "local-direct-formal-unique"
+    raw = {
+        "study_id": "two_stage_study",
+        "profile": "spy",
+        "mode": "formal_research",
+        "data_rights_confirmed": True,
+        "publish_results_confirmed": True,
+        "study_params_json": json.dumps(
+            {
+                "instrument": "SPY",
+                "protocol": "E3",
+                "seeds": "17",
+                "inference_batch_size": 64,
+                "m2_learning_rate": 0.0003,
+                "m2_weight_decay": 0.01,
+                "bootstrap_resamples": 5000,
+            }
+        ),
+    }
+
+    def write_fixture(command, *, cwd, env, check):
+        assert check is True
+        _create_two_stage_fixture(tmp_path, execution_id)
+
+    payload = mod.execute_workflow_request(
+        raw,
+        repo_root=tmp_path,
+        execution_id=execution_id,
+        env={},
+        runner=write_fixture,
+    )
+
+    assert payload["execution_channel"] == "direct_rew_runner"
+    assert payload["artifact_name"] is None
+    out = tmp_path / payload["output_dir"]
+    manifest = json.loads(
+        (out / "workflow_manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["execution_channel"] == "direct_rew_runner"
+    assert manifest["github_run_id"] is None
+    assert manifest["github_run_attempt"] is None
+    assert manifest["github_run_url"] is None
+    assert manifest["artifact"] is None
+    assert manifest["output_directory"] == payload["output_dir"]
+    assert manifest["result_registration_status"] == "pending"
+
+    captured = capsys.readouterr().out
+    assert "Execution channel: `direct_rew_runner`" in captured
+    assert "Actions Artifact: none" in captured
+    assert "Artifact retention:" not in captured
+
+
+@pytest.mark.requirement("REW-003", "REW-004")
+def test_direct_execution_id_is_collision_resistant():
+    mod = _require_workflow_tool()
+    first = mod._request_from_env({})["execution_id"]
+    second = mod._request_from_env({})["execution_id"]
+    assert first != second
+    assert first.startswith("local-")
+    assert len(first.split("-")[-1]) == 12
+
+
+@pytest.mark.requirement("REW-004", "REW-006")
+def test_execution_refuses_to_reuse_existing_output_directory(tmp_path):
+    mod = _require_workflow_tool()
+    execution_id = "direct-output-already-exists"
+    output_dir = (
+        tmp_path / "outputs" / "local" / "two_stage_study" / execution_id
+    )
+    output_dir.mkdir(parents=True)
+    called = False
+
+    def should_not_run(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("script must not run when output directory exists")
+
+    with pytest.raises(mod.WorkflowValidationError, match="already exists"):
+        mod.execute_workflow_request(
+            {
+                "study_id": "two_stage_study",
+                "profile": "spy",
+                "mode": "formal_research",
+                "data_rights_confirmed": True,
+                "publish_results_confirmed": True,
+                "study_params_json": json.dumps(
+                    {
+                        "instrument": "SPY",
+                        "protocol": "E3",
+                        "seeds": "17",
+                        "inference_batch_size": 64,
+                        "m2_learning_rate": 0.0003,
+                        "m2_weight_decay": 0.01,
+                        "bootstrap_resamples": 5000,
+                    }
+                ),
+            },
+            repo_root=tmp_path,
+            execution_id=execution_id,
+            env={},
+            runner=should_not_run,
+        )
+    assert called is False
 
 
 def test_two_stage_study_execute_workflow_request_end_to_end(tmp_path, monkeypatch):
@@ -2366,7 +2541,13 @@ def test_two_stage_study_execute_workflow_request_end_to_end(tmp_path, monkeypat
         execution_id=exec_id,
         step_summary_path=step_summary,
         github_output_path=gh_output,
-        env={"GITHUB_SHA": "d0bb357a1967f69f12cee3bc4c165fc8237feeae"},
+        env={
+            "GITHUB_ACTIONS": "true",
+            "GITHUB_RUN_ID": "61006",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_REPOSITORY": "ochowei/quant-framework-1",
+            "GITHUB_SHA": "d0bb357a1967f69f12cee3bc4c165fc8237feeae",
+        },
         runner=_invoke_real_script,
     )
 
