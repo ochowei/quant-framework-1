@@ -1890,6 +1890,12 @@ def reject_version_2_result(version_2_result):
     assert any("result_record canonical sha256 mismatch" in error for error in errors)
 
 
+@then("the index rejects a discarded output marked retrievable")
+def reject_retrievable_discarded_output(version_2_result):
+    errors = Audit(version_2_result["repo"]).run(version_2_result["base"])
+    assert any("discarded output cannot be retrievable" in error for error in errors)
+
+
 @when("every source output is recorded as discarded after required gates")
 def mark_version_2_outputs_discarded(version_2_result):
     members = version_2_result["record"]["execution_evidence"]["output_files"]
