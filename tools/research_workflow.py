@@ -2114,9 +2114,9 @@ def write_workflow_manifest(
 
     channel = _execution_channel(env_map)
     if (
-            req.mode == "formal_research"
-            and channel not in req.spec.formal_execution_channels
-        ):
+        req.mode == "formal_research"
+        and channel not in req.spec.formal_execution_channels
+    ):
         raise WorkflowValidationError(
             f"Study {req.study_id!r} does not authorize formal execution "
             f"through {channel!r}"
@@ -3108,9 +3108,13 @@ def execute_workflow_request(
     try:
         channel = _execution_channel(env_map)
         req = validate_request(raw, repo_root=repo_root, execution_id=execution_id)
-        if req.mode == "formal_research" and channel not in req.spec.formal_execution_channels:
+        if (
+            req.mode == "formal_research"
+            and channel not in req.spec.formal_execution_channels
+        ):
             raise WorkflowValidationError(
-                f"Study {req.study_id!r} does not authorize formal execution through {channel!r}"
+                f"Study {req.study_id!r} does not authorize formal execution "
+                f"through {channel!r}"
             )
         cmd, output_dir = build_script_command(req, repo_root=repo_root)
         if req.mode == "dry_run":
