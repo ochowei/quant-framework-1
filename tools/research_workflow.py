@@ -226,6 +226,28 @@ STUDY_REGISTRY: dict[str, StudySpec] = {
         ),
         uses_voo=False,
     ),
+    "two_stage_study": StudySpec(
+        study_id="two_stage_study",
+        title="Research 04 — Two-Stage Incremental Value Study",
+        script_module="scripts.two_stage_study",
+        asset="two_stage_study",
+        artifact_prefix="two-stage-study",
+        allowed_profiles=("spy",),
+        dividend_choices=("none", "cash"),
+        allowed_param_keys=frozenset(
+            {
+                "instrument",
+                "protocol",
+                "seeds",
+                "m2_learning_rate",
+                "m2_weight_decay",
+                "inference_batch_size",
+                "execution_id",
+                "bootstrap_resamples",
+            }
+        ),
+        uses_voo=True,
+    ),
 }
 
 
@@ -698,6 +720,64 @@ def _validate_vard_study_params(
     }
 
 
+def _validate_two_stage_study_params(
+    get_param: Callable[[str], Any],
+) -> dict[str, Any]:
+    instrument = _clean_str(get_param("instrument")) or "SPY"
+    if instrument not in ("SPY", "QQQ", "^GSPC"):
+        raise WorkflowValidationError(
+            f"Unsupported instrument {instrument!r}; allowed: ['SPY', 'QQQ', '^GSPC']"
+        )
+    protocol = _clean_str(get_param("protocol")) or "E3"
+    if protocol not in ("E1", "E2", "E3"):
+        raise WorkflowValidationError(
+            f"Unsupported protocol {protocol!r}; allowed: ['E1', 'E2', 'E3']"
+        )
+    seeds_raw = _clean_str(get_param("seeds")) or "17"
+    try:
+        seed_ints = [int(s.strip()) for s in seeds_raw.split(",") if s.strip()]
+    except ValueError as exc:
+        raise WorkflowValidationError(f"Invalid seeds {seeds_raw!r}: {exc}") from exc
+    if not seed_ints or any(s < 0 for s in seed_ints):
+        raise WorkflowValidationError(
+            "seeds must be nonnegative comma-separated integers"
+        )
+    batch_size = _parse_int(
+        get_param("inference_batch_size"),
+        default=64,
+        field="inference_batch_size",
+    )
+    if batch_size < 1 or batch_size > 256:
+        raise WorkflowValidationError("inference_batch_size must be in [1, 256]")
+    lr_raw = _clean_str(get_param("m2_learning_rate")) or "0.0003"
+    wd_raw = _clean_str(get_param("m2_weight_decay")) or "0.01"
+    try:
+        m2_lr = float(lr_raw)
+        m2_wd = float(wd_raw)
+    except ValueError as exc:
+        raise WorkflowValidationError(f"Invalid M2 hyperparameter: {exc}") from exc
+    if not (0 < m2_lr < 1) or not (0 <= m2_wd < 1):
+        raise WorkflowValidationError(
+            "m2_learning_rate must be in (0, 1) and m2_weight_decay in [0, 1)"
+        )
+    resamples = _parse_int(
+        get_param("bootstrap_resamples"),
+        default=5000,
+        field="bootstrap_resamples",
+    )
+    if resamples < 1 or resamples > 50000:
+        raise WorkflowValidationError("bootstrap_resamples must be in [1, 50000]")
+    return {
+        "instrument": instrument,
+        "protocol": protocol,
+        "seeds": ",".join(str(s) for s in seed_ints),
+        "inference_batch_size": batch_size,
+        "m2_learning_rate": m2_lr,
+        "m2_weight_decay": m2_wd,
+        "bootstrap_resamples": resamples,
+    }
+
+
 def validate_request(
     raw: Mapping[str, Any],
     *,
@@ -772,7 +852,7 @@ def validate_request(
     fixed_period = _parse_bool(
         common_val("fixed_period"), default=False, field="fixed_period"
     )
-    if study_id in ("confidence_pilot", "shmm_study", "vard_study"):
+    if study_id in ("confidence_pilot", "shmm_study", "vard_study", "two_stage_study"):
         research_start = _parse_optional_date(
             common_val("research_start"), "research_start"
         ) or date(2015, 1, 1)
@@ -922,6 +1002,14 @@ def validate_request(
             return study_params.get(key)
 
         validated_study_params = _validate_vard_study_params(_get_vard_param)
+    elif spec.study_id == "two_stage_study":
+
+        def _get_ts_param(key: str) -> Any:
+            if key in raw and raw[key] not in (None, ""):
+                return raw[key]
+            return study_params.get(key)
+
+        validated_study_params = _validate_two_stage_study_params(_get_ts_param)
     else:
         validated_study_params = _validate_study_specific_params(
             spec, raw, study_params
@@ -964,6 +1052,37 @@ def build_script_command(
     """Build exact subprocess argv delegating execution to the target research Script."""
     root_resolved = repo_root.resolve()
     output_dir = root_resolved / "outputs" / "local" / req.spec.asset / req.execution_id
+    if req.study_id == "two_stage_study":
+        sp = req.study_params
+        cmd = [
+            "uv",
+            "run",
+            "--locked",
+            "python",
+            "-m",
+            req.spec.script_module,
+            "--output",
+            str(output_dir),
+            "--instrument",
+            str(sp["instrument"]),
+            "--protocol",
+            str(sp["protocol"]),
+            "--execution-id",
+            req.execution_id,
+            "--seeds",
+            str(sp["seeds"]),
+            "--inference-batch-size",
+            str(sp["inference_batch_size"]),
+            "--m2-learning-rate",
+            str(sp["m2_learning_rate"]),
+            "--m2-weight-decay",
+            str(sp["m2_weight_decay"]),
+            "--bootstrap-resamples",
+            str(sp["bootstrap_resamples"]),
+        ]
+        if req.mode == "dry_run":
+            cmd.append("--dry-run")
+        return cmd, output_dir
     if req.study_id == "vard_study":
         sp = req.study_params
         cmd = [
@@ -1257,6 +1376,58 @@ def verify_study_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, A
         raise OutputIntegrityError(f"Study output directory missing: {output_dir}")
 
     subruns: dict[str, Any] = {}
+    if req.study_id == "two_stage_study":
+        required_files = (
+            "predictions.csv",
+            "outcomes.csv",
+            "risk_coverage_metrics.csv",
+            "causal_selection_metrics.csv",
+            "economic_diagnostics.csv",
+            "hypotheses.json",
+            "fold_diagnostics.csv",
+            "canonical_hashes.json",
+            "run.json",
+            "checksums.json",
+            "script_run.json",
+        )
+        missing = [f for f in required_files if not (output_dir / f).is_file()]
+        if missing:
+            raise OutputIntegrityError(
+                f"two_stage_study missing required output(s): {missing}"
+            )
+        checksums = _read_json(output_dir / "checksums.json")
+        for fname, expected_sha in checksums.items():
+            fpath = output_dir / fname
+            if not fpath.is_file():
+                raise OutputIntegrityError(
+                    f"checksums.json references missing file: {fname}"
+                )
+            actual_sha = _sha256_file(fpath)
+            if actual_sha != expected_sha:
+                raise OutputIntegrityError(
+                    f"SHA-256 mismatch for {fname}: expected {expected_sha}, got {actual_sha}"
+                )
+        pred_rows = _read_csv_rows(output_dir / "predictions.csv")
+        if not pred_rows:
+            raise OutputIntegrityError("predictions.csv is empty")
+        top_files: dict[str, dict[str, Any]] = {}
+        for fpath in sorted(output_dir.iterdir()):
+            if fpath.is_file() and fpath.name != "workflow_manifest.json":
+                top_files[fpath.name] = {
+                    "sha256": _sha256_file(fpath),
+                    "size_bytes": fpath.stat().st_size,
+                }
+        return {
+            "study_id": req.study_id,
+            "row_count": len(pred_rows),
+            "comparison_count": 9,
+            "total_output_files": len(top_files),
+            "output_files": top_files,
+            "subruns": subruns,
+            "file_count": len(top_files),
+            "files": top_files,
+            "predictions_rows": len(pred_rows),
+        }
     if req.study_id == "vard_study":
         required_files = (
             "predictions.csv",
@@ -1674,6 +1845,53 @@ def _collect_snapshot_provenance(
                     ),
                 }
             )
+        return records
+    if req.study_id == "two_stage_study":
+        instrument = str(req.study_params.get("instrument", "SPY"))
+        inst_members = {
+            "SPY": ("yahoo-finance-20261208", "etfs/SPY.csv"),
+            "QQQ": ("yahoo-finance-20261208", "etfs/QQQ.csv"),
+            "^GSPC": ("yahoo-finance-20261208", "indices/GSPC.csv"),
+        }
+        entries = [inst_members[instrument]]
+        if instrument in ("SPY", "QQQ"):
+            entries.append(("user-supplied-voo-20261208", "etfs/VOO.csv"))
+        for snap_id, member in entries:
+            manifest_path = (
+                repo_root
+                / "datasets"
+                / "market-data-daily"
+                / "snapshots"
+                / f"{snap_id}.yaml"
+            )
+            prices_path = (
+                repo_root
+                / "datasets"
+                / "market-data-daily"
+                / "files"
+                / snap_id
+                / member
+            )
+            if manifest_path.is_file():
+                manifest_data = yaml.safe_load(
+                    manifest_path.read_text(encoding="utf-8")
+                )
+                records.append(
+                    {
+                        "dataset": DATASET,
+                        "snapshot_id": snap_id,
+                        "manifest_path": str(manifest_path.relative_to(repo_root)),
+                        "manifest_sha256": _sha256_file(manifest_path),
+                        "declared_sha256": manifest_data.get("sha256"),
+                        "member": member,
+                        "member_sha256": (
+                            _sha256_file(prices_path) if prices_path.is_file() else None
+                        ),
+                        "point_in_time": manifest_data.get("validation", {}).get(
+                            "point_in_time"
+                        ),
+                    }
+                )
         return records
     seen_members: set[tuple[Path, str]] = set()
     for prof_name in _selected_profiles(req):
@@ -2536,6 +2754,21 @@ def render_study_summary(
         return _render_vt_summary(req, output_dir, verification, commit)
     if req.study_id == "confidence_pilot":
         return _render_confidence_pilot_summary(req, output_dir, verification, commit)
+    if req.study_id == "two_stage_study":
+        run = _read_json(output_dir / "run.json")
+        meta = run.get("execution_metadata") or {}
+        lines = [
+            f"## {req.spec.title}",
+            "",
+            f"- Execution ID: `{req.execution_id}`",
+            f"- Commit: `{commit or 'unknown'}`",
+            f"- Instrument: `{run.get('instrument', 'unknown')}`",
+            f"- Protocol: `{run.get('protocol', 'unknown')}`",
+            f"- Inference batch size: `{meta.get('inference_batch_size', 'unknown')}`",
+            f"- PIT verification: `{run.get('point_in_time', 'unverified')}`",
+            f"- Pretraining contamination: `{run.get('pretraining_contamination', 'unverified')}`",
+        ]
+        return "\n".join(lines) + "\n"
     if req.study_id == "vard_study":
         hyp = _read_json(output_dir / "hypotheses.json")
         run = _read_json(output_dir / "run.json")

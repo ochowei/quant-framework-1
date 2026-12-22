@@ -1,0 +1,77 @@
+name: Research 04 — Selective Prediction Two-Stage Study
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Execution mode (dry_run by default; exploratory_union requires rights confirmations)"
+        type: choice
+        options:
+          - dry_run
+          - exploratory_union
+        default: dry_run
+      data_rights_confirmed:
+        description: "I have verified rights to execute using the selected data"
+        type: boolean
+        default: false
+      publish_results_confirmed:
+        description: "I have verified rights to share results and logs on this public repository"
+        type: boolean
+        default: false
+      instrument:
+        description: "Target instrument"
+        type: choice
+        options:
+          - SPY
+          - QQQ
+          - "^GSPC"
+        default: SPY
+      protocol:
+        description: "Study protocol (E1 paper window, E2 full, E3 annual walk-forward)"
+        type: choice
+        options:
+          - E1
+          - E2
+          - E3
+        default: E3
+      seeds:
+        description: "Comma-separated random seeds"
+        type: string
+        default: "17"
+      inference_batch_size:
+        description: "Chronos inference batch size (D16 frozen default 64)"
+        type: string
+        default: "64"
+      m2_learning_rate:
+        description: "M2 AdamW learning rate"
+        type: string
+        default: "0.0003"
+      m2_weight_decay:
+        description: "M2 AdamW weight decay"
+        type: string
+        default: "0.01"
+      execution_id:
+        description: "Explicit isolated execution ID (optional)"
+        type: string
+        default: ""
+      bootstrap_resamples:
+        description: "Paired circular moving-block bootstrap resamples"
+        type: string
+        default: "5000"
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    uses: ./.github/workflows/reusable-research-study.yml
+    with:
+      study_id: two_stage_study
+      profile: spy
+      mode: ${{ inputs.mode }}
+      data_rights_confirmed: ${{ inputs.data_rights_confirmed }}
+      publish_results_confirmed: ${{ inputs.publish_results_confirmed }}
+      study_params_json: ${{ toJSON(inputs) }}
+      retention_days: 30
+      artifact_prefix: two-stage-study
+      timeout_minutes: 360

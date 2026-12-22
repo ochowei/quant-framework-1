@@ -105,4 +105,6 @@ markers = [
   "SP-069: VARD shared stream and selection",
   "SP-070: VARD matched inference and diagnostics",
   "SP-071: VARD reproducible study execution",
+  "SP-072: Two-Stage incremental value study controls and statistical inference",
+  "SP-073: Two-Stage reproducible study execution and REW integration",
 ]
