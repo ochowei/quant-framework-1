@@ -34,7 +34,13 @@ SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 ALLOCATION_RE = re.compile(r"^(\d{1,3})/(\d{1,3})$")
 SMA_PAIR_RE = re.compile(r"^(\d+)[/:](\d+)$")
 
-VALID_MODES = ("dry_run", "exploratory_union", "explicit_calendar")
+VALID_MODES = (
+    "dry_run",
+    "exploration",
+    "exploratory_union",
+    "explicit_calendar",
+    "formal_research",
+)
 REBALANCE_TIMINGS = ("auto", "period_end_close", "causal_period_boundary")
 STATIC_FREQUENCIES = ("none", "monthly", "quarterly", "semiannual", "annual")
 VT_FREQUENCIES = ("weekly", "monthly")
@@ -100,6 +106,7 @@ class StudySpec:
     dividend_choices: tuple[str, ...]
     allowed_param_keys: frozenset[str]
     uses_voo: bool
+    formal_contract_id: str | None = None
 
 
 STUDY_REGISTRY: dict[str, StudySpec] = {
@@ -247,6 +254,7 @@ STUDY_REGISTRY: dict[str, StudySpec] = {
             }
         ),
         uses_voo=True,
+        formal_contract_id="SP-074",
     ),
 }
 
@@ -778,6 +786,65 @@ def _validate_two_stage_study_params(
     }
 
 
+def _validate_formal_two_stage_params(study_params: Mapping[str, Any]) -> None:
+    """Fail closed unless one request is a member of the approved formal job matrix."""
+    seeds = str(study_params["seeds"]).split(",")
+    if len(seeds) != 1 or seeds[0] not in {"17", "18", "19"}:
+        raise WorkflowValidationError(
+            "formal_research requires exactly one seed from 17, 18, or 19"
+        )
+    seed = int(seeds[0])
+    instrument = study_params["instrument"]
+    protocol = study_params["protocol"]
+    if instrument == "^GSPC" and protocol == "E1":
+        raise WorkflowValidationError(
+            "formal_research does not include the ^GSPC/E1 matrix cell"
+        )
+    if study_params["inference_batch_size"] != 64:
+        raise WorkflowValidationError(
+            "formal_research requires inference_batch_size 64"
+        )
+    if study_params["bootstrap_resamples"] != 5000:
+        raise WorkflowValidationError(
+            "formal_research requires bootstrap_resamples 5000"
+        )
+
+    primary = (
+        study_params["m2_learning_rate"] == 0.0003
+        and study_params["m2_weight_decay"] == 0.01
+    )
+    seed_17_sensitivity = (
+        seed == 17
+        and study_params["m2_learning_rate"] == 0.0005
+        and study_params["m2_weight_decay"] == 0.0001
+    )
+    if not primary and not seed_17_sensitivity:
+        raise WorkflowValidationError(
+            "formal_research requires M2 primary parameters or the approved seed-17 sensitivity pair"
+        )
+
+
+FORMAL_CONTRACT_VALIDATORS: dict[str, Callable[[Mapping[str, Any]], None]] = {
+    "SP-074": _validate_formal_two_stage_params,
+}
+
+
+def _normalized_execution_mode(mode: str) -> str:
+    if mode == "formal_research":
+        return "formal_research"
+    if mode == "dry_run":
+        return "dry_run"
+    return "exploration"
+
+
+def _summary_execution_label(req: ValidatedRequest) -> str:
+    return (
+        "Formal research execution"
+        if req.mode == "formal_research"
+        else "Exploration only"
+    )
+
+
 def validate_request(
     raw: Mapping[str, Any],
     *,
@@ -802,6 +869,10 @@ def validate_request(
     if mode not in VALID_MODES:
         raise WorkflowValidationError(
             f"Unsupported mode {mode!r}; allowed: {list(VALID_MODES)}"
+        )
+    if mode == "formal_research" and spec.formal_contract_id is None:
+        raise WorkflowValidationError(
+            f"Study {study_id!r} has no registered formal contract"
         )
 
     raw_params = raw.get("study_params_json")
@@ -951,6 +1022,10 @@ def validate_request(
 
     cal_raw = _clean_str(common_val("calendar_path"))
     cal_sha_raw = _clean_str(common_val("calendar_sha256"))
+    if mode == "formal_research" and (cal_raw or cal_sha_raw):
+        raise WorkflowValidationError(
+            "formal_research does not allow an explicit calendar"
+        )
     if profile == "all" and (mode == "explicit_calendar" or cal_raw or cal_sha_raw):
         raise WorkflowValidationError(
             "Explicit calendar applies to a single profile and cannot be combined with profile='all'"
@@ -1014,6 +1089,15 @@ def validate_request(
         validated_study_params = _validate_study_specific_params(
             spec, raw, study_params
         )
+
+    if mode == "formal_research":
+        formal_validator = FORMAL_CONTRACT_VALIDATORS.get(spec.formal_contract_id or "")
+        if formal_validator is None:
+            raise WorkflowValidationError(
+                f"Study {study_id!r} has no validator for registered formal contract "
+                f"{spec.formal_contract_id!r}"
+            )
+        formal_validator(validated_study_params)
 
     return ValidatedRequest(
         study_id=study_id,
@@ -2021,8 +2105,13 @@ def write_workflow_manifest(
         else None
     )
 
+    is_formal = req.mode == "formal_research"
     limitations = [
-        "Exploratory workflow execution; not a formal registered result index (RESULT-003).",
+        (
+            "Formal research workflow execution is complete; Result registration remains pending until complete-output integrity, research analysis, independent reproduction, and Result acceptance pass."
+            if is_formal
+            else "Exploratory workflow execution; not a formal registered result index (RESULT-003)."
+        ),
         "Dataset snapshot point_in_time availability remains unverified.",
         "Historical out_of_sample / oos partition is not an independent prospective holdout.",
         "US primary 0 bps fee/tax defaults are scenario modeling assumptions (10 bps sensitivity evaluated where applicable).",
@@ -2038,7 +2127,9 @@ def write_workflow_manifest(
         "study_id": req.study_id,
         "asset": req.spec.asset,
         "execution_id": req.execution_id,
-        "classification": "exploration",
+        "classification": "formal" if is_formal else "exploration",
+        "execution_mode": _normalized_execution_mode(req.mode),
+        "result_registration_status": "pending" if is_formal else "not_applicable",
         "repository_commit": env_map.get("GITHUB_SHA") or git_commit,
         "git_ref": env_map.get("GITHUB_REF"),
         "worktree_clean_before_execution": worktree_clean,
@@ -2073,7 +2164,13 @@ def write_workflow_manifest(
             "calendar_path": req.calendar_rel,
             "calendar_sha256": req.calendar_sha256,
             "study_params": {
-                k: list(v) if isinstance(v, tuple) else v
+                k: (
+                    [int(seed) for seed in v.split(",")]
+                    if req.study_id == "two_stage_study" and k == "seeds"
+                    else list(v)
+                    if isinstance(v, tuple)
+                    else v
+                )
                 for k, v in req.study_params.items()
             },
         },
@@ -2157,7 +2254,7 @@ def _render_three_state_summary(
     lines = [
         "## Three-state regime study",
         "",
-        "**Exploration only.** Not verified PIT, prior freeze, or exact reproduction.",
+        f"**{_summary_execution_label(req)}.** Not verified PIT, prior freeze, or exact reproduction.",
         "",
         f"- Execution ID: `{req.execution_id}`",
         f"- Commit: `{commit or 'unknown'}`",
@@ -2222,7 +2319,7 @@ def _render_static_summary(
     lines = [
         f"## {req.spec.title}",
         "",
-        "**Exploration only.** Not verified PIT, prior freeze, or formal registered result.",
+        f"**{_summary_execution_label(req)}.** Not verified PIT, prior freeze, or formal registered result.",
         "",
         f"- Execution ID: `{req.execution_id}`",
         f"- Commit: `{commit or 'unknown'}`",
@@ -2307,7 +2404,7 @@ def _render_vt_summary(
     lines = [
         f"## {req.spec.title}",
         "",
-        "**Exploration only.** Post-hoc pairing diagnostics and historical OOS are not prospective validation.",
+        f"**{_summary_execution_label(req)}.** Post-hoc pairing diagnostics and historical OOS are not prospective validation.",
         "",
         f"- Execution ID: `{req.execution_id}`",
         f"- Commit: `{commit or 'unknown'}`",
@@ -2474,7 +2571,7 @@ def _render_gsa_summary(
     lines = [
         f"## {req.spec.title}",
         "",
-        "**Exploration only.** Post-hoc pairing diagnostics and historical OOS are not prospective validation.",
+        f"**{_summary_execution_label(req)}.** Post-hoc pairing diagnostics and historical OOS are not prospective validation.",
         "",
         f"- Execution ID: `{req.execution_id}`",
         f"- Commit: `{commit or 'unknown'}`",
@@ -2730,7 +2827,7 @@ def _render_confidence_pilot_summary(
             "",
             f"Total output files verified: **{verification.get('total_output_files', 0)}**.",
             "",
-            "> **Limitations:** Exploratory execution only. Random controls are post-hoc diagnostics, not tradable strategies. PIT availability is `unverified`. Historical OOS is not prospective validation. Actions Artifacts expire per retention policy (default 30 days) and do not replace formal `RESULT-001`–`RESULT-008` preservation.",
+            f"> **Limitations:** {_summary_execution_label(req)}. Random controls are post-hoc diagnostics, not tradable strategies. PIT availability is `unverified`. Historical OOS is not prospective validation. Actions Artifacts are temporary evidence under the configured retention period and do not replace formal `RESULT-002` or `RESULT-008`–`RESULT-010` acceptance.",
         ]
     )
     return "\n".join(lines)
@@ -2747,14 +2844,16 @@ def render_study_summary(
     """Render Markdown GitHub Actions summary strictly from verified study outputs."""
     commit = repo_commit or (manifest.get("repository_commit") if manifest else None)
     if req.study_id == "three_state_regime":
-        return _render_three_state_summary(req, output_dir, verification, commit)
-    if req.study_id == "static_rebalancing":
-        return _render_static_summary(req, output_dir, verification, commit)
-    if req.study_id == "volatility_targeting":
-        return _render_vt_summary(req, output_dir, verification, commit)
-    if req.study_id == "confidence_pilot":
-        return _render_confidence_pilot_summary(req, output_dir, verification, commit)
-    if req.study_id == "two_stage_study":
+        summary = _render_three_state_summary(req, output_dir, verification, commit)
+    elif req.study_id == "static_rebalancing":
+        summary = _render_static_summary(req, output_dir, verification, commit)
+    elif req.study_id == "volatility_targeting":
+        summary = _render_vt_summary(req, output_dir, verification, commit)
+    elif req.study_id == "confidence_pilot":
+        summary = _render_confidence_pilot_summary(
+            req, output_dir, verification, commit
+        )
+    elif req.study_id == "two_stage_study":
         run = _read_json(output_dir / "run.json")
         meta = run.get("execution_metadata") or {}
         lines = [
@@ -2762,14 +2861,16 @@ def render_study_summary(
             "",
             f"- Execution ID: `{req.execution_id}`",
             f"- Commit: `{commit or 'unknown'}`",
+            f"- Mode: `{req.mode}`",
+            f"- Classification: `{(manifest or {}).get('classification', 'exploration')}`",
             f"- Instrument: `{run.get('instrument', 'unknown')}`",
             f"- Protocol: `{run.get('protocol', 'unknown')}`",
             f"- Inference batch size: `{meta.get('inference_batch_size', 'unknown')}`",
             f"- PIT verification: `{run.get('point_in_time', 'unverified')}`",
             f"- Pretraining contamination: `{run.get('pretraining_contamination', 'unverified')}`",
         ]
-        return "\n".join(lines) + "\n"
-    if req.study_id == "vard_study":
+        summary = "\n".join(lines) + "\n"
+    elif req.study_id == "vard_study":
         hyp = _read_json(output_dir / "hypotheses.json")
         run = _read_json(output_dir / "run.json")
         analysis = run.get("analysis") or {}
@@ -2819,8 +2920,8 @@ def render_study_summary(
             f"| H05 | intersection-union | - | - | `{h05.get('status', 'NA')}` |"
         )
         lines.append("")
-        return "\n".join(lines)
-    if req.study_id == "shmm_study":
+        summary = "\n".join(lines)
+    elif req.study_id == "shmm_study":
         hyp = _read_json(output_dir / "hypotheses.json")
         run = _read_json(output_dir / "run.json")
         primary_period = hyp.get("primary_period", "historical_oos")
@@ -2862,8 +2963,17 @@ def render_study_summary(
                 f"| {hid} | {pt_s} | {mat_s} | {c95_s} | {c99_s} | `{h.get('verdict', 'NA')}` |"
             )
         lines.append("")
-        return "\n".join(lines)
-    return _render_gsa_summary(req, output_dir, verification, commit)
+        summary = "\n".join(lines)
+    else:
+        summary = _render_gsa_summary(req, output_dir, verification, commit)
+
+    if req.mode == "formal_research":
+        summary = (
+            summary.rstrip()
+            + "\n\n- Result registration status: `pending`; a successful workflow execution is not a registered formal Result.\n"
+            + "- Artifact: temporary transfer evidence under the configured Actions retention period; it is not a permanent Result record.\n"
+        )
+    return summary
 
 
 def render_dry_run_summary(req: ValidatedRequest, command: Sequence[str]) -> str:

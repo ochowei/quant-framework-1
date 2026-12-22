@@ -123,7 +123,7 @@ Exploration MUST be distinguished from formal research; a formal run requires fi
 
 ### ARCH-022 — Experiment evidence preservation
 
-Formal runs MUST preserve sufficient actual execution and result evidence for subsequent verification and independent reproduction.
+Formal runs MUST preserve a minimally sufficient result and provenance record for subsequent verification and independent reproduction. Complete original outputs MUST remain available until their integrity checks, applicable research analysis and required independent reproduction are complete; they MAY then be discarded under the predeclared retention plan when their necessary evidence is captured in the immutable Result record.
 
 ### ARCH-023 — Research integrity
 

@@ -4,10 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Execution mode (dry_run by default; exploratory_union requires rights confirmations)"
+        description: "Execution mode (dry_run by default; exploration requires rights confirmations)"
         type: choice
         options:
           - dry_run
+          - exploration
           - exploratory_union
         default: dry_run
       data_rights_confirmed:

@@ -36,7 +36,7 @@ For applicable model or strategy selection, MUST distinguish training/in-sample,
 
 ### EXP-005 — Complete search record
 
-Formal experiment records MUST preserve the full searched candidate set, parameter search range and failed runs rather than only selected winners.
+Formal experiment records MUST preserve the full searched candidate set, parameter search range, and success, failure or uncompleted status rather than only selected winners. A concise record of each candidate's identity, settings and outcome is sufficient; original per-candidate files and full logs do not all require permanent preservation.
 
 ### EXP-006 — Comparable evaluation
 
@@ -52,7 +52,7 @@ MUST report unresolved applicable look-ahead, survivorship, leakage, selection, 
 
 ### EXP-009 — Reproduction conditions
 
-Before formal verification, MUST define exact equality or justified numeric/statistical tolerances, applicable seeds and conditions for nondeterminism; preserve original results and run reproduction independently under pinned conditions.
+Before formal verification, MUST define exact equality or justified numeric/statistical tolerances, applicable seeds and conditions for nondeterminism; retain complete original outputs through the required independent reproduction and run it under pinned conditions. After the required checks finish, permanent retention follows RESULT-002 and the actual saved and discarded scope is recorded under RESULT-009 and RESULT-010.
 
 ### EXP-010 — No live trading in verification
 
@@ -64,7 +64,7 @@ Before formal execution, MUST establish the intended method, actual asset and Sn
 
 ### EXP-012 — Actual Run provenance
 
-A formal Run MUST record the actual pinned conditions required by ARCH-015 and the actual result location.
+A formal Run MUST record the actual pinned conditions required by ARCH-015, its temporary execution-output location while needed, and its Result record location when registration is complete. Formal execution and formal Result registration are distinct states.
 
 ### EXP-013 — Execution independence
 

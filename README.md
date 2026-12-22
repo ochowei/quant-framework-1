@@ -15,7 +15,7 @@ Minimal quantitative research repository for reusable frameworks, datasets, libr
 | `outputs/local/` | Local run outputs (ignored by Git) |
 | `outputs/index/` | Versioned indexes of preserved formal research results |
 
-Research notes and long-form reports may live outside Git. The repository retains the information needed to reproduce formal research. Preserve actual snapshots and results with SHA-256 verification; no specific storage platform or location metadata is required. Keep private storage identifiers outside Git. See [AGENTS.md](AGENTS.md) for development and research conventions.
+Research notes and long-form reports may live outside Git. Formal Results retain enough conclusions, provenance, candidate statuses and acceptance evidence to understand and independently reproduce the work; complete raw outputs need remain available only through required integrity, analysis and reproduction gates. Apply existing file and hosting capacity limits without requiring an external storage service. Keep private storage identifiers outside Git. See [AGENTS.md](AGENTS.md) for development and research conventions.
 
 Under the current specification-driven contract, the [architecture specification](specs/architecture.md), [specification standard](specs/specification-standard.md) and domain Specs govern the repository. Use [AGENTS.md](AGENTS.md) for operation, the [contract index](docs/asset-contract.md) for navigation, and the non-normative [glossary](docs/glossary.md) for terminology references.
 
@@ -48,11 +48,11 @@ For history-sensitive changes, use `uv run --locked python tools/check_repo.py -
 
 ## Manual research workflows
 
-Four manual `workflow_dispatch` workflows execute registered quantitative research Scripts via the shared `workflow_call` workflow [`.github/workflows/reusable-research-study.yml`](.github/workflows/reusable-research-study.yml) and [`tools/research_workflow.py`](tools/research_workflow.py) under [the research execution workflow contract](specs/repository/research-execution-workflow.md) (`REW-001`–`REW-006`):
+Manual `workflow_dispatch` workflows execute registered quantitative research Scripts via the shared `workflow_call` workflow [`.github/workflows/reusable-research-study.yml`](.github/workflows/reusable-research-study.yml) and [`tools/research_workflow.py`](tools/research_workflow.py) under [the research execution workflow contract](specs/repository/research-execution-workflow.md) (`REW-001`–`REW-007`):
 
 - `three-state-regime-study.yml` (`scripts.three_state_regime_reproduction`)
 - `static-rebalancing-study.yml` (`scripts.static_rebalancing_study`)
 - `volatility-targeting-study.yml` (`scripts.volatility_targeting_study`)
 - `gradual-sma-study.yml` (`scripts.gradual_sma_study`)
 
-Defaults run in `dry_run` without processing market data; real execution requires confirming both `data_rights_confirmed` and `publish_results_confirmed`. Summary tables and 30-day Artifacts hold exploratory results under `outputs/local/<asset>/<execution-id>/` and do not replace formal preservation in `outputs/index/`. To onboard a future research Script, register it in [`tools/research_workflow.py`](tools/research_workflow.py), add a thin `workflow_dispatch` caller workflow delegating to `.github/workflows/reusable-research-study.yml`, and add corresponding tests.
+Defaults run in `dry_run` without processing market data. Real execution requires confirming data-use rights and publication rights where outputs are public. `exploration` is the shared exploratory mode; `formal_research` is available only to a Study with a frozen, explicitly registered contract. Formal execution remains pending until separate Result acceptance completes. Summary tables and temporary Actions Artifacts do not replace the minimally sufficient, selective-preservation record in `outputs/index/`. To onboard a future research Script, register its contracts in [`tools/research_workflow.py`](tools/research_workflow.py), add a thin caller workflow delegating to `.github/workflows/reusable-research-study.yml`, and add corresponding tests.

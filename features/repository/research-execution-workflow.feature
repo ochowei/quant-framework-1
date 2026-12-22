@@ -34,6 +34,39 @@ Feature: Unified research execution workflow
     Then "workflow_manifest.json" is created exclusively with output SHA-256 digests and exploration classification
     And existing study output files remain byte-unchanged
 
+  @REW-007
+  Scenario: Reject a formal job without both rights confirmations
+    Given a workflow study request for "two_stage_study" in mode "formal_research" without publish confirmation
+    When the workflow request is validated
+    Then validation fails with a rights confirmation error
+
+  @REW-007
+  Scenario: Reject formal mode for a study without an approved formal contract
+    Given an authorized workflow study request for "static_rebalancing" in mode "formal_research"
+    When the workflow request is validated
+    Then validation fails because no formal contract is registered for the study
+
+  @REW-007
+  Scenario: Classify a fixed Two-Stage formal job in its manifest
+    Given a valid synthetic formal output directory for the Two-Stage study
+    When output integrity verification and manifest generation run
+    Then "workflow_manifest.json" records formal classification, fixed matrix inputs, and pending Result registration
+    And existing study output files remain byte-unchanged
+
+  @REW-007
+  Scenario: Classify an exploration request with the common mode
+    Given a valid synthetic exploration output directory for the Two-Stage study using mode "exploration"
+    When output integrity verification and manifest generation run
+    Then "workflow_manifest.json" records exploration classification and no formal Result registration
+    And existing study output files remain byte-unchanged
+
+  @REW-007
+  Scenario: Expose common execution modes at every manual research entrypoint
+    Given the repository's registered manual research entrypoints
+    When their workflow mode choices are inspected
+    Then every entrypoint offers dry_run and exploration with dry_run as default
+    And only the contracted Two-Stage entrypoint offers formal_research
+
   @REW-005
   Scenario: Render GitHub Actions summary strictly from study output metrics and diagnostics
     Given a valid synthetic study output directory for "gradual_sma" with metrics, comparisons, and pairing diagnostics

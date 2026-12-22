@@ -4,11 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Execution mode (dry_run by default; exploratory_union requires rights confirmations)"
+        description: "Execution mode (formal_research uses the frozen Study contract and requires both rights confirmations)"
         type: choice
         options:
           - dry_run
+          - exploration
           - exploratory_union
+          - formal_research
         default: dry_run
       data_rights_confirmed:
         description: "I have verified rights to execute using the selected data"
@@ -72,6 +74,6 @@ jobs:
       data_rights_confirmed: ${{ inputs.data_rights_confirmed }}
       publish_results_confirmed: ${{ inputs.publish_results_confirmed }}
       study_params_json: ${{ toJSON(inputs) }}
-      retention_days: 30
+      retention_days: ${{ inputs.mode == 'formal_research' && 90 || 30 }}
       artifact_prefix: two-stage-study
       timeout_minutes: 360
