@@ -49,13 +49,12 @@ Feature: Unified research execution workflow
   @REW-004 @REW-005 @REW-006 @REW-007 @SP-074
   Scenario: Preserve truthful provenance for an opted-in direct formal execution
     Given a valid synthetic formal output directory for the Two-Stage study
-    And the execution channel is the Study-approved direct REW runner
-    When output integrity verification, direct-runner summary rendering, and manifest generation run
+    When the direct REW runner verifies outputs and writes its manifest and summary
     Then the manifest records direct_rew_runner and pending Result registration
     And the manifest has no GitHub run identifiers and no Actions Artifact metadata
     And the manifest identifies the repository-relative output directory
-    And the summary is emitted to standard output with no Actions Artifact retention claim
-    And canonical study outputs remain byte-unchanged
+    And the summary identifies direct execution without an Actions Artifact retention claim
+    And existing study output files remain byte-unchanged
 
   @REW-007
   Scenario: Classify a fixed Two-Stage formal job in its manifest
