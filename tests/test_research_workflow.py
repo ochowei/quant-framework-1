@@ -1144,9 +1144,7 @@ def when_verify_and_write_manifest(bdd_state: dict[str, Any]):
 
 
 
-@when(
-    "the direct REW runner verifies outputs and writes its manifest and summary"
-)
+@when("the direct REW runner verifies outputs and writes its manifest and summary")
 def when_direct_runner_writes_manifest_and_summary(bdd_state: dict[str, Any]):
     mod = _require_workflow_tool()
     req = bdd_state["validated"]

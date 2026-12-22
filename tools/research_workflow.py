@@ -3111,9 +3111,9 @@ def execute_workflow_request(
         channel = _execution_channel(env_map)
         req = validate_request(raw, repo_root=repo_root, execution_id=execution_id)
         if (
-        req.mode == "formal_research"
-        and channel not in req.spec.formal_execution_channels
-    ):
+            req.mode == "formal_research"
+            and channel not in req.spec.formal_execution_channels
+        ):
             raise WorkflowValidationError(
                 f"Study {req.study_id!r} does not authorize formal execution "
                 f"through {channel!r}"
