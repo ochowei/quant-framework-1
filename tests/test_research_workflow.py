@@ -1143,7 +1143,6 @@ def when_verify_and_write_manifest(bdd_state: dict[str, Any]):
     bdd_state["manifest_path"] = manifest_path
 
 
-
 @when("the direct REW runner verifies outputs and writes its manifest and summary")
 def when_direct_runner_writes_manifest_and_summary(bdd_state: dict[str, Any]):
     mod = _require_workflow_tool()
@@ -1250,7 +1249,6 @@ def then_formal_manifest_created(bdd_state: dict[str, Any]):
         "m2_weight_decay": 0.01,
         "bootstrap_resamples": 5000,
     }
-
 
 
 @then("the manifest records direct_rew_runner and pending Result registration")
