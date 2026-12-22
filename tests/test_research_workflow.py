@@ -794,6 +794,11 @@ def test_bdd_common_exploration_mode():
     pass
 
 
+@scenario(FEATURE, "Expose common execution modes at every manual research entrypoint")
+def test_bdd_common_modes_all_entrypoints():
+    pass
+
+
 @scenario(
     FEATURE,
     "Render GitHub Actions summary strictly from study output metrics and diagnostics",
@@ -805,6 +810,43 @@ def test_bdd_render_summary_strictly():
 @pytest.fixture
 def bdd_state(tmp_path: Path) -> dict[str, Any]:
     return {"root": tmp_path}
+
+
+@given(
+    "the repository's registered manual research entrypoints",
+    target_fixture="manual_mode_inputs",
+)
+def given_registered_manual_entrypoints():
+    inputs = {}
+    for path in sorted((ROOT / ".github" / "workflows").glob("*study.yml")):
+        workflow = _load_workflow_yaml(path.name)
+        if "workflow_dispatch" not in workflow["on"]:
+            continue
+        inputs[path.name] = workflow["on"]["workflow_dispatch"]["inputs"]["mode"]
+    return inputs
+
+
+@when("their workflow mode choices are inspected", target_fixture="manual_mode_options")
+def when_inspect_manual_entrypoint_modes(manual_mode_inputs):
+    return manual_mode_inputs
+
+
+@then("every entrypoint offers dry_run and exploration with dry_run as default")
+def then_common_modes_are_offered(manual_mode_options):
+    assert manual_mode_options
+    for mode_input in manual_mode_options.values():
+        assert mode_input["default"] == "dry_run"
+        assert {"dry_run", "exploration"} <= set(mode_input["options"])
+
+
+@then("only the contracted Two-Stage entrypoint offers formal_research")
+def then_only_contracted_entrypoint_offers_formal_mode(manual_mode_options):
+    formal_entrypoints = {
+        workflow
+        for workflow, mode_input in manual_mode_options.items()
+        if "formal_research" in mode_input["options"]
+    }
+    assert formal_entrypoints == {"two-stage-study.yml"}
 
 
 @given(
