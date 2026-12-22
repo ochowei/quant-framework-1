@@ -2125,7 +2125,9 @@ def write_workflow_manifest(
     run_attempt = (
         env_map.get("GITHUB_RUN_ATTEMPT") if channel == "github_actions" else None
     )
-    repo_slug = env_map.get("GITHUB_REPOSITORY") if channel == "github_actions" else None
+    repo_slug = (
+        env_map.get("GITHUB_REPOSITORY") if channel == "github_actions" else None
+    )
     server_url = env_map.get("GITHUB_SERVER_URL", "https://github.com")
     run_url = (
         f"{server_url}/{repo_slug}/actions/runs/{run_id}"
@@ -3017,7 +3019,9 @@ def render_study_summary(
     elif channel == "github_actions":
         artifact = (manifest or {}).get("artifact") or {}
         days = artifact.get("retention_days", req.retention_days)
-        artifact_name = artifact.get("name", f"{req.artifact_prefix}-{req.execution_id}")
+        artifact_name = artifact.get(
+            "name", f"{req.artifact_prefix}-{req.execution_id}"
+        )
         summary += (
             f"- Artifact: temporary transfer evidence for {days} days "
             f"(`{artifact_name}`); it is not a permanent Result record.\n"
@@ -3025,9 +3029,7 @@ def render_study_summary(
     else:
         summary += "- Artifact and workspace provenance: unverified.\n"
     if req.mode == "formal_research":
-        summary += (
-            "- Result registration status: `pending`; a successful workflow execution is not a registered formal Result.\n"
-        )
+        summary += "- Result registration status: `pending`; a successful workflow execution is not a registered formal Result.\n"
     return summary
 
 
@@ -3109,9 +3111,9 @@ def execute_workflow_request(
         channel = _execution_channel(env_map)
         req = validate_request(raw, repo_root=repo_root, execution_id=execution_id)
         if (
-            req.mode == "formal_research"
-            and channel not in req.spec.formal_execution_channels
-        ):
+        req.mode == "formal_research"
+        and channel not in req.spec.formal_execution_channels
+    ):
             raise WorkflowValidationError(
                 f"Study {req.study_id!r} does not authorize formal execution "
                 f"through {channel!r}"

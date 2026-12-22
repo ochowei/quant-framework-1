@@ -1144,7 +1144,9 @@ def when_verify_and_write_manifest(bdd_state: dict[str, Any]):
 
 
 
-@when("the direct REW runner verifies outputs and writes its manifest and summary")
+@when(
+    "the direct REW runner verifies outputs and writes its manifest and summary"
+)
 def when_direct_runner_writes_manifest_and_summary(bdd_state: dict[str, Any]):
     mod = _require_workflow_tool()
     req = bdd_state["validated"]
@@ -1277,7 +1279,9 @@ def then_direct_manifest_has_relative_output_directory(bdd_state: dict[str, Any]
     assert manifest["output_directory"] == expected
 
 
-@then("the summary identifies direct execution without an Actions Artifact retention claim")
+@then(
+    "the summary identifies direct execution without an Actions Artifact retention claim"
+)
 def then_direct_summary_has_truthful_artifact_status(bdd_state: dict[str, Any]):
     summary = bdd_state["summary_md"]
     assert "Execution channel: `direct_rew_runner`" in summary
@@ -2334,7 +2338,9 @@ def test_formal_two_stage_manifest_classification_and_inputs(tmp_path):
     assert "Actions Artifact: none" in summary
 
 
-@pytest.mark.requirement("REW-003", "REW-004", "REW-005", "REW-006", "REW-007", "SP-074")
+@pytest.mark.requirement(
+    "REW-003", "REW-004", "REW-005", "REW-006", "REW-007", "SP-074"
+)
 def test_direct_formal_runner_uses_truthful_provenance_and_prints_summary(
     tmp_path, capsys
 ):
@@ -2374,9 +2380,7 @@ def test_direct_formal_runner_uses_truthful_provenance_and_prints_summary(
     assert payload["execution_channel"] == "direct_rew_runner"
     assert payload["artifact_name"] is None
     out = tmp_path / payload["output_dir"]
-    manifest = json.loads(
-        (out / "workflow_manifest.json").read_text(encoding="utf-8")
-    )
+    manifest = json.loads((out / "workflow_manifest.json").read_text(encoding="utf-8"))
     assert manifest["execution_channel"] == "direct_rew_runner"
     assert manifest["github_run_id"] is None
     assert manifest["github_run_attempt"] is None
@@ -2405,9 +2409,7 @@ def test_direct_execution_id_is_collision_resistant():
 def test_execution_refuses_to_reuse_existing_output_directory(tmp_path):
     mod = _require_workflow_tool()
     execution_id = "direct-output-already-exists"
-    output_dir = (
-        tmp_path / "outputs" / "local" / "two_stage_study" / execution_id
-    )
+    output_dir = tmp_path / "outputs" / "local" / "two_stage_study" / execution_id
     output_dir.mkdir(parents=True)
     called = False
 
