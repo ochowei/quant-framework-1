@@ -2105,7 +2105,7 @@ def test_two_stage_study_rew_validation_command_and_integrity(tmp_path):
         rw.verify_study_outputs(req, out_dir)
 
 
-@pytest.mark.requirement("REW-007")
+@pytest.mark.requirement("REW-007", "SP-074")
 def test_formal_two_stage_mode_enforces_frozen_job_matrix(tmp_path):
     mod = _require_workflow_tool()
     workflow = _load_workflow_yaml("two-stage-study.yml")
