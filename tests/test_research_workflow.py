@@ -810,7 +810,7 @@ def bdd_state(tmp_path: Path) -> dict[str, Any]:
 def given_missing_publish_rights(bdd_state: dict[str, Any], study_id: str, mode: str):
     bdd_state["request"] = {
         "study_id": study_id,
-        "profile": "all",
+        "profile": "spy" if study_id == "two_stage_study" else "all",
         "mode": mode,
         "data_rights_confirmed": True,
         "publish_results_confirmed": False,
