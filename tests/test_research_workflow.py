@@ -2102,6 +2102,11 @@ def test_formal_two_stage_mode_enforces_frozen_job_matrix(tmp_path):
         request(seeds="18", learning_rate=0.0005, weight_decay=0.0001),
         request(seeds="17", learning_rate=0.0005, weight_decay=0.01),
         request(study_id="static_rebalancing"),
+        {
+            **request(),
+            "calendar_path": "calendars/custom.json",
+            "calendar_sha256": "a" * 64,
+        },
     ]
     for index, raw in enumerate(invalid):
         with pytest.raises(mod.WorkflowValidationError):
@@ -2151,6 +2156,12 @@ def test_formal_two_stage_manifest_classification_and_inputs(tmp_path):
         "formal research workflow execution"
         in " ".join(manifest["limitations"]).lower()
     )
+    summary = mod.render_study_summary(req, out, verification, manifest=manifest)
+    assert "Classification: `formal`" in summary
+    assert (
+        "complete durable preservation and a RESULT index are still required" in summary
+    )
+    assert "temporary transfer evidence" in summary
 
 
 def test_two_stage_study_execute_workflow_request_end_to_end(tmp_path, monkeypatch):
