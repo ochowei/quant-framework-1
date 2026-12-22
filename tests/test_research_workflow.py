@@ -2085,7 +2085,7 @@ def test_formal_two_stage_mode_enforces_frozen_job_matrix(tmp_path):
         request(), repo_root=tmp_path, execution_id="formal-spy-e3-s17"
     )
     assert baseline.mode == "formal_research"
-    assert baseline.study_params["seeds"] == [17]
+    assert baseline.study_params["seeds"] == "17"
 
     sensitivity = mod.validate_request(
         request(learning_rate=0.0005, weight_decay=0.0001),
@@ -2147,7 +2147,10 @@ def test_formal_two_stage_manifest_classification_and_inputs(tmp_path):
     assert manifest["classification"] == "formal"
     assert manifest["inputs"]["mode"] == "formal_research"
     assert manifest["inputs"]["study_params"]["seeds"] == [17]
-    assert "formal execution" in " ".join(manifest["limitations"]).lower()
+    assert (
+        "formal research workflow execution"
+        in " ".join(manifest["limitations"]).lower()
+    )
 
 
 def test_two_stage_study_execute_workflow_request_end_to_end(tmp_path, monkeypatch):
