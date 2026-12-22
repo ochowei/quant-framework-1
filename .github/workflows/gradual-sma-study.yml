@@ -13,10 +13,11 @@ on:
           - spy_3x
         default: all
       mode:
-        description: "Dry run, exploratory date union, or explicit calendar (single profile only)"
+        description: "Dry run, common exploration mode, or legacy explicit calendar mode (single profile only)"
         type: choice
         options:
           - dry_run
+          - exploration
           - exploratory_union
           - explicit_calendar
         default: dry_run

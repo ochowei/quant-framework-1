@@ -12,10 +12,11 @@ on:
           - spy_3x
         default: tw_2x
       mode:
-        description: "Dry run, exploratory date union, or explicit calendar"
+        description: "Dry run, common exploration mode, or legacy explicit calendar mode"
         type: choice
         options:
           - dry_run
+          - exploration
           - exploratory_union
           - explicit_calendar
         default: dry_run
