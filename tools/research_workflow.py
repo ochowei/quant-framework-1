@@ -1419,6 +1419,11 @@ def verify_study_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, A
                 }
         return {
             "study_id": req.study_id,
+            "row_count": len(pred_rows),
+            "comparison_count": 9,
+            "total_output_files": len(top_files),
+            "output_files": top_files,
+            "subruns": subruns,
             "file_count": len(top_files),
             "files": top_files,
             "predictions_rows": len(pred_rows),
@@ -1840,6 +1845,53 @@ def _collect_snapshot_provenance(
                     ),
                 }
             )
+        return records
+    if req.study_id == "two_stage_study":
+        instrument = str(req.study_params.get("instrument", "SPY"))
+        inst_members = {
+            "SPY": ("yahoo-finance-20261208", "etfs/SPY.csv"),
+            "QQQ": ("yahoo-finance-20261208", "etfs/QQQ.csv"),
+            "^GSPC": ("yahoo-finance-20261208", "indices/GSPC.csv"),
+        }
+        entries = [inst_members[instrument]]
+        if instrument in ("SPY", "QQQ"):
+            entries.append(("user-supplied-voo-20261208", "etfs/VOO.csv"))
+        for snap_id, member in entries:
+            manifest_path = (
+                repo_root
+                / "datasets"
+                / "market-data-daily"
+                / "snapshots"
+                / f"{snap_id}.yaml"
+            )
+            prices_path = (
+                repo_root
+                / "datasets"
+                / "market-data-daily"
+                / "files"
+                / snap_id
+                / member
+            )
+            if manifest_path.is_file():
+                manifest_data = yaml.safe_load(
+                    manifest_path.read_text(encoding="utf-8")
+                )
+                records.append(
+                    {
+                        "dataset": DATASET,
+                        "snapshot_id": snap_id,
+                        "manifest_path": str(manifest_path.relative_to(repo_root)),
+                        "manifest_sha256": _sha256_file(manifest_path),
+                        "declared_sha256": manifest_data.get("sha256"),
+                        "member": member,
+                        "member_sha256": (
+                            _sha256_file(prices_path) if prices_path.is_file() else None
+                        ),
+                        "point_in_time": manifest_data.get("validation", {}).get(
+                            "point_in_time"
+                        ),
+                    }
+                )
         return records
     seen_members: set[tuple[Path, str]] = set()
     for prof_name in _selected_profiles(req):

@@ -1944,9 +1944,7 @@ def test_two_stage_study_execute_workflow_request_end_to_end(tmp_path, monkeypat
             f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest()
             for f in canon_files
         }
-        (out_dir / "canonical_hashes.json").write_text(
-            json.dumps(ch), encoding="utf-8"
-        )
+        (out_dir / "canonical_hashes.json").write_text(json.dumps(ch), encoding="utf-8")
         (out_dir / "run.json").write_text(
             json.dumps(
                 {
@@ -1962,8 +1960,7 @@ def test_two_stage_study_execute_workflow_request_end_to_end(tmp_path, monkeypat
         )
         all_files = (*canon_files, "canonical_hashes.json", "run.json")
         cs = {
-            f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest()
-            for f in all_files
+            f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest() for f in all_files
         }
         (out_dir / "checksums.json").write_text(json.dumps(cs), encoding="utf-8")
         return subprocess.CompletedProcess(cmd, returncode=0)
@@ -2038,4 +2035,3 @@ def test_two_stage_study_execute_workflow_request_end_to_end(tmp_path, monkeypat
     assert exec_id in summary
     assert "d0bb357a1967f69f12cee3bc4c165fc8237feeae" in summary
     assert "64" in summary
-
