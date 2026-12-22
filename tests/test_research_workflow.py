@@ -1906,3 +1906,136 @@ def test_two_stage_study_rew_validation_command_and_integrity(tmp_path):
     (out_dir / "script_run.json").unlink()
     with pytest.raises(rw.OutputIntegrityError, match="missing required"):
         rw.verify_study_outputs(req, out_dir)
+
+
+def test_two_stage_study_execute_workflow_request_end_to_end(tmp_path, monkeypatch):
+    import hashlib
+    import subprocess
+
+    import scripts.two_stage_study as ts_script
+    from tools import research_workflow as rw
+
+    canon_files = (
+        "predictions.csv",
+        "outcomes.csv",
+        "risk_coverage_metrics.csv",
+        "causal_selection_metrics.csv",
+        "economic_diagnostics.csv",
+        "hypotheses.json",
+        "fold_diagnostics.csv",
+    )
+    exec_id = "ts-e2e-rew-check"
+
+    real_run = subprocess.run
+
+    def _fake_fw_subprocess(cmd, *args, **kwargs):
+        if "two-stage-study" not in cmd:
+            return real_run(cmd, *args, **kwargs)
+        assert kwargs.get("check") is False
+        out_idx = cmd.index("--output") + 1
+        out_dir = Path(cmd[out_idx])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for f in canon_files:
+            if f.endswith(".json"):
+                (out_dir / f).write_text("{}\n", encoding="utf-8")
+            else:
+                (out_dir / f).write_text("col\nval\n", encoding="utf-8")
+        ch = {
+            f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest()
+            for f in canon_files
+        }
+        (out_dir / "canonical_hashes.json").write_text(
+            json.dumps(ch), encoding="utf-8"
+        )
+        (out_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "execution_id": exec_id,
+                    "instrument": "SPY",
+                    "protocol": "E2",
+                    "point_in_time": "unverified",
+                    "pretraining_contamination": "unverified",
+                    "execution_metadata": {"inference_batch_size": 64},
+                }
+            ),
+            encoding="utf-8",
+        )
+        all_files = (*canon_files, "canonical_hashes.json", "run.json")
+        cs = {
+            f: hashlib.sha256((out_dir / f).read_bytes()).hexdigest()
+            for f in all_files
+        }
+        (out_dir / "checksums.json").write_text(json.dumps(cs), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, returncode=0)
+
+    monkeypatch.setattr(ts_script.subprocess, "run", _fake_fw_subprocess)
+
+    def _invoke_real_script(cmd, cwd, env, check):
+        assert check is True
+        mod_idx = cmd.index("-m") + 1
+        assert cmd[mod_idx] == "scripts.two_stage_study"
+        rc = ts_script.main(cmd[mod_idx + 1 :])
+        if rc != 0:
+            raise subprocess.CalledProcessError(rc, cmd)
+        return subprocess.CompletedProcess(cmd, returncode=0)
+
+    step_summary = tmp_path / "summary.md"
+    gh_output = tmp_path / "gh_output.txt"
+    payload = rw.execute_workflow_request(
+        {
+            "study_id": "two_stage_study",
+            "profile": "spy",
+            "mode": "exploratory_union",
+            "data_rights_confirmed": "true",
+            "publish_results_confirmed": "true",
+            "study_params_json": json.dumps(
+                {
+                    "mode": "exploratory_union",
+                    "data_rights_confirmed": True,
+                    "publish_results_confirmed": True,
+                    "instrument": "SPY",
+                    "protocol": "E2",
+                    "seeds": "17",
+                    "inference_batch_size": "64",
+                    "m2_learning_rate": "0.0003",
+                    "m2_weight_decay": "0.01",
+                    "execution_id": exec_id,
+                    "bootstrap_resamples": "100",
+                }
+            ),
+        },
+        repo_root=tmp_path,
+        execution_id=exec_id,
+        step_summary_path=step_summary,
+        github_output_path=gh_output,
+        env={"GITHUB_SHA": "d0bb357a1967f69f12cee3bc4c165fc8237feeae"},
+        runner=_invoke_real_script,
+    )
+
+    assert payload["executed"] is True
+    assert payload["execution_id"] == exec_id
+    assert payload["repository_commit"] == "d0bb357a1967f69f12cee3bc4c165fc8237feeae"
+    assert payload["row_count"] == 1
+    assert payload["total_output_files"] == 11
+
+    out_dir = tmp_path / payload["output_dir"]
+    script_run = json.loads((out_dir / "script_run.json").read_text(encoding="utf-8"))
+    assert script_run["asset"] == "two_stage_study"
+    assert script_run["execution_id"] == exec_id
+    assert script_run["instrument"] == "SPY"
+    assert script_run["protocol"] == "E2"
+    assert script_run["returncode"] == 0
+    assert script_run["status"] == "ok"
+
+    manifest = json.loads(
+        (out_dir / "workflow_manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["execution_id"] == exec_id
+    assert manifest["repository_commit"] == "d0bb357a1967f69f12cee3bc4c165fc8237feeae"
+    assert manifest["inputs"]["study_params"]["inference_batch_size"] == 64
+
+    summary = step_summary.read_text(encoding="utf-8")
+    assert exec_id in summary
+    assert "d0bb357a1967f69f12cee3bc4c165fc8237feeae" in summary
+    assert "64" in summary
+
