@@ -54,4 +54,4 @@ Feature: Preserve formal history
   Scenario: Reject a discarded output marked retrievable
     Given a valid version 2 formal Result record with synthetic research conclusions
     When a discarded source output is marked retrievable
-    Then the formal Result index fails validation
+    Then the index rejects a discarded output marked retrievable
