@@ -59,3 +59,40 @@ as a missing XKRX session within its calendar coverage.
 The original Yahoo Finance review notes include missing sessions for `^N225`
 and `^HSI` and a non-session date for `^N225`. Point-in-time availability is
 unverified for all sources.
+
+## Candidate Yahoo Finance US stock coverage
+
+The proposed scope uses the existing `yahoo-finance` source for AAPL, MSFT,
+GOOGL, META, AMZN, ORCL, CRM, NOW, NVDA, AMD, AVGO, ARM, QCOM, TSM, INTC, MU,
+ASML, AMAT, LRCX, and KLAC. These are US-listed instruments, including ADRs;
+use each instrument's US listing calendar and exchange-local session dates.
+Request daily prices and corporate actions starting 2016-01-01, with the
+exclusive end date set to the calendar day after the latest completed US
+session. Preserve actual listing, ticker continuity, and provider coverage.
+In particular, ARM's current listing starts in September 2023, and Yahoo's
+META series may include its earlier FB history.
+
+Use yfinance with `auto_adjust=False`, `back_adjust=False`, `actions=True`,
+`repair=False`, `keepna=True`, `interval="1d"`, and
+`multi_level_index=False`. Preserve the nine CSV columns described in the
+dataset definition. Yahoo's historical OHLC reflects its split adjustment.
+Keep the separately reported dividend-adjusted `Adj Close` and corporate
+actions, with no second adjustment to OHLC. Record the exact acquisition
+settings and package version. Any change to the current source or field
+semantics requires a versioned definition under the
+[Dataset contract](../../specs/repository/dataset.md).
+
+Before registering a snapshot, compare each symbol's dates with its exchange
+sessions and inspect empty data, ordering, duplicates, missing or non-session
+dates, OHLC bounds, nonfinite and missing values, price and volume validity,
+large price moves, and dividends and splits. Explain material discrepancies
+with traceable evidence and preserve upstream values. Review publication
+rights under the [Governance contract](../../specs/repository/governance.md)
+and verify every preserved CSV and the collection digest under the
+[Snapshot contract](../../specs/repository/snapshot.md).
+
+This candidate describes prospective coverage. PIT availability is unverified
+without independent historical publication evidence. The acquisition timestamp
+records retrieval only. The requested symbols were selected from present-day
+companies and carry survivorship bias, so this universe cannot support an
+unbiased historical stock-selection backtest.
