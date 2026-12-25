@@ -1,9 +1,10 @@
 # Market Data Daily
 
-The registered snapshots cover 28 instruments. The original 22 instruments
+The registered snapshots cover 45 distinct instruments. The original 22 instruments
 have coverage through 2026-12-07; the leveraged ETFs in the newer Yahoo Finance
 snapshot have coverage through 2026-12-10; the Taiwan ETFs in the TWSE snapshot
-have coverage through 2026-12-15. The
+have coverage through 2026-12-15, and the US stock snapshot ends on
+2026-12-22. The
 [dataset definition](dataset.yaml) describes dates, adjustments, and columns by
 source. The original 20 files are covered by the
 [Yahoo Finance](snapshots/yahoo-finance-20261208.yaml) and
@@ -20,6 +21,7 @@ to `files/<snapshot-id>/`.
 | [VOO](snapshots/user-supplied-voo-20261208.yaml) | [`files/user-supplied-voo-20261208/etfs/VOO.csv`](files/user-supplied-voo-20261208/etfs/VOO.csv) |
 | [Leveraged ETFs](snapshots/yahoo-finance-leveraged-etfs-20261211.yaml) | [`files/yahoo-finance-leveraged-etfs-20261211/etfs/`](files/yahoo-finance-leveraged-etfs-20261211/etfs/) |
 | [Taiwan ETFs (TWSE)](snapshots/twse-taiwan-etfs-20261215.yaml) | [`files/twse-taiwan-etfs-20261215/etfs/`](files/twse-taiwan-etfs-20261215/etfs/) |
+| [US stocks (Yahoo Finance)](snapshots/yahoo-finance-us-equities-20261224.yaml) | [`files/yahoo-finance-us-equities-20261224/stocks/`](files/yahoo-finance-us-equities-20261224/stocks/) |
 
 The earlier Git-tracked copies were migrated from the uploads after public
 redistribution was confirmed. Their 22 files match the SHA-256 values in their
@@ -59,3 +61,30 @@ as a missing XKRX session within its calendar coverage.
 The original Yahoo Finance review notes include missing sessions for `^N225`
 and `^HSI` and a non-session date for `^N225`. Point-in-time availability is
 unverified for all sources.
+
+## Yahoo Finance US stocks
+
+The snapshot contains 53,243 daily rows for AAPL, MSFT, GOOGL, META, AMZN,
+ORCL, CRM, NOW, NVDA, AMD, AVGO, ARM, QCOM, TSM, INTC, MU, ASML, AMAT,
+LRCX, and KLAC. ARM begins on its current US listing date, 2023-09-14.
+The other 19 listings begin on 2016-01-04. Session dates follow the Nasdaq
+or NYSE listing calendar, including for US-listed depositary shares. The
+META series includes its earlier FB history.
+
+Yahoo Finance supplied the daily data through yfinance 1.9.0
+(`auto_adjust=False`, `back_adjust=False`, `actions=True`, `repair=False`,
+`keepna=True`, `multi_level_index=False`). Yahoo's OHLC reflects historical
+split adjustments. The CSVs retain the separate dividend-adjusted
+`Adj Close` series and the reported dividend and split events.
+
+All members end on 2026-12-22. The common cutoff excludes 2026-12-23 for
+every symbol because Yahoo supplied missing closes for META, NOW, and ARM
+on that session. Retained rows preserve their source values and all 26
+large price moves reviewed during validation. Acquisition, return checks,
+rights evidence, and per-member verification are recorded in
+[PR #69](https://github.com/ochowei/quant-framework-1/pull/69).
+
+Point-in-time availability and source revision behavior are unverified.
+The acquisition timestamp records retrieval only. The symbols form a
+present-day selection and carry survivorship bias, so this universe cannot
+support an unbiased historical stock-selection backtest.

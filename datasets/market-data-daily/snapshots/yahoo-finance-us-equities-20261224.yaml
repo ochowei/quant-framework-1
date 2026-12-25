@@ -1,0 +1,60 @@
+id: yahoo-finance-us-equities-20261224
+source_id: yahoo-finance
+dataset_version: '1.3'
+acquired_at: '2026-12-24T04:53:48.081775+00:00'
+coverage:
+  start: '2016-01-04'
+  end: '2026-12-22'
+hash_scope: manifest
+sha256: 6838575466047507d1f6118e9391908b6e0a11a0c0a5ff9b0899f8f0904857b7
+validation:
+  integrity: passed
+  point_in_time: unverified
+validation_evidence: 'Yahoo Finance via yfinance 1.9.0, requested from 2016-01-01 through the exclusive
+  end 2026-12-24. The user-approved common end of 2026-12-22 removes the final source session (2026-12-23)
+  across all members. The original acquisition was verified against its member hashes. Retained lines
+  are unchanged. Verified session coverage using pandas-market-calendars 5.7.2, OHLC bounds, nonempty
+  finite fields, integer positive volume, action values, split and dividend adjustment semantics,
+  actual member bytes and the canonical collection digest. PR #69 records the independent-source
+  return checks and access review.'
+members:
+- path: stocks/AAPL.csv
+  sha256: 68766ee378d4c638f94f70b2c2fdf5b0dc525f31059cdba60d0bf316541ec2a1
+- path: stocks/AMAT.csv
+  sha256: e368082c3c1fc670d2f1a82580966cfa1876d9fc7a99e31a447b85f180f61f4f
+- path: stocks/AMD.csv
+  sha256: 4f6e3415ddfd2d9dcf15c6fae753d69d263183212b8ffb9a2092a1f4a9914855
+- path: stocks/AMZN.csv
+  sha256: 05187d0098c4ad824dbc5cd49af9fafe97be901277d5db45f8a543bf08506733
+- path: stocks/ARM.csv
+  sha256: c2289b325be327559435325e06b28483c09c7ce631fba9ec418dd0dea180b3d6
+- path: stocks/ASML.csv
+  sha256: 1c477284d4a719fea78cf4633397be1614ea1de9dc6e7b23cf7cb2b5484e1123
+- path: stocks/AVGO.csv
+  sha256: 0c3836899f480fc59d1f457579954a92a0b80c2e03da157eb0c39fa357c1ba68
+- path: stocks/CRM.csv
+  sha256: eb23ba2089ef44e39bca8713d87261f9a8801a5d31683602e18192fb3b00e0bd
+- path: stocks/GOOGL.csv
+  sha256: 7af1db5a29b8c4354a0423046866142d5b085cb8a9a560820a146721404ff8ab
+- path: stocks/INTC.csv
+  sha256: 86ca4012c48b3091dfccc44348c359f59b3263758ec481be0ed14b45f4baef9f
+- path: stocks/KLAC.csv
+  sha256: 45db442607130f9a997162e90ff608f606dd379756762b9658ac9ee6895274fb
+- path: stocks/LRCX.csv
+  sha256: 9db9e7b0c710639b8261bcf7ab0cdfed71a99989f679997886f3c608c2432e8b
+- path: stocks/META.csv
+  sha256: 85c6de0c85c86cd3a79d6177cc66b4f9fbcc47d592d6815d972e17c2ee27cf88
+- path: stocks/MSFT.csv
+  sha256: b13b6fa5d6c0733b6418cc5bc92fcb5eaab947bd2e4aa0c0ca0bff63089636ea
+- path: stocks/MU.csv
+  sha256: 64e74d18fbfb39d263e1a7e619e463a156ad5b9f9edf93a3b07210163443ee91
+- path: stocks/NOW.csv
+  sha256: 0b305b31ac1343c057bcaa749b05bf0f4ca528c74bac138cf8d20a60575778b5
+- path: stocks/NVDA.csv
+  sha256: 2c84c4b6e49479235167a5f06e6b5c68de3f44fac04995b4d4d9ed897006e444
+- path: stocks/ORCL.csv
+  sha256: f8d14ed2b26f0c692086ad6184dc3cca0d1ede7273eca00dc632d71d02c762f4
+- path: stocks/QCOM.csv
+  sha256: 8838384435ac4b94ae3a4dbf477b53de49177edd020ee9d43b088ba514f2e856
+- path: stocks/TSM.csv
+  sha256: 2dc27416eb41339d3979e942dddc9b37e78d7f3b82cbc614d8faefffc7199f3e
