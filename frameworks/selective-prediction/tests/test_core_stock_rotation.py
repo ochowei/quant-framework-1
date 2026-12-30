@@ -6,6 +6,7 @@ from datetime import date, timedelta
 
 import pytest
 from pytest_bdd import given, scenarios, then, when
+from selective_prediction.contracts import ContractValidationError
 from selective_prediction.core_rotation import (
     CoreRotationConfig,
     CoreStockRotationStrategy,
