@@ -131,3 +131,12 @@ two_stage_study.py:
     locator: https://doi.org/10.1016/j.neucom.2026.134703
     type: paper
     relation: method-reference
+core_stock_rotation_study.py:
+  - title: Yahoo Finance SPY historical data
+    locator: https://finance.yahoo.com/quote/SPY/history/
+    type: documentation
+    relation: data-source-documentation
+  - title: Yahoo Finance VOO historical data
+    locator: https://finance.yahoo.com/quote/VOO/history/
+    type: documentation
+    relation: data-source-documentation
