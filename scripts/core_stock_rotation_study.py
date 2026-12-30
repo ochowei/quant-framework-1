@@ -211,6 +211,8 @@ def run_study(args: argparse.Namespace) -> Path:
         take_profit_pct=0.05,
         stop_loss_pct=None,
         max_holding_days=10,
+        position_weight=args.position_weight,
+        max_positions=args.max_positions,
         fee_bps=args.fee_bps,
         sell_tax_bps=args.sell_tax_bps,
         slippage_bps=args.slippage_bps,
@@ -269,6 +271,8 @@ def run_study(args: argparse.Namespace) -> Path:
             take_profit_pct=spec["tp"],
             stop_loss_pct=spec["sl"],
             max_holding_days=spec["hold"],
+            position_weight=args.position_weight,
+            max_positions=args.max_positions,
             fee_bps=args.fee_bps,
             sell_tax_bps=args.sell_tax_bps,
             slippage_bps=args.slippage_bps,
@@ -462,8 +466,8 @@ def run_study(args: argparse.Namespace) -> Path:
         },
         "parameters": {
             "initial_capital": args.initial_capital,
-            "position_weight": 0.10,
-            "max_positions": 4,
+            "position_weight": args.position_weight,
+            "max_positions": args.max_positions,
             "rs_short_window": 20,
             "rs_long_window": 60,
             "fee_bps": args.fee_bps,
@@ -513,6 +517,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--start", type=date.fromisoformat, default=date(2016, 1, 4))
     parser.add_argument("--end", type=date.fromisoformat, default=date(2026, 12, 7))
     parser.add_argument("--initial-capital", type=float, default=100_000.0)
+    parser.add_argument("--position-weight", type=float, default=0.10)
+    parser.add_argument("--max-positions", type=int, default=4)
     parser.add_argument("--fee-bps", type=float, default=5.0)
     parser.add_argument("--sell-tax-bps", type=float, default=0.0)
     parser.add_argument("--slippage-bps", type=float, default=5.0)
@@ -524,6 +530,12 @@ def parse_args() -> argparse.Namespace:
         parser.error("Confirm applicable data-use rights with --data-rights-confirmed")
     if args.start > args.end:
         parser.error("--start must not follow --end")
+    if not (0.0 < args.position_weight <= 1.0):
+        parser.error("--position-weight must be in (0, 1]")
+    if args.max_positions < 1:
+        parser.error("--max-positions must be >= 1")
+    if args.position_weight * args.max_positions > 1.0 + 1e-12:
+        parser.error("--position-weight * --max-positions must not exceed 1.0")
     if args.execution_id is None:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         args.execution_id = f"{stamp}-{uuid4().hex[:8]}"

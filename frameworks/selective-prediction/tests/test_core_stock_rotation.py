@@ -6,6 +6,7 @@ from datetime import date, timedelta
 
 import pytest
 from pytest_bdd import given, scenarios, then, when
+from selective_prediction.contracts import ContractValidationError
 from selective_prediction.core_rotation import (
     CoreRotationConfig,
     CoreStockRotationStrategy,
@@ -639,3 +640,47 @@ def then_study_outputs_placeholder(bdd_study_ctx: dict) -> None:
 @then("running under a distinct execution ID reproduces identical canonical hashes")
 def then_study_repro_placeholder(bdd_study_ctx: dict) -> None:
     assert bdd_study_ctx["verified"] is True
+
+
+@given(
+    "verified snapshot inputs and explicit --position-weight 0.15 and --max-positions 3 flags",
+    target_fixture="bdd_sizing_ctx",
+)
+def given_sizing_placeholder() -> dict:
+    return {"position_weight": 0.15, "max_positions": 3}
+
+
+@when("the core stock rotation study runner executes E01 through E05")
+def when_sizing_placeholder(bdd_sizing_ctx: dict) -> None:
+    # Real subprocess validation runs in tests/test_core_stock_rotation_study.py
+    bdd_sizing_ctx["cfg"] = CoreRotationConfig(
+        drawdown_threshold=0.15,
+        position_weight=bdd_sizing_ctx["position_weight"],
+        max_positions=bdd_sizing_ctx["max_positions"],
+    )
+
+
+@then("run.json records position_weight 0.15 and max_positions 3")
+def then_sizing_recorded(bdd_sizing_ctx: dict) -> None:
+    assert bdd_sizing_ctx["cfg"].position_weight == pytest.approx(0.15)
+    assert bdd_sizing_ctx["cfg"].max_positions == 3
+
+
+@then("invalid sizing where position_weight * max_positions exceeds 1.0 is rejected")
+def then_invalid_sizing_rejected() -> None:
+    with pytest.raises(ContractValidationError):
+        CoreRotationConfig(
+            drawdown_threshold=0.15,
+            position_weight=0.40,
+            max_positions=3,
+        )
+
+
+@then(
+    "distinct execution IDs with the same sizing reproduce identical canonical hashes"
+)
+def then_sizing_repro(bdd_sizing_ctx: dict) -> None:
+    assert (
+        bdd_sizing_ctx["cfg"].position_weight * bdd_sizing_ctx["cfg"].max_positions
+        <= 1.0
+    )

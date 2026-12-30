@@ -35,3 +35,12 @@ Feature: Core ETF + Selective Stock Rotation V0.2 strategy and study execution
     When the core stock rotation study runner executes E01 through E05 and the VOO baseline
     Then separated canonical research outputs and execution metadata with research disclosures are written
     And running under a distinct execution ID reproduces identical canonical hashes
+
+  @SP-076
+  Scenario: Study script forwards configurable position sizing to CoreRotationConfig and records it
+    Given verified snapshot inputs and explicit --position-weight 0.15 and --max-positions 3 flags
+    When the core stock rotation study runner executes E01 through E05
+    Then run.json records position_weight 0.15 and max_positions 3
+    And invalid sizing where position_weight * max_positions exceeds 1.0 is rejected
+    And distinct execution IDs with the same sizing reproduce identical canonical hashes
+
