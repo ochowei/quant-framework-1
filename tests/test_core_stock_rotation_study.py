@@ -143,4 +143,3 @@ def test_study_script_configurable_position_sizing(tmp_path: Path) -> None:
         check=False,
     )
     assert bad.returncode != 0
-
