@@ -174,7 +174,9 @@ def test_rs20_rs60_ticker_ranking_and_four_slot_cap_without_queuing() -> None:
         stock_bars=stocks,
         initial_capital=100_000.0,
     )
-    entered = [t.instrument for t in res.trades if t.instrument != "VOO" and t.side == "buy"]
+    entered = [
+        t.instrument for t in res.trades if t.instrument != "VOO" and t.side == "buy"
+    ]
     # Tie-break among D, C, B is alphabetical: B, C, D. So top 4 are F, E, B, C.
     assert entered == ["F", "E", "B", "C"]
     # Unselected D and A must NOT be queued or entered later
@@ -194,9 +196,9 @@ def test_open_gap_intraday_conflict_and_time_exit() -> None:
         "TIME10": _flat_bars(days, 100.0),
     }
     # All trigger at day 2 close (Close=80 <= 85), enter day 3 Open=100
-    for sym in stocks:
-        stocks[sym][days[2]] = _bar(days[2], 100, 100, 80, 80)
-        stocks[sym][days[3]] = _bar(days[3], 100, 102, 98, 100)  # holding day 1
+    for bars in stocks.values():
+        bars[days[2]] = _bar(days[2], 100, 100, 80, 80)
+        bars[days[3]] = _bar(days[3], 100, 102, 98, 100)  # holding day 1
 
     # GAPSL gaps below -5% SL on day 4 Open=90
     stocks["GAPSL"][days[4]] = _bar(days[4], 90, 92, 89, 91)
@@ -222,7 +224,9 @@ def test_open_gap_intraday_conflict_and_time_exit() -> None:
         initial_capital=100_000.0,
     )
     exits = {
-        t.instrument: t for t in res.trades if t.instrument != "VOO" and t.side == "sell"
+        t.instrument: t
+        for t in res.trades
+        if t.instrument != "VOO" and t.side == "sell"
     }
     assert exits["GAPSL"].execution_date == days[4]
     assert exits["GAPSL"].execution_price == pytest.approx(90.0)
@@ -242,7 +246,9 @@ def test_open_gap_intraday_conflict_and_time_exit() -> None:
 
 
 @pytest.mark.requirement("SP-075")
-def test_zero_signals_match_voo_buy_and_hold_with_dividends_and_no_split_double_count() -> None:
+def test_zero_signals_match_voo_buy_and_hold_with_dividends_and_no_split_double_count() -> (
+    None
+):
     days = _trading_days(20)
     voo = _flat_bars(days, 100.0)
     voo[days[10]] = _bar(days[10], 100, 102, 99, 101, ac=101, div=1.0)
@@ -384,7 +390,10 @@ def test_transaction_costs_and_cash_conservation_no_leverage() -> None:
 # --- BDD step definitions ---
 
 
-@given("a core ETF and US equity OHLC and Adj Close series with a causal drawdown below threshold", target_fixture="bdd_ctx")
+@given(
+    "a core ETF and US equity OHLC and Adj Close series with a causal drawdown below threshold",
+    target_fixture="bdd_ctx",
+)
 def given_drawdown_series() -> dict:
     days, voo, spy, stocks = _make_simple_universe(30)
     stocks["AAA"][days[3]] = _bar(days[3], 100, 100, 80, 80)
@@ -411,17 +420,28 @@ def when_strategy_runs(bdd_ctx: dict) -> None:
     )
 
 
-@then("the drawdown event triggers at most once per episode and re-arms only on a new all-time-high close")
+@then(
+    "the drawdown event triggers at most once per episode and re-arms only on a new all-time-high close"
+)
 def then_single_fire(bdd_ctx: dict) -> None:
-    buys = [t for t in bdd_ctx["res"].trades if t.instrument == "AAA" and t.side == "buy"]
+    buys = [
+        t for t in bdd_ctx["res"].trades if t.instrument == "AAA" and t.side == "buy"
+    ]
     assert len(buys) == 2
 
 
-@then("the selected entry fills at T+1 open funded from core ETF proceeds without leverage or negative cash")
+@then(
+    "the selected entry fills at T+1 open funded from core ETF proceeds without leverage or negative cash"
+)
 def then_fills_t_plus_1(bdd_ctx: dict) -> None:
-    buys = [t for t in bdd_ctx["res"].trades if t.instrument == "AAA" and t.side == "buy"]
+    buys = [
+        t for t in bdd_ctx["res"].trades if t.instrument == "AAA" and t.side == "buy"
+    ]
     assert buys[0].execution_date == bdd_ctx["days"][4]
-    assert all(s.cash >= -1e-9 and s.gross_exposure <= 1.0 + 1e-9 for s in bdd_ctx["res"].snapshots)
+    assert all(
+        s.cash >= -1e-9 and s.gross_exposure <= 1.0 + 1e-9
+        for s in bdd_ctx["res"].snapshots
+    )
 
 
 @then("the holding day count begins at 1 on the entry session")
@@ -430,7 +450,10 @@ def then_holding_day_1(bdd_ctx: dict) -> None:
     assert s4.positions["AAA"].holding_sessions == 1
 
 
-@given("more than four equities triggering drawdown signals on the same session close", target_fixture="bdd_rank_ctx")
+@given(
+    "more than four equities triggering drawdown signals on the same session close",
+    target_fixture="bdd_rank_ctx",
+)
 def given_many_candidates() -> dict:
     days = _trading_days(70)
     voo = _flat_bars(days, 100.0)
@@ -444,7 +467,10 @@ def given_many_candidates() -> dict:
 @when("CoreStockRotationStrategy selects candidates using benchmark SPY Adj Close")
 def when_select_candidates(bdd_rank_ctx: dict) -> None:
     cfg = CoreRotationConfig(
-        drawdown_threshold=0.15, take_profit_pct=0.05, max_holding_days=10, max_positions=4
+        drawdown_threshold=0.15,
+        take_profit_pct=0.05,
+        max_holding_days=10,
+        max_positions=4,
     )
     bdd_rank_ctx["res"] = CoreStockRotationStrategy(cfg).run(
         calendar=tuple(bdd_rank_ctx["days"]),
@@ -455,19 +481,32 @@ def when_select_candidates(bdd_rank_ctx: dict) -> None:
     )
 
 
-@then("candidates are ordered by RS20 descending, RS60 descending, and ticker ascending")
+@then(
+    "candidates are ordered by RS20 descending, RS60 descending, and ticker ascending"
+)
 def then_ordered(bdd_rank_ctx: dict) -> None:
-    buys = [t.instrument for t in bdd_rank_ctx["res"].trades if t.instrument != "VOO" and t.side == "buy"]
+    buys = [
+        t.instrument
+        for t in bdd_rank_ctx["res"].trades
+        if t.instrument != "VOO" and t.side == "buy"
+    ]
     assert buys == ["A", "B", "C", "D"]
 
 
-@then("at most four concurrent stock positions are held while unselected candidates are discarded")
+@then(
+    "at most four concurrent stock positions are held while unselected candidates are discarded"
+)
 def then_max_four(bdd_rank_ctx: dict) -> None:
-    assert all(s.diagnostics["stock_slot_count"] <= 4 for s in bdd_rank_ctx["res"].snapshots)
+    assert all(
+        s.diagnostics["stock_slot_count"] <= 4 for s in bdd_rank_ctx["res"].snapshots
+    )
     assert not any(t.instrument == "E" for t in bdd_rank_ctx["res"].trades)
 
 
-@given("open stock positions experiencing open gaps, same-day TP and SL touches, and a 10-session timeout", target_fixture="bdd_exit_ctx")
+@given(
+    "open stock positions experiencing open gaps, same-day TP and SL touches, and a 10-session timeout",
+    target_fixture="bdd_exit_ctx",
+)
 def given_exit_scenarios() -> dict:
     days = _trading_days(20)
     voo = _flat_bars(days, 100.0)
@@ -477,8 +516,8 @@ def given_exit_scenarios() -> dict:
         "C": _flat_bars(days, 100.0),
         "T": _flat_bars(days, 100.0),
     }
-    for s in stocks:
-        stocks[s][days[2]] = _bar(days[2], 100, 100, 80, 80)
+    for bars in stocks.values():
+        bars[days[2]] = _bar(days[2], 100, 100, 80, 80)
     stocks["G"][days[4]] = _bar(days[4], 90, 91, 89, 90)
     stocks["C"][days[4]] = _bar(days[4], 100, 107, 94, 101)
     return {"days": days, "voo": voo, "spy": spy, "stocks": stocks}
@@ -487,7 +526,10 @@ def given_exit_scenarios() -> dict:
 @when("CoreStockRotationStrategy evaluates exits and sweeps freed cash")
 def when_eval_exits(bdd_exit_ctx: dict) -> None:
     cfg = CoreRotationConfig(
-        drawdown_threshold=0.15, take_profit_pct=0.05, stop_loss_pct=0.05, max_holding_days=10
+        drawdown_threshold=0.15,
+        take_profit_pct=0.05,
+        stop_loss_pct=0.05,
+        max_holding_days=10,
     )
     bdd_exit_ctx["res"] = CoreStockRotationStrategy(cfg).run(
         calendar=tuple(bdd_exit_ctx["days"]),
@@ -498,26 +540,47 @@ def when_eval_exits(bdd_exit_ctx: dict) -> None:
     )
 
 
-@then("open-gap stop-loss and take-profit execute at the session open for carry-over positions")
+@then(
+    "open-gap stop-loss and take-profit execute at the session open for carry-over positions"
+)
 def then_gap_exec(bdd_exit_ctx: dict) -> None:
-    sells = {t.instrument: t for t in bdd_exit_ctx["res"].trades if t.instrument != "VOO" and t.side == "sell"}
+    sells = {
+        t.instrument: t
+        for t in bdd_exit_ctx["res"].trades
+        if t.instrument != "VOO" and t.side == "sell"
+    }
     assert sells["G"].execution_price == pytest.approx(90.0)
 
 
-@then("same-bar intraday TP and SL conflicts exit conservatively at the stop-loss price")
+@then(
+    "same-bar intraday TP and SL conflicts exit conservatively at the stop-loss price"
+)
 def then_conflict_exec(bdd_exit_ctx: dict) -> None:
-    sells = {t.instrument: t for t in bdd_exit_ctx["res"].trades if t.instrument != "VOO" and t.side == "sell"}
+    sells = {
+        t.instrument: t
+        for t in bdd_exit_ctx["res"].trades
+        if t.instrument != "VOO" and t.side == "sell"
+    }
     assert sells["C"].execution_price == pytest.approx(95.0)
 
 
-@then("positions open on holding day 10 exit at the session close and sweep proceeds back into the core ETF")
+@then(
+    "positions open on holding day 10 exit at the session close and sweep proceeds back into the core ETF"
+)
 def then_time_exec(bdd_exit_ctx: dict) -> None:
-    sells = {t.instrument: t for t in bdd_exit_ctx["res"].trades if t.instrument != "VOO" and t.side == "sell"}
+    sells = {
+        t.instrument: t
+        for t in bdd_exit_ctx["res"].trades
+        if t.instrument != "VOO" and t.side == "sell"
+    }
     assert sells["T"].execution_date == bdd_exit_ctx["days"][12]
     assert bdd_exit_ctx["res"].snapshots[12].cash == pytest.approx(0.0, abs=1e-9)
 
 
-@given("a stock universe that never triggers a drawdown entry signal", target_fixture="bdd_zero_ctx")
+@given(
+    "a stock universe that never triggers a drawdown entry signal",
+    target_fixture="bdd_zero_ctx",
+)
 def given_zero_signals() -> dict:
     days, voo, spy, stocks = _make_simple_universe(20)
     return {"days": days, "voo": voo, "spy": spy, "stocks": stocks}
@@ -525,7 +588,9 @@ def given_zero_signals() -> dict:
 
 @when("CoreStockRotationStrategy runs alongside a core ETF Buy and Hold baseline")
 def when_run_zero(bdd_zero_ctx: dict) -> None:
-    cfg = CoreRotationConfig(drawdown_threshold=0.15, take_profit_pct=0.05, max_holding_days=10)
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.15, take_profit_pct=0.05, max_holding_days=10
+    )
     strat = CoreStockRotationStrategy(cfg)
     bdd_zero_ctx["rot"] = strat.run(
         calendar=tuple(bdd_zero_ctx["days"]),
@@ -543,21 +608,30 @@ def when_run_zero(bdd_zero_ctx: dict) -> None:
 
 @then("the rotation equity curve matches the core ETF Buy and Hold baseline")
 def then_matches_bh(bdd_zero_ctx: dict) -> None:
-    for a, b in zip(bdd_zero_ctx["rot"].snapshots, bdd_zero_ctx["bh"].snapshots, strict=True):
+    for a, b in zip(
+        bdd_zero_ctx["rot"].snapshots, bdd_zero_ctx["bh"].snapshots, strict=True
+    ):
         assert a.total_equity == pytest.approx(b.total_equity, rel=1e-12)
 
 
-@given("verified synthetic VOO, SPY, and equity snapshot files over a shared calendar", target_fixture="bdd_study_ctx")
+@given(
+    "verified synthetic VOO, SPY, and equity snapshot files over a shared calendar",
+    target_fixture="bdd_study_ctx",
+)
 def given_study_placeholder() -> dict:
     return {"verified": True}
 
 
-@when("the core stock rotation study runner executes E01 through E05 and the VOO baseline")
+@when(
+    "the core stock rotation study runner executes E01 through E05 and the VOO baseline"
+)
 def when_study_placeholder(bdd_study_ctx: dict) -> None:
     bdd_study_ctx["ran"] = True
 
 
-@then("separated canonical research outputs and execution metadata with research disclosures are written")
+@then(
+    "separated canonical research outputs and execution metadata with research disclosures are written"
+)
 def then_study_outputs_placeholder(bdd_study_ctx: dict) -> None:
     assert bdd_study_ctx["ran"] is True
 
