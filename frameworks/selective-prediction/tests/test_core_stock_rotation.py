@@ -684,3 +684,239 @@ def then_sizing_repro(bdd_sizing_ctx: dict) -> None:
         bdd_sizing_ctx["cfg"].position_weight * bdd_sizing_ctx["cfg"].max_positions
         <= 1.0
     )
+
+
+def _run_study_cli(
+    tmp_path: object, extra_args: list[str], out_name: str
+) -> tuple[object, object]:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[3]
+    script = repo_root / "scripts" / "core_stock_rotation_study.py"
+    out_dir = Path(str(tmp_path)) / out_name
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--repo-root",
+            str(repo_root),
+            *extra_args,
+            "--output-dir",
+            str(out_dir),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc, out_dir
+
+
+@given(
+    "verified multi-snapshot equity manifests for U20, U38, U56, and U85",
+    target_fixture="bdd_param_ctx",
+)
+def given_multi_snapshot_manifests(tmp_path: object) -> dict:
+    return {"tmp_path": tmp_path}
+
+
+@when(
+    "the core stock rotation study runner executes with --universe U38 and --experiments E01,E02,E03"
+)
+def when_runner_u38_subset(bdd_param_ctx: dict) -> None:
+    common = [
+        "--data-rights-confirmed",
+        "--universe",
+        "U38",
+        "--experiments",
+        "E01,E02,E03",
+        "--start",
+        "2024-01-02",
+        "--end",
+        "2024-03-28",
+    ]
+    p1, d1 = _run_study_cli(
+        bdd_param_ctx["tmp_path"], [*common, "--execution-id", "bdd-u38-1"], "bdd_u38_1"
+    )
+    p2, d2 = _run_study_cli(
+        bdd_param_ctx["tmp_path"], [*common, "--execution-id", "bdd-u38-2"], "bdd_u38_2"
+    )
+    bdd_param_ctx.update({"p1": p1, "p2": p2, "d1": d1, "d2": d2})
+
+
+@then(
+    "only E01, E02, and E03 trade files and annual columns are emitted alongside the VOO baseline"
+)
+def then_only_selected_experiments_emitted(bdd_param_ctx: dict) -> None:
+    import csv
+
+    assert bdd_param_ctx["p1"].returncode == 0, bdd_param_ctx["p1"].stderr
+    assert bdd_param_ctx["p2"].returncode == 0, bdd_param_ctx["p2"].stderr
+    d1 = bdd_param_ctx["d1"]
+    for eid in ("E01", "E02", "E03"):
+        assert (d1 / f"trades_{eid}.csv").is_file()
+    for eid in ("E04", "E05"):
+        assert not (d1 / f"trades_{eid}.csv").exists()
+    with (d1 / "annual_returns.csv").open(newline="", encoding="utf-8") as fh:
+        fields = csv.DictReader(fh).fieldnames or []
+    assert "VOO_BH" in fields
+    assert "E01" in fields and "E04" not in fields and "E05" not in fields
+
+
+@then(
+    "run.json records universe membership, manifest digests, per-member snapshot provenance, and partial universe disclosures"
+)
+def then_run_json_records_provenance(bdd_param_ctx: dict) -> None:
+    import json
+
+    meta = json.loads((bdd_param_ctx["d1"] / "run.json").read_text())
+    assert meta["parameters"]["universe"] == "U38"
+    assert meta["parameters"]["experiments"] == ["E01", "E02", "E03"]
+    assert meta["snapshots"]["universe"]["is_partial"] is True
+    assert meta["snapshots"]["universe"]["member_count"] == 38
+    assert len(meta["snapshots"]["stock_manifests"]) == 2
+    assert len(meta["snapshots"]["stock_sources"]) == 38
+    assert "partial_universe" in meta["disclosures"]
+
+
+@then(
+    "diagnostics.json records actual entries, annualized entries, round-trip counts, candidate/slot-limit counts, and per-stock breakdowns without altering canonical hashes"
+)
+def then_diagnostics_json_recorded(bdd_param_ctx: dict) -> None:
+    import json
+
+    d1 = bdd_param_ctx["d1"]
+    diag = json.loads((d1 / "diagnostics.json").read_text())
+    hashes = json.loads((d1 / "canonical_hashes.json").read_text())
+    checksums = json.loads((d1 / "checksums.json").read_text())
+    assert "diagnostics.json" in checksums
+    assert "diagnostics.json" not in hashes
+    assert set(diag["experiments"].keys()) == {"E01", "E02", "E03"}
+    assert "actual_entries" in diag["experiments"]["E01"]
+    assert "annualized_entries" in diag["experiments"]["E01"]
+    assert "discarded_slot_limit" in diag["experiments"]["E01"]
+
+
+@then(
+    "distinct execution IDs with identical pinned inputs reproduce identical canonical hashes"
+)
+def then_distinct_exec_ids_reproduce_hashes(bdd_param_ctx: dict) -> None:
+    import json
+
+    h1 = json.loads((bdd_param_ctx["d1"] / "canonical_hashes.json").read_text())
+    h2 = json.loads((bdd_param_ctx["d2"] / "canonical_hashes.json").read_text())
+    assert h1 == h2
+
+
+@given(
+    "verified snapshot inputs and a non-empty output directory or tampered member file",
+    target_fixture="bdd_fail_ctx",
+)
+def given_fail_closed_inputs(tmp_path: object) -> dict:
+    import shutil
+    from pathlib import Path
+
+    base = Path(str(tmp_path))
+    polluted = base / "polluted"
+    polluted.mkdir()
+    (polluted / "existing.txt").write_text("stale", encoding="utf-8")
+
+    repo_root = Path(__file__).resolve().parents[3]
+    tamper_root = base / "tamper_repo"
+    src_ds = repo_root / "datasets" / "market-data-daily"
+    dst_ds = tamper_root / "datasets" / "market-data-daily"
+    for snap in (
+        "user-supplied-voo-20261208",
+        "yahoo-finance-20261208",
+        "yahoo-finance-us-equities-20261224",
+        "yahoo-finance-u100-expansion-partial-20261231",
+    ):
+        (dst_ds / "snapshots").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(
+            src_ds / "snapshots" / f"{snap}.yaml",
+            dst_ds / "snapshots" / f"{snap}.yaml",
+        )
+        shutil.copytree(src_ds / "files" / snap, dst_ds / "files" / snap)
+
+    brkb = (
+        dst_ds
+        / "files"
+        / "yahoo-finance-u100-expansion-partial-20261231"
+        / "stocks"
+        / "BRK.B.csv"
+    )
+    brkb.write_text(brkb.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    return {"tmp_path": tmp_path, "polluted": polluted, "tamper_root": tamper_root}
+
+
+@when(
+    "the core stock rotation study runner is invoked with invalid --universe, --experiments, missing rights confirmation, tampered digest, or non-empty --output-dir"
+)
+def when_fail_closed_invoked(bdd_fail_ctx: dict) -> None:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    p_univ, _ = _run_study_cli(
+        bdd_fail_ctx["tmp_path"],
+        ["--data-rights-confirmed", "--universe", "U99"],
+        "fc_univ",
+    )
+    p_exp, _ = _run_study_cli(
+        bdd_fail_ctx["tmp_path"],
+        ["--data-rights-confirmed", "--experiments", "E99"],
+        "fc_exp",
+    )
+    p_rights, _ = _run_study_cli(
+        bdd_fail_ctx["tmp_path"],
+        ["--start", "2024-01-02", "--end", "2024-01-10"],
+        "fc_rights",
+    )
+    p_pol, _ = _run_study_cli(
+        bdd_fail_ctx["tmp_path"],
+        [
+            "--data-rights-confirmed",
+            "--start",
+            "2024-01-02",
+            "--end",
+            "2024-01-10",
+        ],
+        "polluted",
+    )
+    repo_root = Path(__file__).resolve().parents[3]
+    script = repo_root / "scripts" / "core_stock_rotation_study.py"
+    p_tamper = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--repo-root",
+            str(bdd_fail_ctx["tamper_root"]),
+            "--data-rights-confirmed",
+            "--universe",
+            "U38",
+            "--experiments",
+            "E01",
+            "--start",
+            "2024-01-02",
+            "--end",
+            "2024-01-10",
+            "--output-dir",
+            str(Path(str(bdd_fail_ctx["tmp_path"])) / "fc_tamper"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    bdd_fail_ctx["procs"] = [p_univ, p_exp, p_rights, p_pol, p_tamper]
+    bdd_fail_ctx["tamper_proc"] = p_tamper
+
+
+@then("the runner exits nonzero without silently downgrading or modifying snapshots")
+def then_runner_exits_nonzero(bdd_fail_ctx: dict) -> None:
+    assert all(p.returncode != 0 for p in bdd_fail_ctx["procs"])
+    err_text = bdd_fail_ctx["tamper_proc"].stderr + bdd_fail_ctx["tamper_proc"].stdout
+    assert "Input bytes differ from the registered SHA-256" in err_text
+    assert (bdd_fail_ctx["polluted"] / "existing.txt").read_text(
+        encoding="utf-8"
+    ) == "stale"

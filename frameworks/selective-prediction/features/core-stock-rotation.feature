@@ -44,3 +44,17 @@ Feature: Core ETF + Selective Stock Rotation V0.2 strategy and study execution
     And invalid sizing where position_weight * max_positions exceeds 1.0 is rejected
     And distinct execution IDs with the same sizing reproduce identical canonical hashes
 
+  @SP-076
+  Scenario: Study script selects nested multi-snapshot universe and experiment subset with provenance and diagnostics
+    Given verified multi-snapshot equity manifests for U20, U38, U56, and U85
+    When the core stock rotation study runner executes with --universe U38 and --experiments E01,E02,E03
+    Then only E01, E02, and E03 trade files and annual columns are emitted alongside the VOO baseline
+    And run.json records universe membership, manifest digests, per-member snapshot provenance, and partial universe disclosures
+    And diagnostics.json records actual entries, annualized entries, round-trip counts, candidate/slot-limit counts, and per-stock breakdowns without altering canonical hashes
+    And distinct execution IDs with identical pinned inputs reproduce identical canonical hashes
+
+  @SP-076
+  Scenario: Study script fails closed on invalid universe, experiment subset, tampered snapshot, or polluted output directory
+    Given verified snapshot inputs and a non-empty output directory or tampered member file
+    When the core stock rotation study runner is invoked with invalid --universe, --experiments, missing rights confirmation, tampered digest, or non-empty --output-dir
+    Then the runner exits nonzero without silently downgrading or modifying snapshots

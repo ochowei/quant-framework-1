@@ -53,6 +53,132 @@ EXPERIMENTS: tuple[dict[str, Any], ...] = (
 VOO_SNAPSHOT = "user-supplied-voo-20261208"
 SPY_SNAPSHOT = "yahoo-finance-20261208"
 STOCKS_SNAPSHOT = "yahoo-finance-us-equities-20261224"
+EXPANSION_STOCKS_SNAPSHOT = "yahoo-finance-u100-expansion-partial-20261231"
+
+# Single runtime-authoritative nested universe definitions (preserving exact manifest filenames)
+_U20_TICKERS: tuple[str, ...] = (
+    "AAPL",
+    "MSFT",
+    "GOOGL",
+    "META",
+    "AMZN",
+    "ORCL",
+    "CRM",
+    "NOW",
+    "NVDA",
+    "AMD",
+    "AVGO",
+    "ARM",
+    "QCOM",
+    "TSM",
+    "INTC",
+    "MU",
+    "ASML",
+    "AMAT",
+    "LRCX",
+    "KLAC",
+)
+_U38_EXTRA_TICKERS: tuple[str, ...] = (
+    "DIS",
+    "PG",
+    "XOM",
+    "WFC",
+    "JNJ",
+    "GE",
+    "T",
+    "DUK",
+    "HD",
+    "KO",
+    "CVX",
+    "BRK.B",
+    "PFE",
+    "MMM",
+    "VZ",
+    "NEE",
+    "CMCSA",
+    "PEP",
+)
+_U56_EXTRA_TICKERS: tuple[str, ...] = (
+    "SLB",
+    "JPM",
+    "GILD",
+    "BA",
+    "CTL",
+    "D",
+    "MCD",
+    "PM",
+    "COP",
+    "BAC",
+    "MRK",
+    "UNP",
+    "LYB",
+    "SO",
+    "SBUX",
+    "CVS",
+    "OXY",
+    "C",
+)
+_U85_EXTRA_TICKERS: tuple[str, ...] = (
+    "UNH",
+    "HON",
+    "AEP",
+    "NKE",
+    "MO",
+    "KMI",
+    "AIG",
+    "ECL",
+    "PCG",
+    "LOW",
+    "WMT",
+    "EOG",
+    "GS",
+    "AMGN",
+    "UPS",
+    "EXC",
+    "PCLN",
+    "PSX",
+    "USB",
+    "LMT",
+    "PPG",
+    "SRE",
+    "MDLZ",
+    "AXP",
+    "SHW",
+    "PPL",
+    "F",
+    "COST",
+    "HAL",
+)
+
+_U20_MEMBERS: tuple[tuple[str, str], ...] = tuple(
+    (sym, STOCKS_SNAPSHOT) for sym in _U20_TICKERS
+)
+_U38_MEMBERS: tuple[tuple[str, str], ...] = _U20_MEMBERS + tuple(
+    (sym, EXPANSION_STOCKS_SNAPSHOT) for sym in _U38_EXTRA_TICKERS
+)
+_U56_MEMBERS: tuple[tuple[str, str], ...] = _U38_MEMBERS + tuple(
+    (sym, EXPANSION_STOCKS_SNAPSHOT) for sym in _U56_EXTRA_TICKERS
+)
+_U85_MEMBERS: tuple[tuple[str, str], ...] = _U56_MEMBERS + tuple(
+    (sym, EXPANSION_STOCKS_SNAPSHOT) for sym in _U85_EXTRA_TICKERS
+)
+
+UNIVERSE_MEMBERS: dict[str, tuple[tuple[str, str], ...]] = {
+    "U20": _U20_MEMBERS,
+    "U38": _U38_MEMBERS,
+    "U56": _U56_MEMBERS,
+    "U85": _U85_MEMBERS,
+}
+
+UNIVERSE_REFERENCE_FULL: dict[str, str] = {
+    "U20": "U20",
+    "U38": "U40",
+    "U56": "U60",
+    "U85": "U100",
+}
+
+EXPERIMENTS_BY_ID: dict[str, dict[str, Any]] = {e["id"]: e for e in EXPERIMENTS}
+DEFAULT_EXPERIMENTS = "E01,E02,E03,E04,E05"
 
 DISCLOSURES: dict[str, str] = {
     "survivorship_bias": (
@@ -77,6 +203,55 @@ DISCLOSURES: dict[str, str] = {
         "out-of-sample evidence or live-trading qualification."
     ),
 }
+
+PARTIAL_DISCLOSURES: dict[str, str] = {
+    "partial_universe": (
+        "Expanded universes (U38/U56/U85) are PARTIAL subsets of the approved "
+        "U40/U60/U100 candidate lists; missing tickers remain pending data fixes "
+        "or historical availability."
+    ),
+    "data_availability_bias": (
+        "PARTIAL expansion inclusion reflects currently verified free-source data "
+        "availability and introduces availability/survivorship bias; results are "
+        "exploratory only and not unbiased or out-of-sample evidence."
+    ),
+}
+
+
+def parse_experiments(raw: str) -> tuple[dict[str, Any], ...]:
+    """Parse and validate a comma-separated subset of E01-E05."""
+    tokens = [tok.strip() for tok in raw.split(",")]
+    if not raw.strip() or any(not tok for tok in tokens):
+        raise ValueError("--experiments must be a non-empty comma-separated list")
+    seen: set[str] = set()
+    selected: list[dict[str, Any]] = []
+    for tok in tokens:
+        if tok not in EXPERIMENTS_BY_ID:
+            valid = ", ".join(EXPERIMENTS_BY_ID.keys())
+            raise ValueError(f"Unknown experiment '{tok}'; valid values: {valid}")
+        if tok in seen:
+            raise ValueError(f"Duplicate experiment '{tok}' in --experiments")
+        seen.add(tok)
+        selected.append(EXPERIMENTS_BY_ID[tok])
+    return tuple(selected)
+
+
+def _load_manifest_info(manifest_path: Path) -> tuple[str, set[str]]:
+    """Load manifest SHA-256 and registered member paths."""
+    import yaml
+
+    if not manifest_path.is_file():
+        raise SystemExit(f"Snapshot manifest not found: {manifest_path}")
+    data = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SystemExit(f"Invalid snapshot manifest: {manifest_path}")
+    manifest_sha = str(data.get("sha256", ""))
+    members = {
+        str(m["path"])
+        for m in (data.get("members") or [])
+        if isinstance(m, dict) and "path" in m
+    }
+    return manifest_sha, members
 
 
 def _sha256_file(path: Path) -> str:
@@ -171,23 +346,72 @@ def run_study(args: argparse.Namespace) -> Path:
     repo_root = args.repo_root.expanduser().resolve()
     ds_dir = repo_root / "datasets" / "market-data-daily"
 
+    if args.universe not in UNIVERSE_MEMBERS:
+        raise SystemExit(
+            f"Unknown universe '{args.universe}'; valid values: "
+            + ", ".join(UNIVERSE_MEMBERS.keys())
+        )
+    selected_experiments = parse_experiments(args.experiments)
+    selected_exp_ids = [spec["id"] for spec in selected_experiments]
+    universe_members = UNIVERSE_MEMBERS[args.universe]
+
+    seen_syms: set[str] = set()
+    for sym, _ in universe_members:
+        if sym in seen_syms:
+            raise SystemExit(f"Duplicate ticker '{sym}' in universe '{args.universe}'")
+        seen_syms.add(sym)
+
+    out_dir = (
+        args.output_dir.expanduser().resolve()
+        if args.output_dir is not None
+        else repo_root / "outputs" / "local" / "core_stock_rotation" / args.execution_id
+    )
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise SystemExit(
+            f"Refusing to write into non-empty output directory: {out_dir}"
+        )
+
     voo_manifest = ds_dir / "snapshots" / f"{VOO_SNAPSHOT}.yaml"
     voo_csv = ds_dir / "files" / VOO_SNAPSHOT / "etfs" / "VOO.csv"
     spy_manifest = ds_dir / "snapshots" / f"{SPY_SNAPSHOT}.yaml"
     spy_csv = ds_dir / "files" / SPY_SNAPSHOT / "etfs" / "SPY.csv"
-    stocks_manifest = ds_dir / "snapshots" / f"{STOCKS_SNAPSHOT}.yaml"
-    stocks_dir = ds_dir / "files" / STOCKS_SNAPSHOT / "stocks"
 
     voo_bars, voo_prov = _load_daily_bars(voo_csv, voo_manifest, member=None)
     spy_bars, spy_prov = _load_daily_bars(spy_csv, spy_manifest, member="etfs/SPY.csv")
 
+    manifest_cache: dict[str, tuple[Path, str, set[str]]] = {}
+    stock_manifests: dict[str, dict[str, str]] = {}
+    stock_sources: dict[str, dict[str, str]] = {}
     stock_bars: dict[str, dict[date, DailyBar]] = {}
     stock_provs: dict[str, dict[str, Any]] = {}
-    for p in sorted(stocks_dir.glob("*.csv")):
-        sym = p.stem
-        bars, prov = _load_daily_bars(p, stocks_manifest, member=f"stocks/{p.name}")
+
+    for sym, snap_id in sorted(universe_members, key=lambda item: item[0]):
+        if snap_id not in manifest_cache:
+            m_path = ds_dir / "snapshots" / f"{snap_id}.yaml"
+            m_sha, m_members = _load_manifest_info(m_path)
+            manifest_cache[snap_id] = (m_path, m_sha, m_members)
+            stock_manifests[snap_id] = {
+                "path": f"datasets/market-data-daily/snapshots/{snap_id}.yaml",
+                "sha256": m_sha,
+            }
+        m_path, _, m_members = manifest_cache[snap_id]
+        member_rel = f"stocks/{sym}.csv"
+        if member_rel not in m_members:
+            raise SystemExit(
+                f"Member '{member_rel}' is not registered in manifest '{snap_id}'"
+            )
+        csv_path = ds_dir / "files" / snap_id / member_rel
+        if not csv_path.is_file():
+            raise SystemExit(f"Missing member CSV: {csv_path}")
+        bars, prov = _load_daily_bars(csv_path, m_path, member=member_rel)
         stock_bars[sym] = bars
         stock_provs[sym] = prov
+        stock_sources[sym] = {
+            "snapshot_id": snap_id,
+            "member": member_rel,
+            "manifest_path": f"datasets/market-data-daily/snapshots/{snap_id}.yaml",
+            "input_digest": prov["input_digest"],
+        }
 
     common_dates = sorted(
         d for d in voo_bars if d in spy_bars and args.start <= d <= args.end
@@ -195,12 +419,9 @@ def run_study(args: argparse.Namespace) -> Path:
     if not common_dates:
         raise SystemExit("No common trading dates in requested range.")
     calendar = tuple(common_dates)
+    calendar_days = (calendar[-1] - calendar[0]).days
+    calendar_years = calendar_days / 365.25 if calendar_days > 0 else 0.0
 
-    out_dir = (
-        args.output_dir.expanduser().resolve()
-        if args.output_dir is not None
-        else repo_root / "outputs" / "local" / "core_stock_rotation" / args.execution_id
-    )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     evaluator = PortfolioEvaluator(risk_free_rate=0.0)
@@ -261,10 +482,10 @@ def run_study(args: argparse.Namespace) -> Path:
     annual_rows: list[dict[str, Any]] = []
     stock_rows: list[dict[str, Any]] = []
     canonical_files: list[Path] = []
-
     exp_annuals: dict[str, dict[int, float]] = {}
+    exp_diagnostics: dict[str, dict[str, Any]] = {}
 
-    for spec in EXPERIMENTS:
+    for spec in selected_experiments:
         exp_id = spec["id"]
         cfg = CoreRotationConfig(
             drawdown_threshold=spec["dd"],
@@ -388,12 +609,31 @@ def run_study(args: argparse.Namespace) -> Path:
             }
         )
 
+        # Diagnostics derived from existing PortfolioResultBatch records
+        entry_trades = [
+            t
+            for t in batch.trades
+            if t.instrument != "VOO"
+            and t.side == "buy"
+            and t.reason == "drawdown_signal_entry"
+        ]
+        entries_by_stock: dict[str, int] = defaultdict(int)
+        for t in entry_trades:
+            entries_by_stock[t.instrument] += 1
+
         # Per-stock breakdown
         by_stock: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for tr in rt_trades:
             by_stock[tr["instrument"]].append(tr)
+        per_stock_diag: dict[str, dict[str, int]] = {}
         for sym in sorted(stock_bars.keys()):
             trs = by_stock.get(sym, [])
+            sym_entries = entries_by_stock.get(sym, 0)
+            per_stock_diag[sym] = {
+                "actual_entries": sym_entries,
+                "round_trip_trades": len(trs),
+                "unclosed_entries_at_end": sym_entries - len(trs),
+            }
             if not trs:
                 stock_rows.append(
                     {
@@ -423,9 +663,42 @@ def run_study(args: argparse.Namespace) -> Path:
                     }
                 )
 
+        total_candidates = sum(
+            s.diagnostics.get("candidate_count", 0) for s in batch.snapshots
+        )
+        total_selected = sum(
+            s.diagnostics.get("selected_count", 0) for s in batch.snapshots
+        )
+        discarded_slot_limit = sum(
+            1
+            for d in batch.decisions
+            for r in d.reasons.values()
+            if r == "discarded_slot_limit"
+        )
+        slot_limited_days = sum(
+            1 for d in batch.decisions if "discarded_slot_limit" in d.reasons.values()
+        )
+        actual_entries = len(entry_trades)
+        exp_diagnostics[exp_id] = {
+            "actual_entries": actual_entries,
+            "annualized_entries": (
+                actual_entries / calendar_years if calendar_years > 0 else None
+            ),
+            "round_trip_trades": len(rt_trades),
+            "unclosed_entries_at_end": actual_entries - len(rt_trades),
+            "win_rate": win_rate if rt_trades else None,
+            "avg_holding_days": avg_hold if rt_trades else None,
+            "avg_trade_return": avg_ret if rt_trades else None,
+            "total_candidates": total_candidates,
+            "total_selected": total_selected,
+            "discarded_slot_limit": discarded_slot_limit,
+            "slot_limited_days": slot_limited_days,
+            "per_stock": per_stock_diag,
+        }
+
     for yr in sorted(base_annual.keys()):
         row: dict[str, Any] = {"year": yr, "VOO_BH": f"{base_annual[yr]:.6f}"}
-        for spec in EXPERIMENTS:
+        for spec in selected_experiments:
             eid = spec["id"]
             val = exp_annuals[eid][yr]
             row[eid] = f"{val:.6f}"
@@ -453,6 +726,11 @@ def run_study(args: argparse.Namespace) -> Path:
         encoding="utf-8",
     )
 
+    is_partial = args.universe != "U20"
+    disclosures = dict(DISCLOSURES)
+    if is_partial:
+        disclosures.update(PARTIAL_DISCLOSURES)
+
     run_meta = {
         "execution_id": args.execution_id,
         "executed_at_utc": datetime.now(UTC).isoformat(),
@@ -465,6 +743,8 @@ def run_study(args: argparse.Namespace) -> Path:
             "sessions": len(calendar),
         },
         "parameters": {
+            "universe": args.universe,
+            "experiments": selected_exp_ids,
             "initial_capital": args.initial_capital,
             "position_weight": args.position_weight,
             "max_positions": args.max_positions,
@@ -484,16 +764,46 @@ def run_study(args: argparse.Namespace) -> Path:
             "VOO": voo_prov,
             "SPY": spy_prov,
             "stocks_manifest": STOCKS_SNAPSHOT,
+            "stock_manifests": stock_manifests,
+            "universe": {
+                "id": args.universe,
+                "members": [sym for sym, _ in universe_members],
+                "member_count": len(universe_members),
+                "is_partial": is_partial,
+                "reference_full_universe": UNIVERSE_REFERENCE_FULL[args.universe],
+            },
             "stock_count": len(stock_provs),
             "stock_digests": {
                 sym: p["input_digest"] for sym, p in sorted(stock_provs.items())
             },
+            "stock_sources": stock_sources,
         },
-        "disclosures": DISCLOSURES,
+        "disclosures": disclosures,
     }
     run_json = out_dir / "run.json"
     run_json.write_text(
         json.dumps(run_meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+    diagnostics_meta = {
+        "execution_id": args.execution_id,
+        "universe": args.universe,
+        "period": {
+            "start": calendar[0].isoformat(),
+            "end": calendar[-1].isoformat(),
+            "sessions": len(calendar),
+            "calendar_days": calendar_days,
+            "calendar_years": calendar_years,
+        },
+        "counterfactual_stock_excess_vs_voo": (
+            "not_derivable_from_existing_batch_records"
+        ),
+        "experiments": exp_diagnostics,
+    }
+    diagnostics_json = out_dir / "diagnostics.json"
+    diagnostics_json.write_text(
+        json.dumps(diagnostics_meta, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
     )
 
     checksums = {
@@ -514,6 +824,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--repo-root", type=Path, default=default_root)
     parser.add_argument("--data-rights-confirmed", action="store_true")
+    parser.add_argument(
+        "--universe",
+        choices=tuple(UNIVERSE_MEMBERS.keys()),
+        default="U20",
+    )
+    parser.add_argument(
+        "--experiments",
+        default=DEFAULT_EXPERIMENTS,
+    )
     parser.add_argument("--start", type=date.fromisoformat, default=date(2016, 1, 4))
     parser.add_argument("--end", type=date.fromisoformat, default=date(2026, 12, 7))
     parser.add_argument("--initial-capital", type=float, default=100_000.0)
@@ -528,6 +847,10 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if not args.data_rights_confirmed:
         parser.error("Confirm applicable data-use rights with --data-rights-confirmed")
+    try:
+        parse_experiments(args.experiments)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.start > args.end:
         parser.error("--start must not follow --end")
     if not (0.0 < args.position_weight <= 1.0):
