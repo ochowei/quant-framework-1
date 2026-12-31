@@ -87,3 +87,17 @@ Feature: Core ETF + Selective Stock Rotation V0.2 strategy and study execution
     Then all 60 pre-registered configurations plus VOO_BH are written to summary.csv
     And diagnostics.json reports mutually exclusive reconciled intraday event counts and F2 zero-fill costs
     And distinct execution IDs reproduce identical canonical_hashes.json without altering default v02 behavior
+
+  @SP-077
+  Scenario: Pre-trade dividend attribution, OHLC post-entry stop-loss, and F1 open-before-intraday priority are enforced
+    Given equities with ex-dividend entries, intraday limit-touch bars under ohlc path with stop-loss, and simultaneous open and intraday touches under conditional_f1
+    When CoreStockRotationStrategy runs with pre_trade_holdings dividends and intraday_limit_touch
+    Then shares acquired on the ex-dividend date do not receive that session's dividend
+    And intraday fills under ohlc trigger stop-loss when Low breaches stop-loss while ignoring pre-entry High take-profit
+    And conditional_f1 allocates cash to known opening-gap touches before intraday touches
+
+  @SP-078
+  Scenario: CLI csr-id-v01 rejects non-approved parameter overrides while internal helper supports short-period tests
+    Given the core stock rotation study runner with --study-mode csr-id-v01
+    When invoked via CLI with overridden --start, --end, --initial-capital, or cost parameters
+    Then the CLI exits nonzero without writing outputs
