@@ -639,3 +639,66 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
     assert r_x_tamper.returncode != 0
     err_text = r_x_tamper.stderr + r_x_tamper.stdout
     assert "Input bytes differ from the registered SHA-256" in err_text
+
+
+@pytest.mark.requirement("SP-078")
+def test_study_script_csr_id_v01_matrix_and_reproduction(tmp_path: Path) -> None:
+    import csv
+
+    repo_root = Path(__file__).resolve().parent.parent
+    script = repo_root / "scripts" / "core_stock_rotation_study.py"
+
+    out1 = tmp_path / "csrid_run_1"
+    out2 = tmp_path / "csrid_run_2"
+    cmd_base = [
+        sys.executable,
+        str(script),
+        "--repo-root",
+        str(repo_root),
+        "--data-rights-confirmed",
+        "--study-mode",
+        "csr-id-v01",
+        "--start",
+        "2024-01-02",
+        "--end",
+        "2024-05-31",
+        "--fee-bps",
+        "5.0",
+        "--slippage-bps",
+        "5.0",
+    ]
+    r1 = subprocess.run(
+        [*cmd_base, "--execution-id", "csrid-repro-1", "--output-dir", str(out1)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert r1.returncode == 0
+    r2 = subprocess.run(
+        [*cmd_base, "--execution-id", "csrid-repro-2", "--output-dir", str(out2)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert r2.returncode == 0
+
+    rows = list(csv.DictReader((out1 / "summary.csv").open()))
+    assert len(rows) == 61
+    assert rows[0]["run_id"] == "VOO_BH"
+
+    diag = json.loads((out1 / "diagnostics.json").read_text())
+    assert len(diag["runs"]) == 60
+    for rid, d in diag["runs"].items():
+        if rid.startswith("ID_"):
+            assert d["total_intraday_drawdown_events"] == (
+                d["filled_events"]
+                + d["already_held_events"]
+                + d["rs_history_insufficient_events"]
+                + d["touched_not_selected_events"]
+                + d["opening_gap_funding_ambiguity_events"]
+                + d["insufficient_funds_events"]
+            )
+
+    h1 = json.loads((out1 / "canonical_hashes.json").read_text())
+    h2 = json.loads((out2 / "canonical_hashes.json").read_text())
+    assert h1 == h2

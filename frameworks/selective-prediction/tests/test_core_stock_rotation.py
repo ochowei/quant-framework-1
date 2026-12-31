@@ -920,3 +920,597 @@ def then_runner_exits_nonzero(bdd_fail_ctx: dict) -> None:
     assert (bdd_fail_ctx["polluted"] / "existing.txt").read_text(
         encoding="utf-8"
     ) == "stale"
+
+
+# ---------------------------------------------------------------------------
+# SP-077: CSR-ID V0.1 Intraday Drawdown Entry tests and BDD steps
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.requirement("SP-077")
+def test_intraday_preselection_invariance_to_t_close_and_future() -> None:
+    """T-1 ATH, aligned RS20, and pre-selection must not depend on T close or future."""
+    days = _trading_days(40)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    # Two stocks: AAA has higher T-1 RS20 than BBB
+    # Only 1 slot available (max_positions=1).
+    # On T=days[25], both touch Limit=90 (from Peak=100, dd=0.10).
+    stocks_a = {
+        "AAA": _flat_bars(days, 100.0),
+        "BBB": _flat_bars(days, 100.0),
+    }
+    stocks_b = {
+        "AAA": _flat_bars(days, 100.0),
+        "BBB": _flat_bars(days, 100.0),
+    }
+    t_eval = 25
+    # Give AAA higher T-1 RS20: adj_close at t_eval-1 = 110 vs 100 at t_eval-21
+    stocks_a["AAA"][days[t_eval - 1]] = _bar(
+        days[t_eval - 1], 100, 100, 100, 100, ac=110.0
+    )
+    stocks_b["AAA"][days[t_eval - 1]] = _bar(
+        days[t_eval - 1], 100, 100, 100, 100, ac=110.0
+    )
+    # On T=days[25], both open at 95 and touch low=89 (limit=90).
+    # In stocks_b, perturb T close & future drastically (BBB crashes to 50, AAA spikes to 200).
+    stocks_a["AAA"][days[t_eval]] = _bar(days[t_eval], 95, 96, 89, 92, ac=92)
+    stocks_a["BBB"][days[t_eval]] = _bar(days[t_eval], 95, 96, 89, 92, ac=92)
+    stocks_b["AAA"][days[t_eval]] = _bar(days[t_eval], 95, 96, 89, 91, ac=200)
+    stocks_b["BBB"][days[t_eval]] = _bar(days[t_eval], 95, 96, 89, 50, ac=50)
+    for k in range(t_eval + 1, len(days)):
+        stocks_b["AAA"][days[k]] = _bar(days[k], 91, 92, 90, 91, ac=200)
+        stocks_b["BBB"][days[k]] = _bar(days[k], 50, 51, 49, 50, ac=50)
+
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        take_profit_pct=0.05,
+        stop_loss_pct=None,
+        max_holding_days=10,
+        position_weight=0.10,
+        max_positions=1,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        voo_funding_price="open",
+        intraday_path_mode="conservative",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+    )
+    res_a = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks_a,
+    )
+    res_b = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks_b,
+    )
+    buys_a = [t for t in res_a.trades if t.instrument != "VOO" and t.side == "buy"]
+    buys_b = [t for t in res_b.trades if t.instrument != "VOO" and t.side == "buy"]
+    assert len(buys_a) == 1 and buys_a[0].instrument == "AAA"
+    assert buys_a[0].execution_date == days[t_eval]
+    assert buys_a[0].execution_price == pytest.approx(90.0)
+    assert len(buys_b) == 1 and buys_b[0].instrument == "AAA"
+    assert buys_b[0].execution_date == days[t_eval]
+    assert buys_b[0].execution_price == pytest.approx(90.0)
+    # BBB was unselected yet touched Limit on day t_eval -> must update episode state
+    diag = res_a.snapshots[t_eval].diagnostics
+    assert diag["intraday_events_filled"] == 1
+    assert diag["intraday_events_touched_not_selected"] == 1
+    assert diag["intraday_events_total"] == 2
+    assert diag["extra_vs_close_signal_events"] == 2
+
+
+@pytest.mark.requirement("SP-077")
+def test_intraday_open_gap_limit_touch_and_rearm_rules() -> None:
+    """Open <= Limit fills at Open; Open > Limit >= Low fills at Limit; ties ATH does not re-arm."""
+    days = _trading_days(40)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    stocks = {"AAA": _flat_bars(days, 100.0)}
+    # Day 22: Open=88 <= Limit=90 -> fill at 88.
+    stocks["AAA"][days[22]] = _bar(days[22], 88, 91, 87, 89)
+    # Day 23: touches 85 -> same episode, must NOT re-trigger.
+    stocks["AAA"][days[23]] = _bar(days[23], 89, 89, 85, 86)
+    # Day 33: Close=100 ties ATH -> must NOT re-arm.
+    stocks["AAA"][days[33]] = _bar(days[33], 99, 100, 99, 100)
+    stocks["AAA"][days[34]] = _bar(days[34], 92, 92, 89, 90)
+    # Day 35: Close=101 strictly higher ATH -> re-arms!
+    stocks["AAA"][days[35]] = _bar(days[35], 100, 101, 100, 101)
+    # Day 36: Limit = 101 * 0.90 = 90.90. Open=95 > 90.90 >= Low=90 -> fills at 90.90
+    stocks["AAA"][days[36]] = _bar(days[36], 95, 96, 90, 92)
+
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        take_profit_pct=0.05,
+        stop_loss_pct=None,
+        max_holding_days=10,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+    )
+    res = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks,
+    )
+    buys = [t for t in res.trades if t.instrument == "AAA" and t.side == "buy"]
+    assert len(buys) == 2
+    assert buys[0].execution_date == days[22]
+    assert buys[0].execution_price == pytest.approx(88.0)
+    assert buys[1].execution_date == days[36]
+    assert buys[1].execution_price == pytest.approx(101.0 * 0.90)
+
+
+@pytest.mark.requirement("SP-077")
+def test_same_day_tp_conservative_vs_ohlc_vs_olhc() -> None:
+    """High alone must not trigger TP in conservative/ohlc; Close >= TP triggers; olhc triggers on High."""
+    days = _trading_days(30)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    # Case A: intraday touch at 90 (TP=94.5), High=96 >= 94.5, Close=92 < 94.5
+    stocks_amb = {"AAA": _flat_bars(days, 100.0)}
+    stocks_amb["AAA"][days[22]] = _bar(days[22], 95, 96, 89, 92)
+    # Case B: intraday touch at 90 (TP=94.5), High=96 >= 94.5, Close=95 >= 94.5
+    stocks_cls = {"AAA": _flat_bars(days, 100.0)}
+    stocks_cls["AAA"][days[22]] = _bar(days[22], 95, 96, 89, 95)
+
+    def _run(mode: str, st: dict[str, dict[date, DailyBar]]) -> PortfolioResultBatch:
+        cfg = CoreRotationConfig(
+            drawdown_threshold=0.10,
+            take_profit_pct=0.05,
+            stop_loss_pct=None,
+            max_holding_days=10,
+            entry_mode="intraday_limit_touch",
+            rs_timing="prior_close",
+            funding_mode="conditional_f1",
+            intraday_path_mode=mode,
+            require_rs20_eligible=True,
+            allow_partial_allocation=False,
+            sizing_basis="prev_close_equity",
+            calendar_aligned_rs=True,
+        )
+        return CoreStockRotationStrategy(cfg).run(
+            calendar=tuple(days),
+            core_bars=voo,
+            benchmark_bars=spy,
+            stock_bars=st,
+        )
+
+    r_cons = _run("conservative", stocks_amb)
+    r_ohlc = _run("ohlc", stocks_amb)
+    r_olhc = _run("olhc", stocks_amb)
+    r_close = _run("conservative", stocks_cls)
+
+    sells_cons = [t for t in r_cons.trades if t.instrument == "AAA" and t.side == "sell"]
+    sells_ohlc = [t for t in r_ohlc.trades if t.instrument == "AAA" and t.side == "sell"]
+    sells_olhc = [t for t in r_olhc.trades if t.instrument == "AAA" and t.side == "sell"]
+    sells_cls = [t for t in r_close.trades if t.instrument == "AAA" and t.side == "sell"]
+
+    assert sells_cons[0].execution_date > days[22]
+    assert r_cons.snapshots[22].diagnostics["tp_order_ambiguous_count"] == 1
+    assert sells_ohlc[0].execution_date > days[22]
+    assert sells_olhc[0].execution_date == days[22]
+    assert sells_olhc[0].execution_price == pytest.approx(90.0 * 1.05)
+    assert sells_cls[0].execution_date == days[22]
+    assert sells_cls[0].execution_price == pytest.approx(90.0 * 1.05)
+
+
+@pytest.mark.requirement("SP-077")
+def test_f2_prefunded_zero_fill_cost_and_opening_gap_ambiguity() -> None:
+    """F2 sells VOO at open for pre-selected candidates, sweeps back at close on no-touch, skips open gaps."""
+    days = _trading_days(26)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    # No touch on day 22
+    stocks_no_touch = {"AAA": _flat_bars(days, 100.0)}
+    # Open gap touch on day 22
+    stocks_gap = {"AAA": _flat_bars(days, 100.0)}
+    stocks_gap["AAA"][days[22]] = _bar(days[22], 88, 89, 87, 88)
+
+    cfg_f2 = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        take_profit_pct=0.05,
+        stop_loss_pct=None,
+        max_holding_days=10,
+        fee_bps=5.0,
+        slippage_bps=5.0,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="prefunded_f2",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+    )
+    cfg_f1 = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        take_profit_pct=0.05,
+        stop_loss_pct=None,
+        max_holding_days=10,
+        fee_bps=5.0,
+        slippage_bps=5.0,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+    )
+    res_f2 = CoreStockRotationStrategy(cfg_f2).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks_no_touch,
+    )
+    res_f1 = CoreStockRotationStrategy(cfg_f1).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks_no_touch,
+    )
+    # F1 has zero extra turnover on no-touch day 22
+    assert res_f1.snapshots[22].turnover == pytest.approx(0.0)
+    # F2 incurs VOO round-trip cost on day 22
+    assert res_f2.snapshots[22].diagnostics["f2_zero_fill_round_trip_cost"] > 0.0
+    assert res_f2.snapshots[22].turnover > 0.0
+
+    res_gap = CoreStockRotationStrategy(cfg_f2).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks_gap,
+    )
+    buys_gap = [t for t in res_gap.trades if t.instrument == "AAA" and t.side == "buy"]
+    assert len(buys_gap) == 0
+    assert res_gap.snapshots[22].diagnostics["opening_gap_funding_ambiguity"] == 1
+
+
+@pytest.mark.requirement("SP-077")
+def test_calendar_aligned_rs_and_b1_only_changes_rs_cutoff() -> None:
+    """Missing bars must not compress RS window; B1 differs from B0 only in RS cutoff."""
+    days = _trading_days(35)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    stocks = {"AAA": _flat_bars(days, 100.0)}
+    # Drop one bar from AAA at days[10], so on days[22] AAA has bar at days[21] (idx 21)
+    # and needs days[1] (21-20=1), wait: drop days[1] so aligned RS20 is None!
+    del stocks["AAA"][days[1]]
+    stocks["AAA"][days[22]] = _bar(days[22], 95, 96, 89, 92)
+
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+    )
+    res = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks,
+    )
+    assert res.snapshots[22].diagnostics["intraday_events_rs_insufficient"] == 1
+    assert res.snapshots[22].diagnostics["intraday_events_filled"] == 0
+
+    # B1 check: same trigger at T close, T+1 open fill, only RS20 uses T-1
+    days2 = _trading_days(35)
+    voo2 = _flat_bars(days2, 100.0)
+    spy2 = _flat_bars(days2, 100.0)
+    st2 = {"AAA": _flat_bars(days2, 100.0), "BBB": _flat_bars(days2, 100.0)}
+    # On T-1 (days2[24]): AAA has higher Adj Close (110 vs 100).
+    # On T (days2[25]): both drop to Close=84; BBB has higher T-close Adj Close (95 vs 84).
+    st2["AAA"][days2[24]] = _bar(days2[24], 100, 100, 100, 100, ac=110.0)
+    st2["BBB"][days2[24]] = _bar(days2[24], 100, 100, 100, 100, ac=100.0)
+    st2["AAA"][days2[25]] = _bar(days2[25], 95, 95, 84, 84, ac=84.0)
+    st2["BBB"][days2[25]] = _bar(days2[25], 95, 95, 84, 84, ac=95.0)
+    st2["AAA"][days2[26]] = _bar(days2[26], 84, 85, 83, 84)
+    st2["BBB"][days2[26]] = _bar(days2[26], 84, 85, 83, 84)
+
+    r_b0 = CoreStockRotationStrategy(
+        CoreRotationConfig(drawdown_threshold=0.15, max_positions=1)
+    ).run(calendar=tuple(days2), core_bars=voo2, benchmark_bars=spy2, stock_bars=st2)
+    r_b1 = CoreStockRotationStrategy(
+        CoreRotationConfig(
+            drawdown_threshold=0.15, max_positions=1, rs_timing="prior_close"
+        )
+    ).run(calendar=tuple(days2), core_bars=voo2, benchmark_bars=spy2, stock_bars=st2)
+    b0_buy = [t for t in r_b0.trades if t.instrument != "VOO" and t.side == "buy"][0]
+    b1_buy = [t for t in r_b1.trades if t.instrument != "VOO" and t.side == "buy"][0]
+    assert b0_buy.instrument == "BBB"
+    assert b1_buy.instrument == "AAA"
+    assert b0_buy.execution_date == days2[26]
+    assert b1_buy.execution_date == days2[26]
+
+
+@given(
+    "a universe with T-1 running ATH closes and calendar-aligned SPY and equity Adj Close histories",
+    target_fixture="bdd_id_ctx",
+)
+def given_id_preselect_universe() -> dict:
+    days = _trading_days(35)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    stocks = {"AAA": _flat_bars(days, 100.0), "BBB": _flat_bars(days, 100.0)}
+    stocks["AAA"][days[24]] = _bar(days[24], 100, 100, 100, 100, ac=110.0)
+    stocks["AAA"][days[25]] = _bar(days[25], 95, 96, 89, 92)
+    stocks["BBB"][days[25]] = _bar(days[25], 95, 96, 89, 92)
+    return {"days": days, "voo": voo, "spy": spy, "stocks": stocks}
+
+
+@when(
+    "CoreStockRotationStrategy runs with intraday_limit_touch entry mode and conditional_f1 funding"
+)
+def when_run_id_f1(bdd_id_ctx: dict) -> None:
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        max_positions=1,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+    )
+    bdd_id_ctx["res"] = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(bdd_id_ctx["days"]),
+        core_bars=bdd_id_ctx["voo"],
+        benchmark_bars=bdd_id_ctx["spy"],
+        stock_bars=bdd_id_ctx["stocks"],
+    )
+
+
+@then("thresholds and pre-selected candidates depend only on data through T-1")
+def then_t_minus_1_only(bdd_id_ctx: dict) -> None:
+    buys = [
+        t
+        for t in bdd_id_ctx["res"].trades
+        if t.instrument != "VOO" and t.side == "buy"
+    ]
+    assert len(buys) == 1 and buys[0].instrument == "AAA"
+
+
+@then(
+    "only pre-selected candidates fill when Open or Low touches Limit while unselected touches still update episode state at close"
+)
+def then_only_preselected_fill(bdd_id_ctx: dict) -> None:
+    diag = bdd_id_ctx["res"].snapshots[25].diagnostics
+    assert diag["intraday_events_filled"] == 1
+    assert diag["intraday_events_touched_not_selected"] == 1
+
+
+@given(
+    "a pre-selected equity that fills intraday at Limit with High reaching take-profit and Close below take-profit",
+    target_fixture="bdd_path_ctx",
+)
+def given_path_universe() -> dict:
+    days = _trading_days(30)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    stocks = {"AAA": _flat_bars(days, 100.0)}
+    stocks["AAA"][days[22]] = _bar(days[22], 95, 96, 89, 92)
+    return {"days": days, "voo": voo, "spy": spy, "stocks": stocks}
+
+
+@when(
+    "CoreStockRotationStrategy evaluates same-day exits under conservative, ohlc, and olhc path modes"
+)
+def when_run_path_modes(bdd_path_ctx: dict) -> None:
+    out = {}
+    for mode in ("conservative", "ohlc", "olhc"):
+        cfg = CoreRotationConfig(
+            drawdown_threshold=0.10,
+            take_profit_pct=0.05,
+            entry_mode="intraday_limit_touch",
+            rs_timing="prior_close",
+            funding_mode="conditional_f1",
+            intraday_path_mode=mode,
+            require_rs20_eligible=True,
+            allow_partial_allocation=False,
+            sizing_basis="prev_close_equity",
+            calendar_aligned_rs=True,
+        )
+        out[mode] = CoreStockRotationStrategy(cfg).run(
+            calendar=tuple(bdd_path_ctx["days"]),
+            core_bars=bdd_path_ctx["voo"],
+            benchmark_bars=bdd_path_ctx["spy"],
+            stock_bars=bdd_path_ctx["stocks"],
+        )
+    bdd_path_ctx["out"] = out
+
+
+@then(
+    "conservative and ohlc modes hold the position and conservative mode records tp_order_ambiguous_count"
+)
+def then_cons_and_ohlc_hold(bdd_path_ctx: dict) -> None:
+    d22 = bdd_path_ctx["days"][22]
+    for mode in ("conservative", "ohlc"):
+        sells = [
+            t
+            for t in bdd_path_ctx["out"][mode].trades
+            if t.instrument == "AAA" and t.side == "sell"
+        ]
+        assert sells[0].execution_date > d22
+    assert (
+        bdd_path_ctx["out"]["conservative"]
+        .snapshots[22]
+        .diagnostics["tp_order_ambiguous_count"]
+        == 1
+    )
+
+
+@then("olhc mode triggers take-profit on the post-entry L-to-H-to-C segment")
+def then_olhc_triggers_tp(bdd_path_ctx: dict) -> None:
+    d22 = bdd_path_ctx["days"][22]
+    sells = [
+        t
+        for t in bdd_path_ctx["out"]["olhc"].trades
+        if t.instrument == "AAA" and t.side == "sell"
+    ]
+    assert sells[0].execution_date == d22
+
+
+@given(
+    "pre-selected candidates under prefunded_f2 funding where no intraday touch occurs on session T",
+    target_fixture="bdd_f2_ctx",
+)
+def given_f2_no_touch() -> dict:
+    days = _trading_days(26)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    stocks = {"AAA": _flat_bars(days, 100.0)}
+    return {"days": days, "voo": voo, "spy": spy, "stocks": stocks}
+
+
+@when("CoreStockRotationStrategy runs across session T")
+def when_run_f2_no_touch(bdd_f2_ctx: dict) -> None:
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        fee_bps=5.0,
+        slippage_bps=5.0,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="prefunded_f2",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+    )
+    bdd_f2_ctx["res"] = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(bdd_f2_ctx["days"]),
+        core_bars=bdd_f2_ctx["voo"],
+        benchmark_bars=bdd_f2_ctx["spy"],
+        stock_bars=bdd_f2_ctx["stocks"],
+    )
+
+
+@then(
+    "VOO is sold at open to reserve full target notional plus costs and unused cash is swept back to VOO at close"
+)
+def then_f2_sells_and_sweeps(bdd_f2_ctx: dict) -> None:
+    d22 = bdd_f2_ctx["days"][22]
+    voo_trades = [
+        t
+        for t in bdd_f2_ctx["res"].trades
+        if t.instrument == "VOO" and t.execution_date == d22
+    ]
+    sides = {t.side for t in voo_trades}
+    assert sides == {"sell", "buy"}
+
+
+@then(
+    "f2_zero_fill_round_trip_cost records the resulting VOO round-trip transaction cost"
+)
+def then_f2_records_zero_fill_cost(bdd_f2_ctx: dict) -> None:
+    assert (
+        bdd_f2_ctx["res"].snapshots[22].diagnostics["f2_zero_fill_round_trip_cost"]
+        > 0.0
+    )
+
+
+@given(
+    "verified snapshot inputs over a shared trading calendar",
+    target_fixture="bdd_csrid_study_ctx",
+)
+def given_csrid_study_inputs(tmp_path: object) -> dict:
+    return {"tmp_path": tmp_path}
+
+
+@when("the core stock rotation study runner executes with --study-mode csr-id-v01")
+def when_run_csrid_study(bdd_csrid_study_ctx: dict) -> None:
+    from pathlib import Path
+
+    tmp = Path(str(bdd_csrid_study_ctx["tmp_path"]))
+    p1, out1 = _run_study_cli(
+        tmp,
+        [
+            "--data-rights-confirmed",
+            "--study-mode",
+            "csr-id-v01",
+            "--start",
+            "2024-01-02",
+            "--end",
+            "2024-04-30",
+        ],
+        "csrid_1",
+    )
+    p2, out2 = _run_study_cli(
+        tmp,
+        [
+            "--data-rights-confirmed",
+            "--study-mode",
+            "csr-id-v01",
+            "--start",
+            "2024-01-02",
+            "--end",
+            "2024-04-30",
+        ],
+        "csrid_2",
+    )
+    bdd_csrid_study_ctx["p1"] = p1
+    bdd_csrid_study_ctx["p2"] = p2
+    bdd_csrid_study_ctx["out1"] = out1
+    bdd_csrid_study_ctx["out2"] = out2
+
+
+@then("all 60 pre-registered configurations plus VOO_BH are written to summary.csv")
+def then_60_configs_written(bdd_csrid_study_ctx: dict) -> None:
+    import csv
+
+    assert bdd_csrid_study_ctx["p1"].returncode == 0
+    rows = list(
+        csv.DictReader((bdd_csrid_study_ctx["out1"] / "summary.csv").open())
+    )
+    assert len(rows) == 61
+    assert rows[0]["run_id"] == "VOO_BH"
+
+
+@then(
+    "diagnostics.json reports mutually exclusive reconciled intraday event counts and F2 zero-fill costs"
+)
+def then_csrid_diagnostics_reconcile(bdd_csrid_study_ctx: dict) -> None:
+    import json
+
+    diag = json.loads((bdd_csrid_study_ctx["out1"] / "diagnostics.json").read_text())
+    assert len(diag["runs"]) == 60
+    for rid, d in diag["runs"].items():
+        if rid.startswith("ID_"):
+            total = d["total_intraday_drawdown_events"]
+            parts = (
+                d["filled_events"]
+                + d["already_held_events"]
+                + d["rs_history_insufficient_events"]
+                + d["touched_not_selected_events"]
+                + d["opening_gap_funding_ambiguity_events"]
+                + d["insufficient_funds_events"]
+            )
+            assert total == parts
+
+
+@then(
+    "distinct execution IDs reproduce identical canonical_hashes.json without altering default v02 behavior"
+)
+def then_csrid_reproducible(bdd_csrid_study_ctx: dict) -> None:
+    import json
+
+    h1 = json.loads((bdd_csrid_study_ctx["out1"] / "canonical_hashes.json").read_text())
+    h2 = json.loads((bdd_csrid_study_ctx["out2"] / "canonical_hashes.json").read_text())
+    assert h1 == h2
+
