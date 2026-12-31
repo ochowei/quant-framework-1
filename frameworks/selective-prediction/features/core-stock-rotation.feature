@@ -58,3 +58,32 @@ Feature: Core ETF + Selective Stock Rotation V0.2 strategy and study execution
     Given verified snapshot inputs and a non-empty output directory or tampered member file
     When the core stock rotation study runner is invoked with invalid --universe, --experiments, missing rights confirmation, tampered digest, or non-empty --output-dir
     Then the runner exits nonzero without silently downgrading or modifying snapshots
+
+  @SP-077
+  Scenario: Intraday limit-touch pre-selects candidates from T-1 ATH and aligned RS20 without future leakage
+    Given a universe with T-1 running ATH closes and calendar-aligned SPY and equity Adj Close histories
+    When CoreStockRotationStrategy runs with intraday_limit_touch entry mode and conditional_f1 funding
+    Then thresholds and pre-selected candidates depend only on data through T-1
+    And only pre-selected candidates fill when Open or Low touches Limit while unselected touches still update episode state at close
+
+  @SP-077
+  Scenario: Same-day take-profit requires post-entry confirmation under conservative and hypothetical OHLC/OLHC paths
+    Given a pre-selected equity that fills intraday at Limit with High reaching take-profit and Close below take-profit
+    When CoreStockRotationStrategy evaluates same-day exits under conservative, ohlc, and olhc path modes
+    Then conservative and ohlc modes hold the position and conservative mode records tp_order_ambiguous_count
+    And olhc mode triggers take-profit on the post-entry L-to-H-to-C segment
+
+  @SP-077
+  Scenario: Pre-funded F2 mode reserves VOO cash at open, skips opening gaps conservatively, and tracks zero-fill round-trip cost
+    Given pre-selected candidates under prefunded_f2 funding where no intraday touch occurs on session T
+    When CoreStockRotationStrategy runs across session T
+    Then VOO is sold at open to reserve full target notional plus costs and unused cash is swept back to VOO at close
+    And f2_zero_fill_round_trip_cost records the resulting VOO round-trip transaction cost
+
+  @SP-078
+  Scenario: Study script executes CSR-ID V0.1 60-configuration matrix with reconciled diagnostics and deterministic hashes
+    Given verified snapshot inputs over a shared trading calendar
+    When the core stock rotation study runner executes with --study-mode csr-id-v01
+    Then all 60 pre-registered configurations plus VOO_BH are written to summary.csv
+    And diagnostics.json reports mutually exclusive reconciled intraday event counts and F2 zero-fill costs
+    And distinct execution IDs reproduce identical canonical_hashes.json without altering default v02 behavior
