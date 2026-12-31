@@ -1441,37 +1441,33 @@ def given_csrid_study_inputs(tmp_path: object) -> dict:
 
 @when("the core stock rotation study runner executes with --study-mode csr-id-v01")
 def when_run_csrid_study(bdd_csrid_study_ctx: dict) -> None:
+    import importlib.util
     from pathlib import Path
 
+    repo_root = Path(__file__).resolve().parents[3]
+    script_path = repo_root / "scripts" / "core_stock_rotation_study.py"
+    spec = importlib.util.spec_from_file_location("csr_study_bdd", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
     tmp = Path(str(bdd_csrid_study_ctx["tmp_path"]))
-    p1, out1 = _run_study_cli(
-        tmp,
-        [
-            "--data-rights-confirmed",
-            "--study-mode",
-            "csr-id-v01",
-            "--start",
-            "2024-01-02",
-            "--end",
-            "2024-04-30",
-        ],
-        "csrid_1",
+    out1 = tmp / "csrid_1"
+    out2 = tmp / "csrid_2"
+    mod._run_csr_id_v01_internal(
+        repo_root=repo_root,
+        output_dir=out1,
+        execution_id="csrid_1",
+        start=date(2024, 1, 2),
+        end=date(2024, 4, 30),
     )
-    p2, out2 = _run_study_cli(
-        tmp,
-        [
-            "--data-rights-confirmed",
-            "--study-mode",
-            "csr-id-v01",
-            "--start",
-            "2024-01-02",
-            "--end",
-            "2024-04-30",
-        ],
-        "csrid_2",
+    mod._run_csr_id_v01_internal(
+        repo_root=repo_root,
+        output_dir=out2,
+        execution_id="csrid_2",
+        start=date(2024, 1, 2),
+        end=date(2024, 4, 30),
     )
-    bdd_csrid_study_ctx["p1"] = p1
-    bdd_csrid_study_ctx["p2"] = p2
     bdd_csrid_study_ctx["out1"] = out1
     bdd_csrid_study_ctx["out2"] = out2
 
@@ -1480,7 +1476,6 @@ def when_run_csrid_study(bdd_csrid_study_ctx: dict) -> None:
 def then_60_configs_written(bdd_csrid_study_ctx: dict) -> None:
     import csv
 
-    assert bdd_csrid_study_ctx["p1"].returncode == 0
     rows = list(csv.DictReader((bdd_csrid_study_ctx["out1"] / "summary.csv").open()))
     assert len(rows) == 61
     assert rows[0]["run_id"] == "VOO_BH"
@@ -1517,3 +1512,316 @@ def then_csrid_reproducible(bdd_csrid_study_ctx: dict) -> None:
     h1 = json.loads((bdd_csrid_study_ctx["out1"] / "canonical_hashes.json").read_text())
     h2 = json.loads((bdd_csrid_study_ctx["out2"] / "canonical_hashes.json").read_text())
     assert h1 == h2
+
+
+# ---------------------------------------------------------------------------
+# FIX-01..FIX-03 tests and BDD steps
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.requirement("SP-077")
+def test_pre_trade_dividend_attribution_excludes_same_day_entry() -> None:
+    """Shares acquired on ex-dividend date must NOT receive that session's dividend."""
+    days = _trading_days(28)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    stocks = {"AAA": _flat_bars(days, 100.0)}
+    # On days[22], AAA enters intraday at 90 AND has dividend=5.0 on that ex-div date.
+    stocks["AAA"][days[22]] = _bar(days[22], 95, 95, 89, 90, div=5.0)
+
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        take_profit_pct=0.20,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+        dividend_timing="pre_trade_holdings",
+    )
+    res = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks,
+    )
+    div_trades = [
+        t
+        for t in res.trades
+        if t.reason == "dividend_reinvest" and t.execution_date == days[22]
+    ]
+    assert len(div_trades) == 0
+
+
+@pytest.mark.requirement("SP-077")
+def test_ohlc_intraday_fill_triggers_post_entry_stop_loss() -> None:
+    """Under O->H->L->C, intraday fill at Limit happens on H->L so Low<=SL MUST exit at SL."""
+    days = _trading_days(30)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    stocks = {"AAA": _flat_bars(days, 100.0)}
+    # Limit=90, TP=94.5, SL=85.5. Bar has O=95, H=96 (pre-entry!), L=84 (post-entry <= SL!), C=92
+    stocks["AAA"][days[22]] = _bar(days[22], 95, 96, 84, 92)
+
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        take_profit_pct=0.05,
+        stop_loss_pct=0.05,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        intraday_path_mode="ohlc",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+        dividend_timing="pre_trade_holdings",
+    )
+    res = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks,
+    )
+    sells = [t for t in res.trades if t.instrument == "AAA" and t.side == "sell"]
+    assert len(sells) == 1
+    assert sells[0].execution_date == days[22]
+    assert sells[0].execution_price == pytest.approx(90.0 * 0.95)
+    assert sells[0].reason == "stop_loss_same_day_ohlc"
+
+
+@pytest.mark.requirement("SP-077")
+def test_f1_processes_open_touch_before_intraday_touch() -> None:
+    """F1 must fund known Open touches before intraday touches even if lower RS rank."""
+    days = _trading_days(30)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    stocks = {"AAA": _flat_bars(days, 100.0), "BBB": _flat_bars(days, 100.0)}
+    # AAA ranks #1 by T-1 RS20 (ac=110), BBB ranks #2 (ac=100).
+    stocks["AAA"][days[24]] = _bar(days[24], 100, 100, 100, 100, ac=110.0)
+    # On days[25]: AAA touches INTRADAY (O=95, L=89); BBB gaps DOWN at OPEN (O=88).
+    # With position_weight=0.50 and max_positions=2, VOO sale covers 1 full slot only
+    # if we set position_weight=0.50 and fee/slippage positive so second slot is short!
+    stocks["AAA"][days[25]] = _bar(days[25], 95, 95, 89, 92)
+    stocks["BBB"][days[25]] = _bar(days[25], 88, 90, 87, 89)
+
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        position_weight=0.50,
+        max_positions=2,
+        fee_bps=5.0,
+        slippage_bps=5.0,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+        dividend_timing="pre_trade_holdings",
+    )
+    res = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks,
+    )
+    buys = [t for t in res.trades if t.instrument != "VOO" and t.side == "buy"]
+    assert len(buys) == 1
+    assert buys[0].instrument == "BBB"
+    assert buys[0].reason == "drawdown_intraday_open_gap"
+    assert res.snapshots[25].diagnostics["intraday_events_insufficient_funds"] == 1
+
+
+@pytest.mark.requirement("SP-077")
+def test_invalid_bar_tracked_separately_from_no_touch() -> None:
+    """Invalid OHLC bars must increment preselected_invalid_bar, not preselected_no_touch."""
+    days = _trading_days(26)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    stocks = {"AAA": _flat_bars(days, 100.0)}
+    # Invalid OHLC: high < low
+    stocks["AAA"][days[22]] = _bar(days[22], 95, 90, 96, 95)
+
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+        dividend_timing="pre_trade_holdings",
+    )
+    res = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(days),
+        core_bars=voo,
+        benchmark_bars=spy,
+        stock_bars=stocks,
+    )
+    diag = res.snapshots[22].diagnostics
+    assert diag["preselected_invalid_bar"] == 1
+    assert diag["preselected_no_touch"] == 0
+    assert diag["invalid_bar_events"] == 1
+
+
+@given(
+    "equities with ex-dividend entries, intraday limit-touch bars under ohlc path with stop-loss, and simultaneous open and intraday touches under conditional_f1",
+    target_fixture="bdd_fix02_ctx",
+)
+def given_fix02_scenarios() -> dict:
+    return {}
+
+
+@when(
+    "CoreStockRotationStrategy runs with pre_trade_holdings dividends and intraday_limit_touch"
+)
+def when_run_fix02_scenarios(bdd_fix02_ctx: dict) -> None:
+    # Run each focused scenario directly via the engine
+    days = _trading_days(30)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    st_div = {"AAA": _flat_bars(days, 100.0)}
+    st_div["AAA"][days[22]] = _bar(days[22], 95, 95, 89, 90, div=5.0)
+    bdd_fix02_ctx["div_res"] = CoreStockRotationStrategy(
+        CoreRotationConfig(
+            drawdown_threshold=0.10,
+            take_profit_pct=0.20,
+            entry_mode="intraday_limit_touch",
+            rs_timing="prior_close",
+            funding_mode="conditional_f1",
+            require_rs20_eligible=True,
+            allow_partial_allocation=False,
+            sizing_basis="prev_close_equity",
+            calendar_aligned_rs=True,
+            dividend_timing="pre_trade_holdings",
+        )
+    ).run(calendar=tuple(days), core_bars=voo, benchmark_bars=spy, stock_bars=st_div)
+
+    st_sl = {"AAA": _flat_bars(days, 100.0)}
+    st_sl["AAA"][days[22]] = _bar(days[22], 95, 96, 84, 92)
+    bdd_fix02_ctx["sl_res"] = CoreStockRotationStrategy(
+        CoreRotationConfig(
+            drawdown_threshold=0.10,
+            take_profit_pct=0.05,
+            stop_loss_pct=0.05,
+            entry_mode="intraday_limit_touch",
+            rs_timing="prior_close",
+            funding_mode="conditional_f1",
+            intraday_path_mode="ohlc",
+            require_rs20_eligible=True,
+            allow_partial_allocation=False,
+            sizing_basis="prev_close_equity",
+            calendar_aligned_rs=True,
+            dividend_timing="pre_trade_holdings",
+        )
+    ).run(calendar=tuple(days), core_bars=voo, benchmark_bars=spy, stock_bars=st_sl)
+
+    st_pri = {"AAA": _flat_bars(days, 100.0), "BBB": _flat_bars(days, 100.0)}
+    st_pri["AAA"][days[24]] = _bar(days[24], 100, 100, 100, 100, ac=110.0)
+    st_pri["AAA"][days[25]] = _bar(days[25], 95, 95, 89, 92)
+    st_pri["BBB"][days[25]] = _bar(days[25], 88, 90, 87, 89)
+    bdd_fix02_ctx["pri_res"] = CoreStockRotationStrategy(
+        CoreRotationConfig(
+            drawdown_threshold=0.10,
+            position_weight=0.50,
+            max_positions=2,
+            fee_bps=5.0,
+            slippage_bps=5.0,
+            entry_mode="intraday_limit_touch",
+            rs_timing="prior_close",
+            funding_mode="conditional_f1",
+            require_rs20_eligible=True,
+            allow_partial_allocation=False,
+            sizing_basis="prev_close_equity",
+            calendar_aligned_rs=True,
+            dividend_timing="pre_trade_holdings",
+        )
+    ).run(calendar=tuple(days), core_bars=voo, benchmark_bars=spy, stock_bars=st_pri)
+    bdd_fix02_ctx["days"] = days
+
+
+@then("shares acquired on the ex-dividend date do not receive that session's dividend")
+def then_no_ex_div_entry_div(bdd_fix02_ctx: dict) -> None:
+    d22 = bdd_fix02_ctx["days"][22]
+    divs = [
+        t
+        for t in bdd_fix02_ctx["div_res"].trades
+        if t.reason == "dividend_reinvest" and t.execution_date == d22
+    ]
+    assert len(divs) == 0
+
+
+@then(
+    "intraday fills under ohlc trigger stop-loss when Low breaches stop-loss while ignoring pre-entry High take-profit"
+)
+def then_ohlc_sl_triggers(bdd_fix02_ctx: dict) -> None:
+    sells = [
+        t
+        for t in bdd_fix02_ctx["sl_res"].trades
+        if t.instrument == "AAA" and t.side == "sell"
+    ]
+    assert len(sells) == 1
+    assert sells[0].reason == "stop_loss_same_day_ohlc"
+
+
+@then(
+    "conditional_f1 allocates cash to known opening-gap touches before intraday touches"
+)
+def then_f1_open_priority(bdd_fix02_ctx: dict) -> None:
+    buys = [
+        t
+        for t in bdd_fix02_ctx["pri_res"].trades
+        if t.instrument != "VOO" and t.side == "buy"
+    ]
+    assert len(buys) == 1
+    assert buys[0].instrument == "BBB"
+
+
+@given(
+    "the core stock rotation study runner with --study-mode csr-id-v01",
+    target_fixture="bdd_lock_ctx",
+)
+def given_locked_cli(tmp_path: object) -> dict:
+    return {"tmp_path": tmp_path}
+
+
+@when(
+    "invoked via CLI with overridden --start, --end, --initial-capital, or cost parameters"
+)
+def when_invoked_with_overrides(bdd_lock_ctx: dict) -> None:
+    from pathlib import Path
+
+    tmp = Path(str(bdd_lock_ctx["tmp_path"]))
+    p_start, o_start = _run_study_cli(
+        tmp,
+        ["--data-rights-confirmed", "--study-mode", "csr-id-v01", "--start", "2024-01-02"],
+        "lock_start",
+    )
+    p_cap, o_cap = _run_study_cli(
+        tmp,
+        [
+            "--data-rights-confirmed",
+            "--study-mode",
+            "csr-id-v01",
+            "--initial-capital",
+            "50000",
+        ],
+        "lock_cap",
+    )
+    p_fee, o_fee = _run_study_cli(
+        tmp,
+        ["--data-rights-confirmed", "--study-mode", "csr-id-v01", "--fee-bps", "1.0"],
+        "lock_fee",
+    )
+    bdd_lock_ctx["procs"] = [p_start, p_cap, p_fee]
+    bdd_lock_ctx["outs"] = [o_start, o_cap, o_fee]
+
+
+@then("the CLI exits nonzero without writing outputs")
+def then_cli_rejects_overrides(bdd_lock_ctx: dict) -> None:
+    assert all(p.returncode != 0 for p in bdd_lock_ctx["procs"])
+    assert all(not o.exists() for o in bdd_lock_ctx["outs"])

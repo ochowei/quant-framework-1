@@ -644,47 +644,72 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
 @pytest.mark.requirement("SP-078")
 def test_study_script_csr_id_v01_matrix_and_reproduction(tmp_path: Path) -> None:
     import csv
+    import importlib.util
+    from datetime import date
 
     repo_root = Path(__file__).resolve().parent.parent
     script = repo_root / "scripts" / "core_stock_rotation_study.py"
 
+    # CLI must reject overridden period / capital / cost parameters under csr-id-v01
+    for bad_args in (
+        ["--start", "2024-01-02"],
+        ["--end", "2024-05-31"],
+        ["--initial-capital", "50000"],
+        ["--fee-bps", "1.0"],
+        ["--slippage-bps", "1.0"],
+        ["--universe", "U38"],
+    ):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--repo-root",
+                str(repo_root),
+                "--data-rights-confirmed",
+                "--study-mode",
+                "csr-id-v01",
+                *bad_args,
+                "--output-dir",
+                str(tmp_path / "should_fail"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0, f"Expected failure for {bad_args}"
+
+    # Short-period test uses internal helper
+    spec = importlib.util.spec_from_file_location("csr_study_root", script)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
     out1 = tmp_path / "csrid_run_1"
     out2 = tmp_path / "csrid_run_2"
-    cmd_base = [
-        sys.executable,
-        str(script),
-        "--repo-root",
-        str(repo_root),
-        "--data-rights-confirmed",
-        "--study-mode",
-        "csr-id-v01",
-        "--start",
-        "2024-01-02",
-        "--end",
-        "2024-05-31",
-        "--fee-bps",
-        "5.0",
-        "--slippage-bps",
-        "5.0",
-    ]
-    r1 = subprocess.run(
-        [*cmd_base, "--execution-id", "csrid-repro-1", "--output-dir", str(out1)],
-        capture_output=True,
-        text=True,
-        check=True,
+    mod._run_csr_id_v01_internal(
+        repo_root=repo_root,
+        output_dir=out1,
+        execution_id="csrid-repro-1",
+        start=date(2024, 1, 2),
+        end=date(2024, 5, 31),
     )
-    assert r1.returncode == 0
-    r2 = subprocess.run(
-        [*cmd_base, "--execution-id", "csrid-repro-2", "--output-dir", str(out2)],
-        capture_output=True,
-        text=True,
-        check=True,
+    mod._run_csr_id_v01_internal(
+        repo_root=repo_root,
+        output_dir=out2,
+        execution_id="csrid-repro-2",
+        start=date(2024, 1, 2),
+        end=date(2024, 5, 31),
     )
-    assert r2.returncode == 0
 
     rows = list(csv.DictReader((out1 / "summary.csv").open()))
     assert len(rows) == 61
     assert rows[0]["run_id"] == "VOO_BH"
+    by_id = {r["run_id"]: r for r in rows}
+    # B0 and B1 MUST report non-zero daily_entry_notional_total when trades occurred
+    if int(by_id["B0_E01_A"]["actual_entries"]) > 0:
+        assert float(by_id["B0_E01_A"]["daily_entry_notional_total"]) > 0.0
+    if int(by_id["B1_E01_A"]["actual_entries"]) > 0:
+        assert float(by_id["B1_E01_A"]["daily_entry_notional_total"]) > 0.0
 
     diag = json.loads((out1 / "diagnostics.json").read_text())
     assert len(diag["runs"]) == 60
