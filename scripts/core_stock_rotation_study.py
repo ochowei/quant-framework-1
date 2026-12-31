@@ -22,7 +22,9 @@ import hashlib
 import json
 import statistics
 import subprocess
-from collections import defaultdict
+import sys
+from collections import Counter, defaultdict
+from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -1555,6 +1557,421 @@ def run_csr_id_v01_study(
     return out_dir
 
 
+def _build_csr_bb_v01_matrix() -> list[dict[str, Any]]:
+    """Fixed, matched DD/BB retrigger comparisons (SP-080)."""
+    return [
+        {
+            "id": f"{variant}{dd}_{suffix}",
+            "drawdown_threshold": dd / 100,
+            "close_signal_policy": policy,
+            "stop_loss_pct": stop,
+        }
+        for dd in (15, 20)
+        for suffix, stop in (("N", None), ("S", 0.08))
+        for variant, policy in (
+            ("A", "dd_once_window10"),
+            ("B", "dd_bb_retrigger_window10"),
+        )
+    ]
+
+
+def _validate_csr_bb_v01(args: argparse.Namespace) -> None:
+    if (
+        args.universe,
+        args.start,
+        args.end,
+        args.initial_capital,
+        args.position_weight,
+        args.max_positions,
+        args.fee_bps,
+        args.slippage_bps,
+        args.sell_tax_bps,
+        args.min_fee,
+        args.experiments,
+    ) != (
+        "U20",
+        date(2016, 1, 4),
+        date(2026, 12, 7),
+        100000.0,
+        0.10,
+        4,
+        5.0,
+        5.0,
+        0.0,
+        0.0,
+        DEFAULT_EXPERIMENTS,
+    ):
+        raise SystemExit(
+            "CSR-BB V0.1 is locked to the approved U20 period, capital, sizing, costs and eight-configuration matrix"
+        )
+
+
+def _run_csr_bb_v01_internal(
+    *,
+    repo_root: Path,
+    output_dir: Path,
+    execution_id: str,
+    start: date,
+    end: date,
+) -> Path:
+    return run_csr_bb_v01_study(
+        argparse.Namespace(
+            repo_root=repo_root,
+            output_dir=output_dir,
+            execution_id=execution_id,
+            start=start,
+            end=end,
+            universe="U20",
+            initial_capital=100000.0,
+            position_weight=0.10,
+            max_positions=4,
+            fee_bps=5.0,
+            slippage_bps=5.0,
+            sell_tax_bps=0.0,
+            min_fee=0.0,
+            experiments=DEFAULT_EXPERIMENTS,
+            data_rights_confirmed=True,
+        ),
+        _enforce_locked_cli=False,
+    )
+
+
+def run_csr_bb_v01_study(
+    args: argparse.Namespace,
+    *,
+    _enforce_locked_cli: bool = True,
+) -> Path:
+    """Run eight paired variants plus VOO_BH, with independent canonical ledgers."""
+    if _enforce_locked_cli:
+        _validate_csr_bb_v01(args)
+    if not args.data_rights_confirmed or not args.execution_id:
+        raise SystemExit("CSR-BB requires confirmed data rights and an execution ID")
+    repo = args.repo_root.expanduser().resolve()
+    out = (
+        args.output_dir.expanduser().resolve()
+        if args.output_dir is not None
+        else repo / "outputs/local/core_stock_rotation" / args.execution_id
+    )
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"Refusing to write into non-empty output directory: {out}")
+    ds = repo / "datasets/market-data-daily"
+
+    def load(snap, member, *, multi=True):
+        return _load_daily_bars(
+            ds / "files" / snap / member,
+            ds / "snapshots" / f"{snap}.yaml",
+            member=member if multi else None,
+        )
+
+    voo, vp = load(VOO_SNAPSHOT, "etfs/VOO.csv", multi=False)
+    spy, sp = load(SPY_SNAPSHOT, "etfs/SPY.csv")
+    stocks, provenance = {}, {"VOO": vp, "SPY": sp}
+    for sym, snap in sorted(UNIVERSE_MEMBERS["U20"]):
+        stocks[sym], provenance[sym] = load(snap, f"stocks/{sym}.csv")
+    calendar = tuple(sorted(d for d in voo if d in spy and args.start <= d <= args.end))
+    if len(calendar) < 2:
+        raise SystemExit("Insufficient common benchmark sessions")
+    if _enforce_locked_cli and (calendar[0], calendar[-1]) != (args.start, args.end):
+        raise SystemExit("Pinned study period not covered by common benchmark sessions")
+    years = (calendar[-1] - calendar[0]).days / 365.25
+    out.mkdir(parents=True, exist_ok=True)
+
+    def write_json(name, value):
+        (out / name).write_text(
+            json.dumps(value, indent=2, sort_keys=True, default=str) + "\n",
+            encoding="utf-8",
+        )
+
+    common = {
+        "take_profit_pct": 0.05,
+        "max_holding_days": 10,
+        "position_weight": args.position_weight,
+        "max_positions": args.max_positions,
+        "fee_bps": args.fee_bps,
+        "slippage_bps": args.slippage_bps,
+        "sell_tax_bps": args.sell_tax_bps,
+        "min_fee": args.min_fee,
+        "portfolio_id": "csr_bb_v01",
+    }
+    matrix = _build_csr_bb_v01_matrix()
+    baseline_cfg = CoreRotationConfig(
+        **common, drawdown_threshold=0.15, strategy_id="VOO_BH"
+    )
+    baseline = CoreStockRotationStrategy(baseline_cfg).run_core_buy_and_hold(
+        calendar=calendar,
+        core_bars=voo,
+        initial_capital=args.initial_capital,
+        strategy_id="VOO_BH",
+    )
+    evaluator = PortfolioEvaluator(risk_free_rate=0.0)
+    summaries, annual, breakdown, diagnostics, configs = [], [], [], {}, {}
+    trade_fields = [
+        "instrument",
+        "decision_date",
+        "entry_date",
+        "exit_date",
+        "holding_days",
+        "entry_price",
+        "exit_price",
+        "entry_notional",
+        "exit_notional",
+        "gross_pnl",
+        "net_pnl",
+        "gross_return",
+        "net_return",
+        "total_cost",
+        "exit_reason",
+        "entry_kind",
+    ]
+    event_fields = [
+        "ticker",
+        "signal_date",
+        "event_kind",
+        "ath",
+        "close",
+        "lower_band",
+        "disposition",
+        "execution_status",
+        "execution_date",
+    ]
+    by_id = {}
+    for item in [{"id": "VOO_BH"}, *matrix]:
+        rid = item["id"]
+        cfg = (
+            baseline_cfg
+            if rid == "VOO_BH"
+            else CoreRotationConfig(
+                **common,
+                strategy_id=rid,
+                **{k: v for k, v in item.items() if k != "id"},
+            )
+        )
+        configs[rid] = asdict(cfg)
+        batch = (
+            baseline
+            if rid == "VOO_BH"
+            else CoreStockRotationStrategy(cfg).run(
+                calendar=calendar,
+                core_bars=voo,
+                benchmark_bars=spy,
+                stock_bars=stocks,
+                initial_capital=args.initial_capital,
+            )
+        )
+        metrics = {m.name: m.value for m in evaluator.evaluate(batch).items}
+        entries = [t for t in batch.trades if t.instrument != "VOO" and t.side == "buy"]
+        entry_kind = {
+            (t.instrument, t.execution_date.isoformat()): t.reason for t in entries
+        }
+        trips = compute_round_trip_trades(batch, core_symbol="VOO")
+        for trip in trips:
+            trip["entry_kind"] = entry_kind[(trip["instrument"], trip["entry_date"])]
+        _write_csv(out / f"trades_{rid}.csv", trips, trade_fields)
+        _write_csv(
+            out / f"transactions_{rid}.csv",
+            [asdict(t) for t in batch.trades],
+            list(asdict(batch.trades[0])),
+        )
+        daily = [
+            {
+                "session_date": s.session_date,
+                "total_equity": s.total_equity,
+                "cash": s.cash,
+                "stock_exposure": s.diagnostics["stock_exposure"],
+                "voo_exposure": s.diagnostics["voo_exposure"],
+                "stock_slot_count": s.diagnostics["stock_slot_count"],
+                "gross_exposure": s.gross_exposure,
+                "net_exposure": s.net_exposure,
+                "turnover": s.turnover,
+                "transaction_cost": s.transaction_cost,
+                "dividend_income": s.dividend_income,
+                "positions_json": json.dumps(
+                    {k: asdict(v) for k, v in s.positions.items()},
+                    sort_keys=True,
+                    default=str,
+                ),
+            }
+            for s in batch.snapshots
+        ]
+        _write_csv(out / f"daily_{rid}.csv", daily, list(daily[0]))
+        events = [
+            dict(e)
+            for s in batch.snapshots
+            for e in s.diagnostics.get("close_signal_events", [])
+        ]
+        executions = [
+            dict(e)
+            for s in batch.snapshots
+            for e in s.diagnostics.get("close_signal_execution_outcomes", [])
+        ]
+        ex_by_key = {(e["ticker"], e["signal_date"]): e for e in executions}
+        event_counts, execution_counts = Counter(), Counter()
+        for e in events:
+            event_counts[e["disposition"]] += 1
+            ex = ex_by_key.get((e["ticker"], e["signal_date"]))
+            if ex is not None:
+                e["execution_status"], e["execution_date"] = (
+                    ex["status"],
+                    ex["execution_date"],
+                )
+                execution_counts[ex["status"]] += 1
+        end_open = len([k for k in batch.snapshots[-1].positions if k != "VOO"])
+        if (
+            len(ex_by_key) != len(executions)
+            or event_counts["selected"] != len(executions)
+            or sum(execution_counts.values()) != len(executions)
+            or execution_counts["filled"] != len(entries)
+            or len(entries) != len(trips) + end_open
+        ):
+            raise RuntimeError(f"Unreconciled event/trade population: {rid}")
+        _write_csv(out / f"events_{rid}.csv", events, event_fields)
+        diagnostics[rid] = {
+            "raw_events": len(events),
+            "event_dispositions": dict(event_counts),
+            "execution_dispositions": dict(execution_counts),
+            "actual_entries": len(entries),
+            "raw_event_kinds": dict(Counter(e["event_kind"] for e in events)),
+            "filled_entry_kinds": dict(Counter(t.reason for t in entries)),
+            "end_open_positions": end_open,
+            "completed_trades": len(trips),
+        }
+        total_notional = sum(t.notional for t in entries)
+        avg_equity = statistics.mean(s.total_equity for s in batch.snapshots)
+        contribution, active_days = _rotation_window_contribution(batch, baseline)
+        row = {
+            "run_id": rid,
+            "dd": item.get("drawdown_threshold"),
+            "policy": item.get("close_signal_policy"),
+            "stop_loss_pct": item.get("stop_loss_pct"),
+            **{
+                key: metrics[key]
+                for key in (
+                    "twr",
+                    "annualized_twr",
+                    "cagr",
+                    "mdd",
+                    "annualized_volatility",
+                    "sharpe",
+                    "calmar",
+                    "turnover",
+                    "total_transaction_cost",
+                    "final_equity",
+                )
+            },
+            "actual_entries": len(entries),
+            "round_trip_trades": len(trips),
+            "end_open_positions": end_open,
+            "annualized_entries": len(entries) / years,
+            "win_rate": sum(t["net_return"] > 0 for t in trips) / len(trips)
+            if trips
+            else None,
+            "avg_holding_days": statistics.mean(t["holding_days"] for t in trips)
+            if trips
+            else None,
+            "avg_net_trade_return": statistics.mean(t["net_return"] for t in trips)
+            if trips
+            else None,
+            "avg_stock_exposure": statistics.mean(d["stock_exposure"] for d in daily),
+            "max_stock_exposure": max(d["stock_exposure"] for d in daily),
+            "avg_voo_exposure": statistics.mean(d["voo_exposure"] for d in daily),
+            "slot_utilization": statistics.mean(
+                d["stock_slot_count"] / cfg.max_positions for d in daily
+            ),
+            "entry_notional_total": total_notional,
+            "avg_annual_entry_notional": total_notional / years,
+            "avg_annual_entry_notional_pct_equity": total_notional / years / avg_equity,
+            "voo_funding_transfer_cost": sum(
+                t.fee_amount + t.tax_amount + t.slippage_amount
+                for t in batch.trades
+                if t.instrument == "VOO" and t.reason != "initial_core_allocation"
+            ),
+            "rotation_window_excess": contribution,
+            "active_days": active_days,
+        }
+        row["delta_cagr_vs_voo_pp"] = (
+            row["cagr"] - by_id.get("VOO_BH", row)["cagr"]
+        ) * 100
+        row["delta_cagr_vs_a_pp"] = (
+            (row["cagr"] - by_id["A" + rid[1:]]["cagr"]) * 100
+            if rid.startswith("B")
+            else (0.0 if rid.startswith("A") else None)
+        )
+        summaries.append(row)
+        by_id[rid] = row
+        annual.extend(
+            {
+                "run_id": rid,
+                "year": year,
+                "twr": ret,
+                "entries": sum(t.execution_date.year == year for t in entries),
+                "entry_notional": sum(
+                    t.notional for t in entries if t.execution_date.year == year
+                ),
+            }
+            for year, ret in _annual_returns(batch).items()
+        )
+        for sym in stocks:
+            tr = [t for t in trips if t["instrument"] == sym]
+            breakdown.append(
+                {
+                    "run_id": rid,
+                    "ticker": sym,
+                    "raw_events": sum(e["ticker"] == sym for e in events),
+                    "entries": sum(t.instrument == sym for t in entries),
+                    "completed_trades": len(tr),
+                    "end_open": int(sym in batch.snapshots[-1].positions),
+                    "net_pnl": sum(t["net_pnl"] for t in tr),
+                    "win_rate": sum(t["net_return"] > 0 for t in tr) / len(tr)
+                    if tr
+                    else None,
+                }
+            )
+    for name, rows in (
+        ("summary", summaries),
+        ("annual_returns", annual),
+        ("stock_breakdown", breakdown),
+    ):
+        _write_csv(out / f"{name}.csv", rows, list(rows[0]))
+    write_json("diagnostics.json", {"study_mode": "csr-bb-v01", "runs": diagnostics})
+    write_json(
+        "run.json",
+        {
+            "execution_id": args.execution_id,
+            "study_mode": "csr-bb-v01",
+            "commit_sha": _git_head(repo),
+            "executed_at_utc": datetime.now(UTC).isoformat(),
+            "period": {
+                "start": calendar[0],
+                "end": calendar[-1],
+                "sessions": len(calendar),
+                "calendar_years": years,
+            },
+            "mode": "exploration",
+            "data_rights_confirmed": args.data_rights_confirmed,
+            "point_in_time": "unverified",
+            "input_provenance": provenance,
+            "configs": configs,
+            "initial_capital": args.initial_capital,
+            "disclosures": DISCLOSURES,
+            "python_version": sys.version,
+            "dividend_mode": "reinvest_at_close_zero_cost",
+            "apply_splits": False,
+        },
+    )
+    write_json(
+        "canonical_hashes.json",
+        {
+            p.name: _sha256_file(p)
+            for p in sorted(out.iterdir())
+            if p.name != "run.json"
+        },
+    )
+    write_json(
+        "checksums.json", {p.name: _sha256_file(p) for p in sorted(out.iterdir())}
+    )
+    return out
+
+
 def parse_args() -> argparse.Namespace:
     default_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(
@@ -1564,7 +1981,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--data-rights-confirmed", action="store_true")
     parser.add_argument(
         "--study-mode",
-        choices=("v02", "csr-id-v01"),
+        choices=("v02", "csr-id-v01", "csr-bb-v01"),
         default="v02",
     )
     parser.add_argument(
@@ -1617,6 +2034,8 @@ def parse_args() -> argparse.Namespace:
                 "CSR-ID V0.1 is locked to --fee-bps 5.0 --sell-tax-bps 0.0 "
                 "--slippage-bps 5.0 --min-fee 0.0"
             )
+    if args.study_mode == "csr-bb-v01":
+        _validate_csr_bb_v01(args)
     if args.start > args.end:
         parser.error("--start must not follow --end")
     if not (0.0 < args.position_weight <= 1.0):
@@ -1654,6 +2073,8 @@ def main() -> None:
         raise SystemExit(subprocess.call(cmd))
     if args.study_mode == "csr-id-v01":
         out_dir = run_csr_id_v01_study(args)
+    elif args.study_mode == "csr-bb-v01":
+        out_dir = run_csr_bb_v01_study(args)
     else:
         out_dir = run_study(args)
     print(f"Wrote study outputs to {out_dir}")

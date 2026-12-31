@@ -301,6 +301,7 @@ def test_bb_matrix_and_locked_cli(tmp_path):
                 str(tmp_path / "bad"),
                 *override,
             ],
+            check=False,
             capture_output=True,
             text=True,
         )
