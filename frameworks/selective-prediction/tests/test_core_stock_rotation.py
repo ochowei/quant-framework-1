@@ -1798,7 +1798,13 @@ def when_invoked_with_overrides(bdd_lock_ctx: dict) -> None:
     tmp = Path(str(bdd_lock_ctx["tmp_path"]))
     p_start, o_start = _run_study_cli(
         tmp,
-        ["--data-rights-confirmed", "--study-mode", "csr-id-v01", "--start", "2024-01-02"],
+        [
+            "--data-rights-confirmed",
+            "--study-mode",
+            "csr-id-v01",
+            "--start",
+            "2024-01-02",
+        ],
         "lock_start",
     )
     p_cap, o_cap = _run_study_cli(
