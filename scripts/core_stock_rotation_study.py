@@ -1175,7 +1175,7 @@ def run_csr_id_v01_study(
             "daily_entry_notional_total": "0.0000",
             "avg_annual_entry_notional": "0.0000",
             "avg_annual_entry_notional_pct_equity": "0.000000",
-            "voo_funding_transfer_cost": f"{base_metrics['total_transaction_cost']:.4f}",
+            "voo_funding_transfer_cost": "0.0000",
             "same_day_round_trip_count": 0,
             "f2_zero_fill_round_trip_cost": "0.0000",
             "exit_reasons_json": "{}",

@@ -1943,4 +1943,3 @@ def then_snapshot_records_outcomes(bdd_final02_ctx: dict) -> None:
     diag = bdd_final02_ctx["res"].snapshots[22].diagnostics
     assert diag["decision_cutoff"] == "pre_market_t_minus_1_close"
     assert diag["preselected_execution_outcomes"] == {"AAA": "intraday_filled"}
-

@@ -1094,6 +1094,7 @@ class CoreStockRotationStrategy:
         last_core_close: float | None = None
         last_stock_close: dict[str, float] = {}
         prev_close_equity = 0.0
+        prev_close_w_stocks = 0.0
 
         positions: dict[str, _StockPosition] = {}
         running_ath_close: dict[str, float] = {}
@@ -1187,6 +1188,11 @@ class CoreStockRotationStrategy:
 
             preselected = eligible[:open_slots]
             preselected_set = {sym for sym, _, _ in preselected}
+            pre_market_core_weight = max(0.0, 1.0 - prev_close_w_stocks)
+            preselected_limit_prices = {
+                sym: running_ath_close[sym] * (1.0 - cfg.drawdown_threshold)
+                for sym, _, _ in preselected
+            }
 
             # 1. At Open: capture pre-trade holdings, then initial core ETF allocation
             pre_trade_core_qty = core_qty
@@ -1290,6 +1296,7 @@ class CoreStockRotationStrategy:
             filled_syms: set[str] = set()
             gap_ambiguity_syms: set[str] = set()
             insufficient_funds_syms: set[str] = set()
+            invalid_preselected_syms: set[str] = set()
             preselected_no_touch = 0
             preselected_invalid_bar = 0
             tp_order_ambiguous = 0
@@ -1312,6 +1319,7 @@ class CoreStockRotationStrategy:
                     sbar = stock_bars[sym].get(day)
                     if not _is_valid_bar(sbar) or sbar is None:
                         preselected_invalid_bar += 1
+                        invalid_preselected_syms.add(sym)
                         continue
                     prev_ath = running_ath_close[sym]
                     limit_price = prev_ath * (1.0 - cfg.drawdown_threshold)
@@ -1727,6 +1735,7 @@ class CoreStockRotationStrategy:
             w_stocks = stock_val / total_equity if total_equity > 0 else 0.0
             w_cash = cash / total_equity if total_equity > 0 else 0.0
             prev_close_equity = total_equity
+            prev_close_w_stocks = w_stocks
 
             # 10. Close-of-day intraday event reconciliation & ATH/episode update
             ev_total = 0
@@ -1796,18 +1805,25 @@ class CoreStockRotationStrategy:
                     holding_sessions=pos.holding_sessions,
                 )
 
-            dec_weights = {core_sym: max(0.0, 1.0 - w_stocks)}
+            # PortfolioDecision MUST contain strictly pre-market T-1 decision state (FINAL-02).
+            dec_weights = {core_sym: pre_market_core_weight}
             dec_reasons = {core_sym: "core_default"}
+            preselected_execution_outcomes: dict[str, str] = {}
             for sym, _, _ in preselected:
                 dec_weights[sym] = cfg.position_weight
+                dec_reasons[sym] = "preselected_limit_order"
                 if sym in filled_syms:
-                    dec_reasons[sym] = "intraday_filled"
+                    preselected_execution_outcomes[sym] = "intraday_filled"
                 elif sym in gap_ambiguity_syms:
-                    dec_reasons[sym] = "opening_gap_funding_ambiguity"
+                    preselected_execution_outcomes[sym] = (
+                        "opening_gap_funding_ambiguity"
+                    )
                 elif sym in insufficient_funds_syms:
-                    dec_reasons[sym] = "insufficient_funds"
+                    preselected_execution_outcomes[sym] = "insufficient_funds"
+                elif sym in invalid_preselected_syms:
+                    preselected_execution_outcomes[sym] = "preselected_invalid_bar"
                 else:
-                    dec_reasons[sym] = "preselected_no_touch"
+                    preselected_execution_outcomes[sym] = "preselected_no_touch"
 
             decisions.append(
                 PortfolioDecision(
@@ -1845,6 +1861,9 @@ class CoreStockRotationStrategy:
                         "cash_ratio": w_cash,
                         "candidate_count": len(eligible),
                         "selected_count": len(preselected),
+                        "decision_cutoff": "pre_market_t_minus_1_close",
+                        "preselected_limit_prices": preselected_limit_prices,
+                        "preselected_execution_outcomes": preselected_execution_outcomes,
                         "intraday_events_total": ev_total,
                         "intraday_events_filled": ev_filled,
                         "intraday_events_already_held": ev_already_held,
