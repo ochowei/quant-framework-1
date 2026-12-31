@@ -536,6 +536,15 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
     assert r_pol.returncode != 0
     assert marker.read_text(encoding="utf-8") == "keep-me"
 
+    fw_python_cmd = [
+        "uv",
+        "run",
+        "--locked",
+        "--project",
+        str(repo_root / "frameworks" / "selective-prediction"),
+        "python",
+    ]
+
     # Tampered member CSV must fail closed on digest mismatch
     tamper_root = tmp_path / "tamper_repo"
     dst_ds = _copy_minimal_dataset(tamper_root, repo_root)
@@ -545,7 +554,7 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
     aapl_csv.write_text(aapl_csv.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     r_tamper = subprocess.run(
         [
-            sys.executable,
+            *fw_python_cmd,
             str(script),
             "--repo-root",
             str(tamper_root),
@@ -562,6 +571,10 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
         check=False,
     )
     assert r_tamper.returncode != 0
+    assert (
+        "Input bytes differ from the registered SHA-256"
+        in r_tamper.stderr + r_tamper.stdout
+    )
 
     # Missing member CSV must fail closed
     miss_root = tmp_path / "miss_repo"
@@ -571,7 +584,7 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
     ).unlink()
     r_miss = subprocess.run(
         [
-            sys.executable,
+            *fw_python_cmd,
             str(script),
             "--repo-root",
             str(miss_root),
@@ -588,6 +601,7 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
         check=False,
     )
     assert r_miss.returncode != 0
+    assert "Missing member CSV" in r_miss.stderr + r_miss.stdout
 
     # Cross-snapshot tampered expansion member CSV (BRK.B.csv in U38) must fail closed
     x_tamper_root = tmp_path / "x_tamper_repo"
@@ -602,7 +616,7 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
     brkb_csv.write_text(brkb_csv.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     r_x_tamper = subprocess.run(
         [
-            sys.executable,
+            *fw_python_cmd,
             str(script),
             "--repo-root",
             str(x_tamper_root),
