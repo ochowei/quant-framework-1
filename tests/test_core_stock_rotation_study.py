@@ -708,6 +708,8 @@ def test_study_script_csr_id_v01_matrix_and_reproduction(tmp_path: Path) -> None
     rows = list(csv.DictReader((out1 / "summary.csv").open()))
     assert len(rows) == 61
     assert rows[0]["run_id"] == "VOO_BH"
+    assert float(rows[0]["voo_funding_transfer_cost"]) == pytest.approx(0.0)
+    assert float(rows[0]["total_transaction_cost"]) > 0.0
     by_id = {r["run_id"]: r for r in rows}
     # B0 and B1 MUST report non-zero daily_entry_notional_total when trades occurred
     if int(by_id["B0_E01_A"]["actual_entries"]) > 0:

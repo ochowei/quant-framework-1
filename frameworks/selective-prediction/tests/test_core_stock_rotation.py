@@ -1831,3 +1831,116 @@ def when_invoked_with_overrides(bdd_lock_ctx: dict) -> None:
 def then_cli_rejects_overrides(bdd_lock_ctx: dict) -> None:
     assert all(p.returncode != 0 for p in bdd_lock_ctx["procs"])
     assert all(not o.exists() for o in bdd_lock_ctx["outs"])
+
+
+# ---------------------------------------------------------------------------
+# FINAL-02: Pre-market PortfolioDecision separation tests and BDD steps
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.requirement("SP-077")
+def test_intraday_portfolio_decision_is_strictly_pre_market() -> None:
+    """PortfolioDecision on session T must not leak T fill outcomes or EOD weights."""
+    days = _trading_days(28)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    # Run 1: AAA fills intraday on days[22]
+    st_fill = {"AAA": _flat_bars(days, 100.0)}
+    st_fill["AAA"][days[22]] = _bar(days[22], 95, 96, 89, 92)
+    # Run 2: AAA does NOT touch on days[22]
+    st_flat = {"AAA": _flat_bars(days, 100.0)}
+
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        take_profit_pct=0.05,
+        position_weight=0.10,
+        max_positions=4,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+        dividend_timing="pre_trade_holdings",
+    )
+    res_fill = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(days), core_bars=voo, benchmark_bars=spy, stock_bars=st_fill
+    )
+    res_flat = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(days), core_bars=voo, benchmark_bars=spy, stock_bars=st_flat
+    )
+
+    dec_fill = res_fill.decisions[22]
+    dec_flat = res_flat.decisions[22]
+    assert dec_fill.target_weights == dec_flat.target_weights
+    assert dec_fill.reasons == dec_flat.reasons
+    assert dec_fill.reasons["AAA"] == "preselected_limit_order"
+    assert dec_fill.target_weights["VOO"] == pytest.approx(1.0)
+
+    diag_fill = res_fill.snapshots[22].diagnostics
+    diag_flat = res_flat.snapshots[22].diagnostics
+    assert diag_fill["decision_cutoff"] == "pre_market_t_minus_1_close"
+    assert diag_fill["preselected_execution_outcomes"] == {"AAA": "intraday_filled"}
+    assert diag_flat["preselected_execution_outcomes"] == {
+        "AAA": "preselected_no_touch"
+    }
+    assert diag_fill["preselected_limit_prices"]["AAA"] == pytest.approx(90.0)
+
+
+@given(
+    "a universe with pre-selected intraday candidates under conditional_f1",
+    target_fixture="bdd_final02_ctx",
+)
+def given_final02_universe() -> dict:
+    days = _trading_days(28)
+    voo = _flat_bars(days, 100.0)
+    spy = _flat_bars(days, 100.0)
+    stocks = {"AAA": _flat_bars(days, 100.0)}
+    stocks["AAA"][days[22]] = _bar(days[22], 95, 96, 89, 92)
+    return {"days": days, "voo": voo, "spy": spy, "stocks": stocks}
+
+
+@when(
+    "CoreStockRotationStrategy emits PortfolioDecision and PortfolioSnapshot for session T"
+)
+def when_emit_decision_and_snapshot(bdd_final02_ctx: dict) -> None:
+    cfg = CoreRotationConfig(
+        drawdown_threshold=0.10,
+        take_profit_pct=0.05,
+        position_weight=0.10,
+        max_positions=4,
+        entry_mode="intraday_limit_touch",
+        rs_timing="prior_close",
+        funding_mode="conditional_f1",
+        require_rs20_eligible=True,
+        allow_partial_allocation=False,
+        sizing_basis="prev_close_equity",
+        calendar_aligned_rs=True,
+        dividend_timing="pre_trade_holdings",
+    )
+    bdd_final02_ctx["res"] = CoreStockRotationStrategy(cfg).run(
+        calendar=tuple(bdd_final02_ctx["days"]),
+        core_bars=bdd_final02_ctx["voo"],
+        benchmark_bars=bdd_final02_ctx["spy"],
+        stock_bars=bdd_final02_ctx["stocks"],
+    )
+
+
+@then(
+    "PortfolioDecision target_weights and reasons contain only pre-market T-1 information without intraday fill outcomes"
+)
+def then_decision_pre_market_only(bdd_final02_ctx: dict) -> None:
+    dec = bdd_final02_ctx["res"].decisions[22]
+    assert dec.reasons["AAA"] == "preselected_limit_order"
+    assert dec.target_weights["VOO"] == pytest.approx(1.0)
+
+
+@then(
+    "PortfolioSnapshot diagnostics records post-session execution outcomes and decision_cutoff separately"
+)
+def then_snapshot_records_outcomes(bdd_final02_ctx: dict) -> None:
+    diag = bdd_final02_ctx["res"].snapshots[22].diagnostics
+    assert diag["decision_cutoff"] == "pre_market_t_minus_1_close"
+    assert diag["preselected_execution_outcomes"] == {"AAA": "intraday_filled"}
+
