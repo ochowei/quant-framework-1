@@ -175,6 +175,8 @@ def test_bb_missing_bar_and_same_ath_fixed_gate():
 @pytest.mark.requirement("SP-079")
 def test_bb_unselected_signals_consume_window_and_stop_exit():
     days, voo, spy, stocks = _fixture()
+    # Entry-day Low deliberately touches the fixed SL without changing Close-derived events.
+    stocks["AAA"][days[21]] = DailyBar(days[21], 80, 80, 70, 80, 80)
     stocks["BBB"] = dict(stocks["AAA"])
     b = _run(
         (days, voo, spy, stocks),
