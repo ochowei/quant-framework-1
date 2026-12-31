@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import statistics
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -67,6 +68,8 @@ class CoreRotationConfig:
     sizing_basis: str = "open_equity"
     calendar_aligned_rs: bool = False
     dividend_timing: str = "eod_positions"
+    # SP-079: opt-in; legacy default is unchanged.
+    close_signal_policy: str = "legacy_once"
 
     def __post_init__(self) -> None:
         if not (0.0 < self.drawdown_threshold < 1.0):
@@ -112,6 +115,22 @@ class CoreRotationConfig:
         if self.dividend_timing not in ("eod_positions", "pre_trade_holdings"):
             raise ContractValidationError(
                 f"Invalid dividend_timing: {self.dividend_timing!r}"
+            )
+        if self.close_signal_policy not in (
+            "legacy_once",
+            "dd_once_window10",
+            "dd_bb_retrigger_window10",
+        ):
+            raise ContractValidationError(
+                f"Invalid close_signal_policy: {self.close_signal_policy!r}"
+            )
+        if self.close_signal_policy != "legacy_once" and (
+            self.entry_mode != "close_signal_next_open"
+            or self.rs_timing != "signal_close"
+            or self.funding_mode != "legacy_open"
+        ):
+            raise ContractValidationError(
+                "Fixed-window close policies require close_signal_next_open, signal_close, legacy_open"
             )
         if self.entry_mode == "intraday_limit_touch":
             if self.rs_timing != "prior_close":
@@ -571,6 +590,11 @@ class CoreStockRotationStrategy:
 
         positions: dict[str, _StockPosition] = {}
         pending_entries: list[tuple[str, date, float | None, float | None]] = []
+        fixed_close_policy = cfg.close_signal_policy != "legacy_once"
+        bb_windows: dict[str, list[float]] = {sym: [] for sym in tickers}
+        previous_lower: dict[str, float] = {}
+        last_signal_index: dict[str, int] = {}
+        pending_kinds: dict[str, str] = {}
 
         # Causal state for drawdown episodes and RS calculation
         running_ath_close: dict[str, float] = {}
@@ -583,7 +607,9 @@ class CoreStockRotationStrategy:
         snapshots: list[PortfolioSnapshot] = []
         trade_seq = 0
 
-        for day in calendar:
+        for session_index, day in enumerate(calendar):
+            close_events: list[dict[str, Any]] = []
+            close_executions: list[dict[str, Any]] = []
             session_turnover = 0.0
             session_cost = 0.0
             sweep_proceeds = 0.0
@@ -638,6 +664,29 @@ class CoreStockRotationStrategy:
                         del positions[sym]
 
             # 2. At Open: execute pending entries scheduled at T-1 close
+            def execution_outcome(
+                sym: str,
+                dec_date: date,
+                status: str,
+                *,
+                outcomes=close_executions,
+                execution_day=day,
+                kinds=pending_kinds,
+            ) -> None:
+                if fixed_close_policy:
+                    outcomes.append(
+                        {
+                            "ticker": sym,
+                            "signal_date": dec_date.isoformat(),
+                            "execution_date": execution_day.isoformat(),
+                            "event_kind": kinds[sym],
+                            "status": status,
+                        }
+                    )
+
+            if fixed_close_policy and cbar is None:
+                for sym, dec_date, _, _ in pending_entries:
+                    execution_outcome(sym, dec_date, "missing_bar")
             entered_today: set[str] = set()
             if pending_entries and cbar is not None:
                 # Equity at Open using current Open prices (fallback to last close if missing)
@@ -654,11 +703,20 @@ class CoreStockRotationStrategy:
 
                 for sym, dec_date, rs20, rs60 in pending_entries:
                     if len(positions) >= cfg.max_positions:
+                        if fixed_close_policy:
+                            execution_outcome(sym, dec_date, "slot_limit")
+                            continue
                         break
                     if sym in positions:
+                        execution_outcome(sym, dec_date, "already_held")
                         continue
                     sbar = stock_bars[sym].get(day)
-                    if sbar is None or sbar.open <= 0.0:
+                    if (
+                        sbar is None
+                        or sbar.open <= 0.0
+                        or (fixed_close_policy and not math.isfinite(sbar.open))
+                    ):
+                        execution_outcome(sym, dec_date, "missing_bar")
                         continue
                     target_notional = open_equity * cfg.position_weight
                     buy_rate = (
@@ -695,9 +753,11 @@ class CoreStockRotationStrategy:
                     max_buy_notional = self.cost.max_affordable_buy_notional(cash)
                     notional = min(target_notional, max_buy_notional)
                     if notional <= 1e-9:
+                        execution_outcome(sym, dec_date, "insufficient_funds")
                         continue
                     fee, tax, slip = self.cost.compute_trade_costs(notional, "buy")
                     if notional + fee + tax + slip > cash + 1e-9:
+                        execution_outcome(sym, dec_date, "insufficient_funds")
                         continue
                     cash -= notional + fee + tax + slip
                     if abs(cash) < 1e-9:
@@ -739,12 +799,18 @@ class CoreStockRotationStrategy:
                             fee_amount=fee,
                             tax_amount=tax,
                             slippage_amount=slip,
-                            reason="drawdown_signal_entry",
+                            reason=(
+                                "bb_retrigger_entry"
+                                if fixed_close_policy and pending_kinds[sym] == "R"
+                                else "drawdown_signal_entry"
+                            ),
                         )
                     )
                     session_turnover += notional
                     session_cost += fee + tax + slip
+                    execution_outcome(sym, dec_date, "filled")
             pending_entries = []
+            pending_kinds = {}
 
             # 3. During session t: increment holding day for carry-over positions & check intraday High/Low exits
             for sym in sorted(positions):
@@ -920,9 +986,16 @@ class CoreStockRotationStrategy:
             )
 
             candidates: list[tuple[str, float | None, float | None]] = []
+            candidate_events: dict[str, dict[str, Any]] = {}
             for sym in tickers:
                 sbar = stock_bars[sym].get(day)
-                if sbar is None:
+                if sbar is None or (
+                    fixed_close_policy
+                    and (not math.isfinite(sbar.close) or sbar.close <= 0.0)
+                ):
+                    if fixed_close_policy:
+                        bb_windows[sym].clear()
+                        previous_lower.pop(sym, None)
                     continue
                 prev_st_r20 = _compute_trailing_return(
                     stock_adj_hist[sym], cfg.rs_short_window
@@ -931,7 +1004,9 @@ class CoreStockRotationStrategy:
                     stock_adj_hist[sym], cfg.rs_long_window
                 )
                 stock_adj_hist[sym].append(sbar.adj_close)
+                # Both new policies and legacy retain the same causal DD cycle.
                 prev_ath = running_ath_close.get(sym)
+                dd_event = False
                 if prev_ath is None or sbar.close > prev_ath:
                     running_ath_close[sym] = sbar.close
                     episode_triggered[sym] = False
@@ -939,32 +1014,91 @@ class CoreStockRotationStrategy:
                     1.0 - cfg.drawdown_threshold
                 ):
                     episode_triggered[sym] = True
-                    if sym not in positions:
-                        st_r20 = (
-                            prev_st_r20
-                            if cfg.rs_timing == "prior_close"
-                            else _compute_trailing_return(
-                                stock_adj_hist[sym], cfg.rs_short_window
-                            )
+                    dd_event = True
+                kind = "DD" if dd_event else None
+                if fixed_close_policy:
+                    # BB requires consecutive valid calendar observations. A prior
+                    # valid band and Close are necessary to establish a crossing.
+                    hist = bb_windows[sym]
+                    prev_close = hist[-1] if hist else None
+                    prev_lower = previous_lower.get(sym)
+                    hist.append(sbar.close)
+                    if len(hist) > 20:
+                        del hist[:-20]
+                    lower = None
+                    if len(hist) == 20:
+                        sigma = statistics.pstdev(hist)
+                        if sigma > 0.0:
+                            lower = statistics.fmean(hist) - 2.0 * sigma
+                    crossing = (
+                        prev_close is not None
+                        and prev_lower is not None
+                        and lower is not None
+                        and prev_close >= prev_lower
+                        and sbar.close < lower
+                    )
+                    if lower is None:
+                        previous_lower.pop(sym, None)
+                    else:
+                        previous_lower[sym] = lower
+                    if (
+                        kind is None
+                        and cfg.close_signal_policy == "dd_bb_retrigger_window10"
+                        and episode_triggered[sym]
+                        and crossing
+                        and sbar.close
+                        <= running_ath_close[sym] * (1.0 - cfg.drawdown_threshold)
+                    ):
+                        kind = "R"
+                    if kind is not None:
+                        accepted = (
+                            sym not in last_signal_index
+                            or session_index - last_signal_index[sym] >= 10
                         )
-                        st_r60 = (
-                            prev_st_r60
-                            if cfg.rs_timing == "prior_close"
-                            else _compute_trailing_return(
-                                stock_adj_hist[sym], cfg.rs_long_window
-                            )
+                        event = {
+                            "ticker": sym,
+                            "signal_date": day.isoformat(),
+                            "event_kind": kind,
+                            "ath": running_ath_close[sym],
+                            "close": sbar.close,
+                            "lower_band": lower,
+                            "disposition": "lockout" if not accepted else "candidate",
+                        }
+                        close_events.append(event)
+                        if not accepted:
+                            continue
+                        # Consume the signal window before any portfolio or execution decision.
+                        last_signal_index[sym] = session_index
+                        if sym in positions:
+                            event["disposition"] = "already_held"
+                            continue
+                        candidate_events[sym] = event
+                if kind is not None and sym not in positions:
+                    st_r20 = (
+                        prev_st_r20
+                        if cfg.rs_timing == "prior_close"
+                        else _compute_trailing_return(
+                            stock_adj_hist[sym], cfg.rs_short_window
                         )
-                        rs20 = (
-                            st_r20 - spy_r20
-                            if st_r20 is not None and spy_r20 is not None
-                            else None
+                    )
+                    st_r60 = (
+                        prev_st_r60
+                        if cfg.rs_timing == "prior_close"
+                        else _compute_trailing_return(
+                            stock_adj_hist[sym], cfg.rs_long_window
                         )
-                        rs60 = (
-                            st_r60 - spy_r60
-                            if st_r60 is not None and spy_r60 is not None
-                            else None
-                        )
-                        candidates.append((sym, rs20, rs60))
+                    )
+                    rs20 = (
+                        st_r20 - spy_r20
+                        if st_r20 is not None and spy_r20 is not None
+                        else None
+                    )
+                    rs60 = (
+                        st_r60 - spy_r60
+                        if st_r60 is not None and spy_r60 is not None
+                        else None
+                    )
+                    candidates.append((sym, rs20, rs60))
 
             # Sort by RS20 desc, RS60 desc, ticker asc (None treated as -inf)
             candidates.sort(
@@ -977,12 +1111,33 @@ class CoreStockRotationStrategy:
             open_slots = max(0, cfg.max_positions - len(positions))
             selected = candidates[:open_slots]
             pending_entries = [(sym, day, r20, r60) for sym, r20, r60 in selected]
+            if fixed_close_policy:
+                for sym, _, _ in selected:
+                    candidate_events[sym]["disposition"] = "selected"
+                    pending_kinds[sym] = candidate_events[sym]["event_kind"]
+                for sym, _, _ in candidates[open_slots:]:
+                    candidate_events[sym]["disposition"] = "slot_limit"
+                if session_index == len(calendar) - 1:
+                    for sym, dec_date, _, _ in pending_entries:
+                        close_executions.append(
+                            {
+                                "ticker": sym,
+                                "signal_date": dec_date.isoformat(),
+                                "execution_date": None,
+                                "event_kind": pending_kinds[sym],
+                                "status": "terminal_unfilled",
+                            }
+                        )
 
             dec_weights = {core_sym: max(0.0, 1.0 - w_stocks)}
             dec_reasons = {core_sym: "core_default"}
             for sym, _, _ in selected:
                 dec_weights[sym] = cfg.position_weight
-                dec_reasons[sym] = "drawdown_signal_selected"
+                dec_reasons[sym] = (
+                    "bb_retrigger_signal_selected"
+                    if fixed_close_policy and pending_kinds[sym] == "R"
+                    else "drawdown_signal_selected"
+                )
             for sym, _, _ in candidates[open_slots:]:
                 dec_weights[sym] = 0.0
                 dec_reasons[sym] = "discarded_slot_limit"
@@ -1022,6 +1177,14 @@ class CoreStockRotationStrategy:
                         "voo_exposure": w_core,
                         "candidate_count": len(candidates),
                         "selected_count": len(selected),
+                        **(
+                            {
+                                "close_signal_events": close_events,
+                                "close_signal_execution_outcomes": close_executions,
+                            }
+                            if fixed_close_policy
+                            else {}
+                        ),
                     },
                 )
             )
@@ -1035,12 +1198,15 @@ class CoreStockRotationStrategy:
             decisions=tuple(decisions),
             trades=tuple(trades),
             snapshots=tuple(snapshots),
-            method_id="core_stock_rotation_v02",
+            method_id="core_stock_rotation_bb_v01"
+            if fixed_close_policy
+            else "core_stock_rotation_v02",
             variant_id=(
                 f"dd{round(cfg.drawdown_threshold * 100)}"
                 f"_tp{round(cfg.take_profit_pct * 100)}"
                 f"_sl{'none' if cfg.stop_loss_pct is None else round(cfg.stop_loss_pct * 100)}"
                 f"_h{cfg.max_holding_days}"
+                + (f"_{cfg.close_signal_policy}" if fixed_close_policy else "")
             ),
             assumptions={
                 "core_symbol": core_sym,
@@ -1061,6 +1227,16 @@ class CoreStockRotationStrategy:
                 "fee_bps": cfg.fee_bps,
                 "sell_tax_bps": cfg.sell_tax_bps,
                 "slippage_bps": cfg.slippage_bps,
+                **(
+                    {
+                        "close_signal_policy": cfg.close_signal_policy,
+                        "bb_window": 20,
+                        "bb_sigma": 2,
+                        "signal_lock_sessions": 10,
+                    }
+                    if fixed_close_policy
+                    else {}
+                ),
             },
         )
 

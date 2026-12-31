@@ -203,3 +203,30 @@ Independent action input is a JSON object with an `events` array. Each record ha
 
 `selective-prediction shmm-study` (`run_shmm_study` / `scripts.shmm_study`) fits each walk-forward fold's Root HMM (5 states, context length 3, 10 restarts), RR Original (visit bound 0.1), RR Approximation (independent engineering comparison), and Ambiguity HMMs (8 states, sequence length 5) once per fold, sharing the Root HMM fit across `naive`, `rli`, `H04` (State Risk), and `H05` (observable next-direction predictive log loss vs first-order Markov and Bernoulli baselines). The research layer uses `coverage_bound` in `0.1..1.0` (mapped to `rejection_budget = 1 - coverage_bound`) with an explicit `accept_all_valid` baseline at `1.0`, while keeping legacy `shmm --rejection-bound` unchanged. Paired circular moving-block bootstrap (`5,000` resamples, seed `20261220`, primary `L=20`, sensitivity `L=10/50/60`, Bonferroni two-sided `99%` CI across `H01`–`H05`) evaluates all five confirmatory hypotheses with explicit verdicts (`supported`, `no_positive_evidence`, `inconclusive`, `blocked`). Paper-style non-causal test inference (`B2-1A`) is marked `blocked` because Pidan & El-Yaniv (2011) does not unambiguously specify test-window forward filtering versus smoothing.
 
+
+## CSR-BB V0.1 (SP-079/SP-080)
+
+The opt-in close-signal policies retain the existing ATH drawdown, relative-strength
+ranking, next-open fills and portfolio accounting. Both consume a per-stock
+10-session signal window before portfolio selection, regardless of execution.
+The retrigger policy additionally accepts a new lower-Bollinger-band crossing
+after the episode's first DD signal while the stock remains in its drawdown zone.
+The bands use 20 consecutive valid closes, population standard deviation and
+two standard deviations; gaps and zero bandwidth invalidate the crossing.
+
+From the repository root, with applicable data-use rights confirmed:
+
+```sh
+uv run --locked --project frameworks/selective-prediction python scripts/core_stock_rotation_study.py \
+  --study-mode csr-bb-v01 --data-rights-confirmed --execution-id csr-bb-example
+```
+
+The locked U20 matrix pairs DD15/DD20 with and without BB retriggers and with
+no fixed stop (diagnostic only) or an 8% stop, plus VOO buy and hold. Outputs
+include separate raw signal dispositions, execution outcomes, actual fill and
+daily equity ledgers, metrics, annual and stock breakdowns, provenance and
+canonical checksums. Distinct execution IDs are required and non-empty output
+directories are rejected. Both legacy study modes and their outputs are
+unchanged. PIT availability, survivorship bias and daily-bar execution
+uncertainty remain limitations; results are exploratory, not formal OOS or
+live-trading evidence.
