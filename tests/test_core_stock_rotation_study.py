@@ -644,8 +644,6 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
 @pytest.mark.requirement("SP-078")
 def test_study_script_csr_id_v01_matrix_and_reproduction(tmp_path: Path) -> None:
     import csv
-    import importlib.util
-    from datetime import date
 
     repo_root = Path(__file__).resolve().parent.parent
     script = repo_root / "scripts" / "core_stock_rotation_study.py"
@@ -678,28 +676,34 @@ def test_study_script_csr_id_v01_matrix_and_reproduction(tmp_path: Path) -> None
         )
         assert proc.returncode != 0, f"Expected failure for {bad_args}"
 
-    # Short-period test uses internal helper
-    spec = importlib.util.spec_from_file_location("csr_study_root", script)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
+    # Short-period test uses internal helper executed in locked framework venv
     out1 = tmp_path / "csrid_run_1"
     out2 = tmp_path / "csrid_run_2"
-    mod._run_csr_id_v01_internal(
-        repo_root=repo_root,
-        output_dir=out1,
-        execution_id="csrid-repro-1",
-        start=date(2024, 1, 2),
-        end=date(2024, 5, 31),
-    )
-    mod._run_csr_id_v01_internal(
-        repo_root=repo_root,
-        output_dir=out2,
-        execution_id="csrid-repro-2",
-        start=date(2024, 1, 2),
-        end=date(2024, 5, 31),
-    )
+    fw_dir = repo_root / "frameworks" / "selective-prediction"
+    for exec_id, out_d in (("csrid-repro-1", out1), ("csrid-repro-2", out2)):
+        py_code = (
+            "from datetime import date; from pathlib import Path; "
+            "from scripts.core_stock_rotation_study import _run_csr_id_v01_internal; "
+            f"_run_csr_id_v01_internal(repo_root=Path({str(repo_root)!r}), "
+            f"output_dir=Path({str(out_d)!r}), execution_id={exec_id!r}, "
+            "start=date(2024, 1, 2), end=date(2024, 5, 31))"
+        )
+        subprocess.run(
+            [
+                "uv",
+                "run",
+                "--locked",
+                "--project",
+                str(fw_dir),
+                "python",
+                "-c",
+                py_code,
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
 
     rows = list(csv.DictReader((out1 / "summary.csv").open()))
     assert len(rows) == 61

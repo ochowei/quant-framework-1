@@ -817,6 +817,16 @@ def run_study(args: argparse.Namespace) -> Path:
     return out_dir
 
 
+_CSR_ID_LOCKED_UNIVERSE = "U20"
+_CSR_ID_LOCKED_START = date(2016, 1, 4)
+_CSR_ID_LOCKED_END = date(2026, 12, 7)
+_CSR_ID_LOCKED_INITIAL_CAPITAL = 100_000.0
+_CSR_ID_LOCKED_FEE_BPS = 5.0
+_CSR_ID_LOCKED_SELL_TAX_BPS = 0.0
+_CSR_ID_LOCKED_SLIPPAGE_BPS = 5.0
+_CSR_ID_LOCKED_MIN_FEE = 0.0
+
+
 def _build_csr_id_v01_matrix() -> list[dict[str, Any]]:
     """Build the fixed 60-configuration CSR-ID V0.1 exploratory matrix (D05)."""
     exps = (
@@ -948,16 +958,97 @@ def _build_csr_id_v01_matrix() -> list[dict[str, Any]]:
                             },
                         }
                     )
+    for s in specs:
+        if s["variant"].startswith("ID_"):
+            s["kwargs"]["dividend_timing"] = "pre_trade_holdings"
+        else:
+            s["kwargs"]["dividend_timing"] = "eod_positions"
+    run_ids = [s["run_id"] for s in specs]
+    if len(specs) != 60 or len(set(run_ids)) != 60:
+        raise ValueError(
+            f"CSR-ID V0.1 matrix must have exactly 60 unique runs; "
+            f"got {len(specs)} ({len(set(run_ids))} unique)"
+        )
+    group_counts: dict[str, int] = defaultdict(int)
+    for s in specs:
+        group_counts[s["group"]] += 1
+    expected_groups = {
+        "primary": 24,
+        "voo_price_sensitivity": 12,
+        "path_sensitivity": 24,
+    }
+    if dict(group_counts) != expected_groups:
+        raise ValueError(
+            f"CSR-ID V0.1 matrix group counts mismatch: "
+            f"{dict(group_counts)} != {expected_groups}"
+        )
     return specs
 
 
-def run_csr_id_v01_study(args: argparse.Namespace) -> Path:
+def _run_csr_id_v01_internal(
+    *,
+    repo_root: Path,
+    output_dir: Path,
+    execution_id: str,
+    start: date = _CSR_ID_LOCKED_START,
+    end: date = _CSR_ID_LOCKED_END,
+    initial_capital: float = _CSR_ID_LOCKED_INITIAL_CAPITAL,
+    fee_bps: float = _CSR_ID_LOCKED_FEE_BPS,
+    sell_tax_bps: float = _CSR_ID_LOCKED_SELL_TAX_BPS,
+    slippage_bps: float = _CSR_ID_LOCKED_SLIPPAGE_BPS,
+    min_fee: float = _CSR_ID_LOCKED_MIN_FEE,
+) -> Path:
+    """Internal helper allowing short-period regression tests without relaxing CLI locks."""
+    ns = argparse.Namespace(
+        repo_root=repo_root,
+        universe=_CSR_ID_LOCKED_UNIVERSE,
+        start=start,
+        end=end,
+        initial_capital=initial_capital,
+        fee_bps=fee_bps,
+        sell_tax_bps=sell_tax_bps,
+        slippage_bps=slippage_bps,
+        min_fee=min_fee,
+        execution_id=execution_id,
+        output_dir=output_dir,
+    )
+    return run_csr_id_v01_study(ns, _enforce_locked_cli=False)
+
+
+def run_csr_id_v01_study(
+    args: argparse.Namespace, *, _enforce_locked_cli: bool = True
+) -> Path:
     """Execute the fixed 60-configuration CSR-ID V0.1 exploratory study (SP-078)."""
+    if _enforce_locked_cli:
+        if args.universe != _CSR_ID_LOCKED_UNIVERSE:
+            raise SystemExit(
+                f"CSR-ID V0.1 is locked to universe {_CSR_ID_LOCKED_UNIVERSE}; got '{args.universe}'"
+            )
+        if args.start != _CSR_ID_LOCKED_START or args.end != _CSR_ID_LOCKED_END:
+            raise SystemExit(
+                f"CSR-ID V0.1 is locked to period {_CSR_ID_LOCKED_START}..{_CSR_ID_LOCKED_END}; "
+                f"got {args.start}..{args.end}"
+            )
+        if args.initial_capital != _CSR_ID_LOCKED_INITIAL_CAPITAL:
+            raise SystemExit(
+                f"CSR-ID V0.1 is locked to initial_capital={_CSR_ID_LOCKED_INITIAL_CAPITAL}; "
+                f"got {args.initial_capital}"
+            )
+        if (
+            args.fee_bps != _CSR_ID_LOCKED_FEE_BPS
+            or args.sell_tax_bps != _CSR_ID_LOCKED_SELL_TAX_BPS
+            or args.slippage_bps != _CSR_ID_LOCKED_SLIPPAGE_BPS
+            or args.min_fee != _CSR_ID_LOCKED_MIN_FEE
+        ):
+            raise SystemExit(
+                "CSR-ID V0.1 is locked to fee_bps=5.0, sell_tax_bps=0.0, "
+                "slippage_bps=5.0, min_fee=0.0"
+            )
     repo_root = args.repo_root.expanduser().resolve()
     ds_dir = repo_root / "datasets" / "market-data-daily"
-    if args.universe != "U20":
+    if args.universe != _CSR_ID_LOCKED_UNIVERSE:
         raise SystemExit(
-            f"CSR-ID V0.1 is locked to universe U20; got '{args.universe}'"
+            f"CSR-ID V0.1 is locked to universe {_CSR_ID_LOCKED_UNIVERSE}; got '{args.universe}'"
         )
 
     out_dir = (
@@ -1082,6 +1173,9 @@ def run_csr_id_v01_study(args: argparse.Namespace) -> Path:
             "slot_utilization": "0.000000",
             "max_stock_exposure": "0.000000",
             "daily_entry_notional_total": "0.0000",
+            "avg_annual_entry_notional": "0.0000",
+            "avg_annual_entry_notional_pct_equity": "0.000000",
+            "voo_funding_transfer_cost": f"{base_metrics['total_transaction_cost']:.4f}",
             "same_day_round_trip_count": 0,
             "f2_zero_fill_round_trip_cost": "0.0000",
             "exit_reasons_json": "{}",
@@ -1203,9 +1297,25 @@ def run_csr_id_v01_study(args: argparse.Namespace) -> Path:
         for t in rt_trades:
             reason_counts[t["exit_reason"]] += 1
 
-        daily_entry_notional_total = sum(
-            s.diagnostics.get("daily_stock_entry_notional", 0.0)
-            for s in batch.snapshots
+        # Compute uniformly from actual stock buy PortfolioTrade records across ALL modes (FIX-03)
+        daily_entry_notional_total = sum(t.notional for t in entry_trades)
+        avg_annual_entry_notional = (
+            daily_entry_notional_total / calendar_years if calendar_years > 0 else 0.0
+        )
+        avg_daily_equity = (
+            statistics.mean(s.total_equity for s in batch.snapshots)
+            if batch.snapshots
+            else 0.0
+        )
+        avg_annual_entry_notional_pct_equity = (
+            avg_annual_entry_notional / avg_daily_equity
+            if avg_daily_equity > 0
+            else 0.0
+        )
+        voo_funding_transfer_cost = sum(
+            t.fee_amount + t.tax_amount + t.slippage_amount
+            for t in batch.trades
+            if t.instrument == "VOO" and t.reason != "initial_core_allocation"
         )
         days_with_entry = len({t.execution_date for t in entry_trades})
         same_day_rt_count = sum(
@@ -1245,6 +1355,9 @@ def run_csr_id_v01_study(args: argparse.Namespace) -> Path:
                 "slot_utilization": f"{slot_util:.6f}",
                 "max_stock_exposure": f"{max_stk_exp:.6f}",
                 "daily_entry_notional_total": f"{daily_entry_notional_total:.4f}",
+                "avg_annual_entry_notional": f"{avg_annual_entry_notional:.4f}",
+                "avg_annual_entry_notional_pct_equity": f"{avg_annual_entry_notional_pct_equity:.6f}",
+                "voo_funding_transfer_cost": f"{voo_funding_transfer_cost:.4f}",
                 "same_day_round_trip_count": same_day_rt_count,
                 "f2_zero_fill_round_trip_cost": f"{f2_zero_fill_cost:.4f}",
                 "exit_reasons_json": json.dumps(
@@ -1288,12 +1401,18 @@ def run_csr_id_v01_study(args: argparse.Namespace) -> Path:
                 s.diagnostics.get("intraday_events_insufficient_funds", 0)
                 for s in batch.snapshots
             ),
+            "invalid_bar_events": sum(
+                s.diagnostics.get("invalid_bar_events", 0) for s in batch.snapshots
+            ),
             "extra_vs_close_signal_events": sum(
                 s.diagnostics.get("extra_vs_close_signal_events", 0)
                 for s in batch.snapshots
             ),
             "preselected_no_touch": sum(
                 s.diagnostics.get("preselected_no_touch", 0) for s in batch.snapshots
+            ),
+            "preselected_invalid_bar": sum(
+                s.diagnostics.get("preselected_invalid_bar", 0) for s in batch.snapshots
             ),
             "tp_order_ambiguous_count": sum(
                 s.diagnostics.get("tp_order_ambiguous_count", 0)
@@ -1306,7 +1425,10 @@ def run_csr_id_v01_study(args: argparse.Namespace) -> Path:
                 for s in batch.snapshots
                 if s.diagnostics.get("f2_zero_fill_round_trip_cost", 0.0) > 0.0
             ),
+            "voo_funding_transfer_cost": voo_funding_transfer_cost,
             "daily_stock_entry_notional_total": daily_entry_notional_total,
+            "avg_annual_entry_notional": avg_annual_entry_notional,
+            "avg_annual_entry_notional_pct_equity": avg_annual_entry_notional_pct_equity,
             "days_with_stock_entry": days_with_entry,
             "mean_daily_entry_notional_on_entry_days": (
                 daily_entry_notional_total / days_with_entry
@@ -1376,6 +1498,23 @@ def run_csr_id_v01_study(args: argparse.Namespace) -> Path:
                 "F1/F2 cross-asset VOO funding models are simulation approximations "
                 "and do not establish live broker conditional-order or settlement feasibility."
             ),
+            "voo_funding_proxy_limitation": (
+                "F1 intraday VOO sale prices (Open, Low, High) are hypothetical daily-bar "
+                "proxies, not synchronized intraday quotes or executable cross-asset fills."
+            ),
+            "extra_vs_close_signal_events_definition": (
+                "Count of valid first-in-episode intraday drawdown touch events "
+                "(prev_ath exists, episode not previously triggered, valid OHLC, Low <= Limit(T)) "
+                "that recovered above Limit(T) by session close (Close > Limit(T)), so the "
+                "original T-close strategy would not have fired a signal on day T."
+            ),
+            "confounding_factors": (
+                "Performance differences between B0/B1 and ID-F1/ID-F2 reflect multiple "
+                "simultaneous differences—not solely intraday entry timing: pre-market "
+                "RS20 eligibility filtering, calendar-aligned RS, no partial allocation, "
+                "prev_close_equity sizing basis, pre-trade dividend attribution, pre-selection "
+                "discarding unselected touches, and VOO funding price proxy assumptions."
+            ),
         },
     }
     (out_dir / "run.json").write_text(
@@ -1393,6 +1532,9 @@ def run_csr_id_v01_study(args: argparse.Namespace) -> Path:
                     "calendar_days": calendar_days,
                     "calendar_years": calendar_years,
                 },
+                "extra_vs_close_signal_events_definition": (
+                    "Valid first-in-episode touches with Low <= Limit(T) and Close > Limit(T)."
+                ),
                 "runs": run_diagnostics,
             },
             indent=2,
@@ -1452,6 +1594,29 @@ def parse_args() -> argparse.Namespace:
         parse_experiments(args.experiments)
     except ValueError as exc:
         parser.error(str(exc))
+    if args.study_mode == "csr-id-v01":
+        if args.universe != _CSR_ID_LOCKED_UNIVERSE:
+            parser.error(
+                f"CSR-ID V0.1 is locked to --universe {_CSR_ID_LOCKED_UNIVERSE}"
+            )
+        if args.start != _CSR_ID_LOCKED_START or args.end != _CSR_ID_LOCKED_END:
+            parser.error(
+                f"CSR-ID V0.1 is locked to {_CSR_ID_LOCKED_START}..{_CSR_ID_LOCKED_END}"
+            )
+        if args.initial_capital != _CSR_ID_LOCKED_INITIAL_CAPITAL:
+            parser.error(
+                f"CSR-ID V0.1 is locked to --initial-capital {_CSR_ID_LOCKED_INITIAL_CAPITAL}"
+            )
+        if (
+            args.fee_bps != _CSR_ID_LOCKED_FEE_BPS
+            or args.sell_tax_bps != _CSR_ID_LOCKED_SELL_TAX_BPS
+            or args.slippage_bps != _CSR_ID_LOCKED_SLIPPAGE_BPS
+            or args.min_fee != _CSR_ID_LOCKED_MIN_FEE
+        ):
+            parser.error(
+                "CSR-ID V0.1 is locked to --fee-bps 5.0 --sell-tax-bps 0.0 "
+                "--slippage-bps 5.0 --min-fee 0.0"
+            )
     if args.start > args.end:
         parser.error("--start must not follow --end")
     if not (0.0 < args.position_weight <= 1.0):

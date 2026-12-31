@@ -66,6 +66,7 @@ class CoreRotationConfig:
     allow_partial_allocation: bool = True
     sizing_basis: str = "open_equity"
     calendar_aligned_rs: bool = False
+    dividend_timing: str = "eod_positions"
 
     def __post_init__(self) -> None:
         if not (0.0 < self.drawdown_threshold < 1.0):
@@ -107,6 +108,10 @@ class CoreRotationConfig:
         if self.sizing_basis not in ("open_equity", "prev_close_equity"):
             raise ContractValidationError(
                 f"Invalid sizing_basis: {self.sizing_basis!r}"
+            )
+        if self.dividend_timing not in ("eod_positions", "pre_trade_holdings"):
+            raise ContractValidationError(
+                f"Invalid dividend_timing: {self.dividend_timing!r}"
             )
         if self.entry_mode == "intraday_limit_touch":
             if self.rs_timing != "prior_close":
@@ -586,6 +591,8 @@ class CoreStockRotationStrategy:
             bbar = benchmark_bars.get(day)
 
             # 0. Initial core ETF investment on first available core bar Open
+            pre_trade_core_qty = core_qty
+            pre_trade_stock_qty = {sym: pos.quantity for sym, pos in positions.items()}
             if cbar is not None and not invested:
                 core_qty, cash, tn, tc, trade_seq = self._buy_core(
                     core_qty=core_qty,
@@ -826,12 +833,20 @@ class CoreStockRotationStrategy:
             if cbar is not None:
                 last_core_close = cbar.close
                 div_total = 0.0
-                if cbar.dividend > 0.0 and core_qty > 0.0:
-                    div_total += core_qty * cbar.dividend
-                for sym, pos in positions.items():
-                    sbar = stock_bars[sym].get(day)
-                    if sbar is not None and sbar.dividend > 0.0:
-                        div_total += pos.quantity * sbar.dividend
+                if cfg.dividend_timing == "pre_trade_holdings":
+                    if cbar.dividend > 0.0 and pre_trade_core_qty > 0.0:
+                        div_total += pre_trade_core_qty * cbar.dividend
+                    for sym, qty in pre_trade_stock_qty.items():
+                        sbar = stock_bars[sym].get(day)
+                        if sbar is not None and sbar.dividend > 0.0:
+                            div_total += qty * sbar.dividend
+                else:
+                    if cbar.dividend > 0.0 and core_qty > 0.0:
+                        div_total += core_qty * cbar.dividend
+                    for sym, pos in positions.items():
+                        sbar = stock_bars[sym].get(day)
+                        if sbar is not None and sbar.dividend > 0.0:
+                            div_total += pos.quantity * sbar.dividend
                 if div_total > 0.0:
                     core_qty_new, rem, _, _, trade_seq = self._buy_core(
                         core_qty=core_qty,
@@ -1173,7 +1188,9 @@ class CoreStockRotationStrategy:
             preselected = eligible[:open_slots]
             preselected_set = {sym for sym, _, _ in preselected}
 
-            # 1. At Open: initial core ETF allocation on first valid bar
+            # 1. At Open: capture pre-trade holdings, then initial core ETF allocation
+            pre_trade_core_qty = core_qty
+            pre_trade_stock_qty = {sym: pos.quantity for sym, pos in positions.items()}
             if cbar_valid and cbar is not None and not invested:
                 core_qty, cash, tn, tc, trade_seq = self._buy_core(
                     core_qty=core_qty,
@@ -1274,6 +1291,7 @@ class CoreStockRotationStrategy:
             gap_ambiguity_syms: set[str] = set()
             insufficient_funds_syms: set[str] = set()
             preselected_no_touch = 0
+            preselected_invalid_bar = 0
             tp_order_ambiguous = 0
             same_day_rt_count = 0
             daily_entry_notional = 0.0
@@ -1284,10 +1302,16 @@ class CoreStockRotationStrategy:
                 and cbar is not None
                 and target_notional > 0.0
             ):
+                open_touch_list: list[
+                    tuple[str, float | None, float | None, DailyBar, float, bool]
+                ] = []
+                intraday_touch_list: list[
+                    tuple[str, float | None, float | None, DailyBar, float, bool]
+                ] = []
                 for sym, rs20, rs60 in preselected:
                     sbar = stock_bars[sym].get(day)
                     if not _is_valid_bar(sbar) or sbar is None:
-                        preselected_no_touch += 1
+                        preselected_invalid_bar += 1
                         continue
                     prev_ath = running_ath_close[sym]
                     limit_price = prev_ath * (1.0 - cfg.drawdown_threshold)
@@ -1296,7 +1320,29 @@ class CoreStockRotationStrategy:
                     if not (open_touch or intraday_touch):
                         preselected_no_touch += 1
                         continue
+                    if open_touch:
+                        open_touch_list.append(
+                            (sym, rs20, rs60, sbar, limit_price, True)
+                        )
+                    else:
+                        intraday_touch_list.append(
+                            (sym, rs20, rs60, sbar, limit_price, False)
+                        )
 
+                # Under conditional_f1, process known opening-gap touches before intraday
+                # touches (each group preserving pre-market RS rank order).
+                ordered_touches = (
+                    open_touch_list + intraday_touch_list
+                    if cfg.funding_mode == "conditional_f1"
+                    else [
+                        item
+                        for sym, _, _ in preselected
+                        for item in (open_touch_list + intraday_touch_list)
+                        if item[0] == sym
+                    ]
+                )
+
+                for sym, rs20, rs60, sbar, limit_price, open_touch in ordered_touches:
                     if open_touch and cfg.funding_mode == "prefunded_f2":
                         gap_ambiguity_syms.add(sym)
                         continue
@@ -1478,8 +1524,8 @@ class CoreStockRotationStrategy:
                             elif hit_tp_h:
                                 tp_order_ambiguous += 1
                         elif cfg.intraday_path_mode == "ohlc":
-                            # H occurred before L (before entry); only C is post-entry
-                            if sl_price is not None and sbar.close <= sl_price:
+                            # H occurred before L (before entry); L and C are post-entry
+                            if sl_price is not None and sbar.low <= sl_price:
                                 exit_price, exit_reason = (
                                     sl_price,
                                     "stop_loss_same_day_ohlc",
@@ -1635,12 +1681,20 @@ class CoreStockRotationStrategy:
             if cbar_valid and cbar is not None:
                 last_core_close = cbar.close
                 div_total = 0.0
-                if cbar.dividend > 0.0 and core_qty > 0.0:
-                    div_total += core_qty * cbar.dividend
-                for sym, pos in positions.items():
-                    sbar = stock_bars[sym].get(day)
-                    if sbar is not None and sbar.dividend > 0.0:
-                        div_total += pos.quantity * sbar.dividend
+                if cfg.dividend_timing == "pre_trade_holdings":
+                    if cbar.dividend > 0.0 and pre_trade_core_qty > 0.0:
+                        div_total += pre_trade_core_qty * cbar.dividend
+                    for sym, qty in pre_trade_stock_qty.items():
+                        sbar = stock_bars[sym].get(day)
+                        if sbar is not None and sbar.dividend > 0.0:
+                            div_total += qty * sbar.dividend
+                else:
+                    if cbar.dividend > 0.0 and core_qty > 0.0:
+                        div_total += core_qty * cbar.dividend
+                    for sym, pos in positions.items():
+                        sbar = stock_bars[sym].get(day)
+                        if sbar is not None and sbar.dividend > 0.0:
+                            div_total += pos.quantity * sbar.dividend
                 if div_total > 0.0:
                     core_qty, rem, _, _, trade_seq = self._buy_core(
                         core_qty=core_qty,
@@ -1682,11 +1736,15 @@ class CoreStockRotationStrategy:
             ev_touched_not_selected = 0
             ev_gap_ambiguity = 0
             ev_insufficient_funds = 0
+            ev_invalid_bar = 0
             extra_vs_close = 0
 
             for sym in tickers:
                 sbar = stock_bars[sym].get(day)
-                if not _is_valid_bar(sbar) or sbar is None:
+                if sbar is None:
+                    continue
+                if not _is_valid_bar(sbar):
+                    ev_invalid_bar += 1
                     continue
                 prev_ath = running_ath_close.get(sym)
                 if prev_ath is not None and not episode_triggered[sym]:
@@ -1794,8 +1852,10 @@ class CoreStockRotationStrategy:
                         "intraday_events_touched_not_selected": ev_touched_not_selected,
                         "opening_gap_funding_ambiguity": ev_gap_ambiguity,
                         "intraday_events_insufficient_funds": ev_insufficient_funds,
+                        "invalid_bar_events": ev_invalid_bar,
                         "extra_vs_close_signal_events": extra_vs_close,
                         "preselected_no_touch": preselected_no_touch,
+                        "preselected_invalid_bar": preselected_invalid_bar,
                         "tp_order_ambiguous_count": tp_order_ambiguous,
                         "same_day_round_trip_count": same_day_rt_count,
                         "daily_stock_entry_notional": daily_entry_notional,
