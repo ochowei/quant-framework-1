@@ -56,6 +56,17 @@ class CoreRotationConfig:
     portfolio_id: str = "core_stock_rotation_v02"
     currency: str = "USD"
     periods_per_year: int = 252
+    # SP-077 CSR-ID V0.1 options (defaults preserve SP-075 B0 behavior exactly)
+    entry_mode: str = "close_signal_next_open"
+    rs_timing: str = "signal_close"
+    funding_mode: str = "legacy_open"
+    voo_funding_price: str = "open"
+    intraday_path_mode: str = "conservative"
+    require_rs20_eligible: bool = False
+    allow_partial_allocation: bool = True
+    sizing_basis: str = "open_equity"
+    calendar_aligned_rs: bool = False
+    dividend_timing: str = "eod_positions"
 
     def __post_init__(self) -> None:
         if not (0.0 < self.drawdown_threshold < 1.0):
@@ -78,6 +89,43 @@ class CoreRotationConfig:
             raise ContractValidationError(
                 "Yahoo Finance OHLC is already split-adjusted; apply_splits must be False"
             )
+        if self.entry_mode not in ("close_signal_next_open", "intraday_limit_touch"):
+            raise ContractValidationError(f"Invalid entry_mode: {self.entry_mode!r}")
+        if self.rs_timing not in ("signal_close", "prior_close"):
+            raise ContractValidationError(f"Invalid rs_timing: {self.rs_timing!r}")
+        if self.funding_mode not in ("legacy_open", "conditional_f1", "prefunded_f2"):
+            raise ContractValidationError(
+                f"Invalid funding_mode: {self.funding_mode!r}"
+            )
+        if self.voo_funding_price not in ("open", "low", "high"):
+            raise ContractValidationError(
+                f"Invalid voo_funding_price: {self.voo_funding_price!r}"
+            )
+        if self.intraday_path_mode not in ("conservative", "ohlc", "olhc"):
+            raise ContractValidationError(
+                f"Invalid intraday_path_mode: {self.intraday_path_mode!r}"
+            )
+        if self.sizing_basis not in ("open_equity", "prev_close_equity"):
+            raise ContractValidationError(
+                f"Invalid sizing_basis: {self.sizing_basis!r}"
+            )
+        if self.dividend_timing not in ("eod_positions", "pre_trade_holdings"):
+            raise ContractValidationError(
+                f"Invalid dividend_timing: {self.dividend_timing!r}"
+            )
+        if self.entry_mode == "intraday_limit_touch":
+            if self.rs_timing != "prior_close":
+                raise ContractValidationError(
+                    "intraday_limit_touch requires rs_timing='prior_close'"
+                )
+            if self.funding_mode not in ("conditional_f1", "prefunded_f2"):
+                raise ContractValidationError(
+                    "intraday_limit_touch requires funding_mode in ('conditional_f1', 'prefunded_f2')"
+                )
+            if self.sizing_basis != "prev_close_equity":
+                raise ContractValidationError(
+                    "intraday_limit_touch requires sizing_basis='prev_close_equity'"
+                )
         # Validate cost bounds via InstrumentCostConfig
         _ = self.cost_config()
 
@@ -111,6 +159,38 @@ def _compute_trailing_return(adj_history: list[float], window: int) -> float | N
         return None
     prev = adj_history[-(window + 1)]
     curr = adj_history[-1]
+    if prev <= 0.0 or curr <= 0.0 or not (math.isfinite(prev) and math.isfinite(curr)):
+        return None
+    return curr / prev - 1.0
+
+
+def _is_valid_bar(bar: DailyBar | None) -> bool:
+    if bar is None:
+        return False
+    vals = (bar.open, bar.high, bar.low, bar.close, bar.adj_close)
+    if not all(math.isfinite(v) and v > 0.0 for v in vals):
+        return False
+    if bar.high < max(bar.open, bar.close) - 1e-9:
+        return False
+    if bar.low > min(bar.open, bar.close) + 1e-9:
+        return False
+    return bar.high >= bar.low - 1e-9
+
+
+def _compute_calendar_aligned_return(
+    bars_map: Mapping[date, DailyBar],
+    calendar: tuple[date, ...],
+    end_idx: int,
+    window: int,
+) -> float | None:
+    if end_idx < window or end_idx >= len(calendar):
+        return None
+    prev_bar = bars_map.get(calendar[end_idx - window])
+    curr_bar = bars_map.get(calendar[end_idx])
+    if prev_bar is None or curr_bar is None:
+        return None
+    prev = prev_bar.adj_close
+    curr = curr_bar.adj_close
     if prev <= 0.0 or curr <= 0.0 or not (math.isfinite(prev) and math.isfinite(curr)):
         return None
     return curr / prev - 1.0
@@ -472,6 +552,14 @@ class CoreStockRotationStrategy:
             raise ContractValidationError("initial_capital must be positive")
 
         cfg = self.config
+        if cfg.entry_mode == "intraday_limit_touch":
+            return self._run_intraday_limit_touch(
+                calendar=calendar,
+                core_bars=core_bars,
+                benchmark_bars=benchmark_bars,
+                stock_bars=stock_bars,
+                initial_capital=initial_capital,
+            )
         core_sym = cfg.core_symbol
         tickers = sorted(stock_bars.keys())
 
@@ -503,6 +591,8 @@ class CoreStockRotationStrategy:
             bbar = benchmark_bars.get(day)
 
             # 0. Initial core ETF investment on first available core bar Open
+            pre_trade_core_qty = core_qty
+            pre_trade_stock_qty = {sym: pos.quantity for sym, pos in positions.items()}
             if cbar is not None and not invested:
                 core_qty, cash, tn, tc, trade_seq = self._buy_core(
                     core_qty=core_qty,
@@ -743,12 +833,20 @@ class CoreStockRotationStrategy:
             if cbar is not None:
                 last_core_close = cbar.close
                 div_total = 0.0
-                if cbar.dividend > 0.0 and core_qty > 0.0:
-                    div_total += core_qty * cbar.dividend
-                for sym, pos in positions.items():
-                    sbar = stock_bars[sym].get(day)
-                    if sbar is not None and sbar.dividend > 0.0:
-                        div_total += pos.quantity * sbar.dividend
+                if cfg.dividend_timing == "pre_trade_holdings":
+                    if cbar.dividend > 0.0 and pre_trade_core_qty > 0.0:
+                        div_total += pre_trade_core_qty * cbar.dividend
+                    for sym, qty in pre_trade_stock_qty.items():
+                        sbar = stock_bars[sym].get(day)
+                        if sbar is not None and sbar.dividend > 0.0:
+                            div_total += qty * sbar.dividend
+                else:
+                    if cbar.dividend > 0.0 and core_qty > 0.0:
+                        div_total += core_qty * cbar.dividend
+                    for sym, pos in positions.items():
+                        sbar = stock_bars[sym].get(day)
+                        if sbar is not None and sbar.dividend > 0.0:
+                            div_total += pos.quantity * sbar.dividend
                 if div_total > 0.0:
                     core_qty_new, rem, _, _, trade_seq = self._buy_core(
                         core_qty=core_qty,
@@ -806,16 +904,32 @@ class CoreStockRotationStrategy:
                 )
 
             # 8. Causal Close signals & RS ranking for T+1 Open (no queuing!)
+            prev_spy_r20 = _compute_trailing_return(spy_adj_hist, cfg.rs_short_window)
+            prev_spy_r60 = _compute_trailing_return(spy_adj_hist, cfg.rs_long_window)
             if bbar is not None:
                 spy_adj_hist.append(bbar.adj_close)
-            spy_r20 = _compute_trailing_return(spy_adj_hist, cfg.rs_short_window)
-            spy_r60 = _compute_trailing_return(spy_adj_hist, cfg.rs_long_window)
+            spy_r20 = (
+                prev_spy_r20
+                if cfg.rs_timing == "prior_close"
+                else _compute_trailing_return(spy_adj_hist, cfg.rs_short_window)
+            )
+            spy_r60 = (
+                prev_spy_r60
+                if cfg.rs_timing == "prior_close"
+                else _compute_trailing_return(spy_adj_hist, cfg.rs_long_window)
+            )
 
             candidates: list[tuple[str, float | None, float | None]] = []
             for sym in tickers:
                 sbar = stock_bars[sym].get(day)
                 if sbar is None:
                     continue
+                prev_st_r20 = _compute_trailing_return(
+                    stock_adj_hist[sym], cfg.rs_short_window
+                )
+                prev_st_r60 = _compute_trailing_return(
+                    stock_adj_hist[sym], cfg.rs_long_window
+                )
                 stock_adj_hist[sym].append(sbar.adj_close)
                 prev_ath = running_ath_close.get(sym)
                 if prev_ath is None or sbar.close > prev_ath:
@@ -826,11 +940,19 @@ class CoreStockRotationStrategy:
                 ):
                     episode_triggered[sym] = True
                     if sym not in positions:
-                        st_r20 = _compute_trailing_return(
-                            stock_adj_hist[sym], cfg.rs_short_window
+                        st_r20 = (
+                            prev_st_r20
+                            if cfg.rs_timing == "prior_close"
+                            else _compute_trailing_return(
+                                stock_adj_hist[sym], cfg.rs_short_window
+                            )
                         )
-                        st_r60 = _compute_trailing_return(
-                            stock_adj_hist[sym], cfg.rs_long_window
+                        st_r60 = (
+                            prev_st_r60
+                            if cfg.rs_timing == "prior_close"
+                            else _compute_trailing_return(
+                                stock_adj_hist[sym], cfg.rs_long_window
+                            )
                         )
                         rs20 = (
                             st_r20 - spy_r20
@@ -933,6 +1055,869 @@ class CoreStockRotationStrategy:
                 "drawdown_price": "split_adjusted_close_running_ath",
                 "execution_price": "split_adjusted_ohlc_t_plus_1_open",
                 "same_bar_conflict": "stop_loss_first",
+                "exit_sweep_timing": "exit_session_close_to_core",
+                "dividend_mode": "reinvest_at_close_zero_cost",
+                "apply_splits": False,
+                "fee_bps": cfg.fee_bps,
+                "sell_tax_bps": cfg.sell_tax_bps,
+                "slippage_bps": cfg.slippage_bps,
+            },
+        )
+
+    def _required_cash_for_buy(self, target_notional: float) -> float:
+        buy_rate = (self.cost.buy_fee_bps + self.cost.slippage_bps) / 10000.0
+        required = target_notional * (1.0 + buy_rate)
+        if target_notional * (self.cost.buy_fee_bps / 10000.0) < self.cost.min_fee:
+            required = (
+                target_notional * (1.0 + self.cost.slippage_bps / 10000.0)
+                + self.cost.min_fee
+            )
+        return required
+
+    def _run_intraday_limit_touch(
+        self,
+        *,
+        calendar: tuple[date, ...],
+        core_bars: Mapping[date, DailyBar],
+        benchmark_bars: Mapping[date, DailyBar],
+        stock_bars: Mapping[str, Mapping[date, DailyBar]],
+        initial_capital: float,
+    ) -> PortfolioResultBatch:
+        """Execute causal CSR-ID V0.1 intraday drawdown limit-touch rotation (SP-077)."""
+        cfg = self.config
+        core_sym = cfg.core_symbol
+        tickers = sorted(stock_bars.keys())
+
+        core_qty = 0.0
+        cash = initial_capital
+        invested = False
+        last_core_close: float | None = None
+        last_stock_close: dict[str, float] = {}
+        prev_close_equity = 0.0
+        prev_close_w_stocks = 0.0
+
+        positions: dict[str, _StockPosition] = {}
+        running_ath_close: dict[str, float] = {}
+        episode_triggered: dict[str, bool] = dict.fromkeys(tickers, False)
+
+        trades: list[PortfolioTrade] = []
+        decisions: list[PortfolioDecision] = []
+        snapshots: list[PortfolioSnapshot] = []
+        trade_seq = 0
+
+        for idx, day in enumerate(calendar):
+            session_turnover = 0.0
+            session_cost = 0.0
+            cbar = core_bars.get(day)
+            cbar_valid = _is_valid_bar(cbar)
+
+            # 0. Pre-market (strictly using information through T-1 close)
+            held_at_open = set(positions.keys())
+            open_slots = max(0, cfg.max_positions - len(positions))
+            rs20_map: dict[str, float | None] = {}
+            rs60_map: dict[str, float | None] = {}
+            eligible: list[tuple[str, float | None, float | None]] = []
+
+            if idx >= 1:
+                end_idx = idx - 1
+                if cfg.calendar_aligned_rs:
+                    spy_r20 = _compute_calendar_aligned_return(
+                        benchmark_bars, calendar, end_idx, cfg.rs_short_window
+                    )
+                    spy_r60 = _compute_calendar_aligned_return(
+                        benchmark_bars, calendar, end_idx, cfg.rs_long_window
+                    )
+                else:
+                    spy_hist = [
+                        benchmark_bars[calendar[j]].adj_close
+                        for j in range(end_idx + 1)
+                        if calendar[j] in benchmark_bars
+                    ]
+                    spy_r20 = _compute_trailing_return(spy_hist, cfg.rs_short_window)
+                    spy_r60 = _compute_trailing_return(spy_hist, cfg.rs_long_window)
+
+                for sym in tickers:
+                    if cfg.calendar_aligned_rs:
+                        st_r20 = _compute_calendar_aligned_return(
+                            stock_bars[sym], calendar, end_idx, cfg.rs_short_window
+                        )
+                        st_r60 = _compute_calendar_aligned_return(
+                            stock_bars[sym], calendar, end_idx, cfg.rs_long_window
+                        )
+                    else:
+                        st_hist = [
+                            stock_bars[sym][calendar[j]].adj_close
+                            for j in range(end_idx + 1)
+                            if calendar[j] in stock_bars[sym]
+                        ]
+                        st_r20 = _compute_trailing_return(st_hist, cfg.rs_short_window)
+                        st_r60 = _compute_trailing_return(st_hist, cfg.rs_long_window)
+
+                    rs20 = (
+                        st_r20 - spy_r20
+                        if st_r20 is not None and spy_r20 is not None
+                        else None
+                    )
+                    rs60 = (
+                        st_r60 - spy_r60
+                        if st_r60 is not None and spy_r60 is not None
+                        else None
+                    )
+                    rs20_map[sym] = rs20
+                    rs60_map[sym] = rs60
+
+                    if sym in held_at_open or episode_triggered[sym]:
+                        continue
+                    if sym not in running_ath_close:
+                        continue
+                    if cfg.require_rs20_eligible and rs20 is None:
+                        continue
+                    eligible.append((sym, rs20, rs60))
+
+                eligible.sort(
+                    key=lambda item: (
+                        -(item[1] if item[1] is not None else float("-inf")),
+                        -(item[2] if item[2] is not None else float("-inf")),
+                        item[0],
+                    )
+                )
+            else:
+                for sym in tickers:
+                    rs20_map[sym] = None
+                    rs60_map[sym] = None
+
+            preselected = eligible[:open_slots]
+            preselected_set = {sym for sym, _, _ in preselected}
+            pre_market_core_weight = max(0.0, 1.0 - prev_close_w_stocks)
+            preselected_limit_prices = {
+                sym: running_ath_close[sym] * (1.0 - cfg.drawdown_threshold)
+                for sym, _, _ in preselected
+            }
+
+            # 1. At Open: capture pre-trade holdings, then initial core ETF allocation
+            pre_trade_core_qty = core_qty
+            pre_trade_stock_qty = {sym: pos.quantity for sym, pos in positions.items()}
+            if cbar_valid and cbar is not None and not invested:
+                core_qty, cash, tn, tc, trade_seq = self._buy_core(
+                    core_qty=core_qty,
+                    cash=cash,
+                    price=cbar.open,
+                    day=day,
+                    reason="initial_core_allocation",
+                    apply_cost=True,
+                    trades=trades,
+                    trade_seq=trade_seq,
+                    strategy_id=cfg.strategy_id,
+                )
+                session_turnover += tn
+                session_cost += tc
+                invested = True
+
+            # Separate entry_cash from freed_exit_cash so same-day exit proceeds
+            # can NEVER fund same-day entries (D04).
+            entry_cash = cash
+            freed_exit_cash = 0.0
+
+            # 2. At Open: open-gap exits for carry-over positions
+            for sym in sorted(positions):
+                pos = positions[sym]
+                sbar = stock_bars[sym].get(day)
+                if not _is_valid_bar(sbar) or sbar is None:
+                    continue
+                if day > pos.entry_date:
+                    gap_reason: str | None = None
+                    if pos.sl_price is not None and sbar.open <= pos.sl_price:
+                        gap_reason = "stop_loss_gap_open"
+                    elif sbar.open >= pos.tp_price:
+                        gap_reason = "take_profit_gap_open"
+                    if gap_reason is not None:
+                        proceeds, tn, tc, trade_seq = self._sell_stock(
+                            pos=pos,
+                            price=sbar.open,
+                            day=day,
+                            reason=gap_reason,
+                            trades=trades,
+                            trade_seq=trade_seq,
+                            strategy_id=cfg.strategy_id,
+                        )
+                        freed_exit_cash += proceeds
+                        session_turnover += tn
+                        session_cost += tc
+                        del positions[sym]
+
+            # 3. F2 Pre-Funding at Open (no peeking at Low!)
+            target_notional = (
+                prev_close_equity * cfg.position_weight
+                if prev_close_equity > 0.0
+                else 0.0
+            )
+            req_per_slot = (
+                self._required_cash_for_buy(target_notional)
+                if target_notional > 0.0
+                else 0.0
+            )
+            f2_sold_for_prefund = False
+            f2_open_sell_cost = 0.0
+            f2_reserved_remaining = 0.0
+            f2_zero_fill_rt_cost = 0.0
+
+            if (
+                cfg.funding_mode == "prefunded_f2"
+                and preselected
+                and cbar_valid
+                and cbar is not None
+                and req_per_slot > 0.0
+            ):
+                total_needed = req_per_slot * len(preselected)
+                if entry_cash + 1e-9 < total_needed:
+                    shortfall = total_needed - entry_cash
+                    before_qty = core_qty
+                    core_qty, entry_cash, tn_c, tc_c, trade_seq = (
+                        self._sell_core_for_cash(
+                            needed_cash=shortfall,
+                            core_qty=core_qty,
+                            cash=entry_cash,
+                            price=cbar.open,
+                            day=day,
+                            reason="prefund_f2_open",
+                            trades=trades,
+                            trade_seq=trade_seq,
+                            strategy_id=cfg.strategy_id,
+                        )
+                    )
+                    if core_qty < before_qty - 1e-12:
+                        f2_sold_for_prefund = True
+                        f2_open_sell_cost = tc_c
+                    session_turnover += tn_c
+                    session_cost += tc_c
+                f2_reserved_remaining = min(entry_cash, total_needed)
+
+            # 4. Evaluate pre-selected limit-touch fills and same-day post-entry exits
+            filled_syms: set[str] = set()
+            gap_ambiguity_syms: set[str] = set()
+            insufficient_funds_syms: set[str] = set()
+            invalid_preselected_syms: set[str] = set()
+            preselected_no_touch = 0
+            preselected_invalid_bar = 0
+            tp_order_ambiguous = 0
+            same_day_rt_count = 0
+            daily_entry_notional = 0.0
+
+            if (
+                preselected
+                and cbar_valid
+                and cbar is not None
+                and target_notional > 0.0
+            ):
+                open_touch_list: list[
+                    tuple[str, float | None, float | None, DailyBar, float, bool]
+                ] = []
+                intraday_touch_list: list[
+                    tuple[str, float | None, float | None, DailyBar, float, bool]
+                ] = []
+                for sym, rs20, rs60 in preselected:
+                    sbar = stock_bars[sym].get(day)
+                    if not _is_valid_bar(sbar) or sbar is None:
+                        preselected_invalid_bar += 1
+                        invalid_preselected_syms.add(sym)
+                        continue
+                    prev_ath = running_ath_close[sym]
+                    limit_price = prev_ath * (1.0 - cfg.drawdown_threshold)
+                    open_touch = sbar.open <= limit_price
+                    intraday_touch = (not open_touch) and (sbar.low <= limit_price)
+                    if not (open_touch or intraday_touch):
+                        preselected_no_touch += 1
+                        continue
+                    if open_touch:
+                        open_touch_list.append(
+                            (sym, rs20, rs60, sbar, limit_price, True)
+                        )
+                    else:
+                        intraday_touch_list.append(
+                            (sym, rs20, rs60, sbar, limit_price, False)
+                        )
+
+                # Under conditional_f1, process known opening-gap touches before intraday
+                # touches (each group preserving pre-market RS rank order).
+                ordered_touches = (
+                    open_touch_list + intraday_touch_list
+                    if cfg.funding_mode == "conditional_f1"
+                    else [
+                        item
+                        for sym, _, _ in preselected
+                        for item in (open_touch_list + intraday_touch_list)
+                        if item[0] == sym
+                    ]
+                )
+
+                for sym, rs20, rs60, sbar, limit_price, open_touch in ordered_touches:
+                    if open_touch and cfg.funding_mode == "prefunded_f2":
+                        gap_ambiguity_syms.add(sym)
+                        continue
+
+                    fill_price = sbar.open if open_touch else limit_price
+                    required_cash = req_per_slot
+
+                    if cfg.funding_mode == "conditional_f1":
+                        if open_touch:
+                            voo_px = cbar.open
+                        elif cfg.voo_funding_price == "low":
+                            voo_px = cbar.low
+                        elif cfg.voo_funding_price == "high":
+                            voo_px = cbar.high
+                        else:
+                            voo_px = cbar.open
+
+                        if entry_cash + 1e-9 < required_cash:
+                            max_voo_proc = self._max_core_liquidation_proceeds(
+                                core_qty, voo_px
+                            )
+                            if (
+                                not cfg.allow_partial_allocation
+                                and entry_cash + max_voo_proc + 1e-9 < required_cash
+                            ):
+                                insufficient_funds_syms.add(sym)
+                                continue
+                            shortfall = required_cash - entry_cash
+                            core_qty, entry_cash, tn_c, tc_c, trade_seq = (
+                                self._sell_core_for_cash(
+                                    needed_cash=shortfall,
+                                    core_qty=core_qty,
+                                    cash=entry_cash,
+                                    price=voo_px,
+                                    day=day,
+                                    reason=f"fund_entry_f1_{sym}",
+                                    trades=trades,
+                                    trade_seq=trade_seq,
+                                    strategy_id=cfg.strategy_id,
+                                )
+                            )
+                            session_turnover += tn_c
+                            session_cost += tc_c
+
+                    # Enforce full allocation + costs (no partial allocation when False)
+                    if not cfg.allow_partial_allocation:
+                        if entry_cash + 1e-9 < required_cash:
+                            insufficient_funds_syms.add(sym)
+                            continue
+                        notional = target_notional
+                    else:
+                        max_buy_notional = self.cost.max_affordable_buy_notional(
+                            entry_cash
+                        )
+                        notional = min(target_notional, max_buy_notional)
+                        if notional <= 1e-9:
+                            insufficient_funds_syms.add(sym)
+                            continue
+
+                    fee, tax, slip = self.cost.compute_trade_costs(notional, "buy")
+                    total_spend = notional + fee + tax + slip
+                    if total_spend > entry_cash + 1e-9:
+                        insufficient_funds_syms.add(sym)
+                        continue
+                    entry_cash -= total_spend
+                    if abs(entry_cash) < 1e-9:
+                        entry_cash = 0.0
+                    if cfg.funding_mode == "prefunded_f2":
+                        f2_reserved_remaining = max(
+                            0.0, f2_reserved_remaining - total_spend
+                        )
+
+                    qty = notional / fill_price
+                    tp_price = fill_price * (1.0 + cfg.take_profit_pct)
+                    sl_price = (
+                        fill_price * (1.0 - cfg.stop_loss_pct)
+                        if cfg.stop_loss_pct is not None
+                        else None
+                    )
+                    pos = _StockPosition(
+                        instrument=sym,
+                        quantity=qty,
+                        entry_price=fill_price,
+                        entry_date=day,
+                        entry_cost=fee + tax + slip,
+                        tp_price=tp_price,
+                        sl_price=sl_price,
+                        holding_sessions=1,
+                        entry_notional=notional,
+                        rs20=rs20,
+                        rs60=rs60,
+                    )
+                    positions[sym] = pos
+                    filled_syms.add(sym)
+                    daily_entry_notional += notional
+                    trade_seq += 1
+                    trades.append(
+                        PortfolioTrade(
+                            trade_id=f"{cfg.strategy_id}:{trade_seq}:{sym}:{day.isoformat()}",
+                            portfolio_id=cfg.portfolio_id,
+                            strategy_id=cfg.strategy_id,
+                            instrument=sym,
+                            decision_date=day,
+                            execution_date=day,
+                            side="buy",
+                            quantity_delta=qty,
+                            execution_price=fill_price,
+                            notional=notional,
+                            fee_amount=fee,
+                            tax_amount=tax,
+                            slippage_amount=slip,
+                            reason=(
+                                "drawdown_intraday_open_gap"
+                                if open_touch
+                                else "drawdown_intraday_limit_touch"
+                            ),
+                        )
+                    )
+                    session_turnover += notional
+                    session_cost += fee + tax + slip
+
+                    # Same-day exit evaluation strictly after entry
+                    exit_price: float | None = None
+                    exit_reason: str | None = None
+                    hit_tp_h = sbar.high >= tp_price
+                    hit_sl_l = sl_price is not None and sbar.low <= sl_price
+                    if open_touch:
+                        if cfg.intraday_path_mode == "ohlc":
+                            if hit_tp_h:
+                                exit_price, exit_reason = (
+                                    tp_price,
+                                    "take_profit_same_day_ohlc",
+                                )
+                            elif hit_sl_l:
+                                exit_price, exit_reason = (
+                                    sl_price,
+                                    "stop_loss_same_day_ohlc",
+                                )
+                        elif cfg.intraday_path_mode == "olhc":
+                            if hit_sl_l:
+                                exit_price, exit_reason = (
+                                    sl_price,
+                                    "stop_loss_same_day_olhc",
+                                )
+                            elif hit_tp_h:
+                                exit_price, exit_reason = (
+                                    tp_price,
+                                    "take_profit_same_day_olhc",
+                                )
+                        else:
+                            if hit_sl_l and hit_tp_h:
+                                exit_price, exit_reason = (
+                                    sl_price,
+                                    "stop_loss_intraday_conflict",
+                                )
+                            elif hit_sl_l:
+                                exit_price, exit_reason = (
+                                    sl_price,
+                                    "stop_loss_intraday",
+                                )
+                            elif hit_tp_h:
+                                exit_price, exit_reason = (
+                                    tp_price,
+                                    "take_profit_intraday",
+                                )
+                    else:
+                        # Intraday fill at Limit (O > Limit >= L)
+                        if cfg.intraday_path_mode == "conservative":
+                            if sl_price is not None and sbar.close <= sl_price:
+                                exit_price, exit_reason = (
+                                    sl_price,
+                                    "stop_loss_same_day_close",
+                                )
+                            elif sbar.close >= tp_price:
+                                exit_price, exit_reason = (
+                                    tp_price,
+                                    "take_profit_same_day_close",
+                                )
+                            elif hit_tp_h:
+                                tp_order_ambiguous += 1
+                        elif cfg.intraday_path_mode == "ohlc":
+                            # H occurred before L (before entry); L and C are post-entry
+                            if sl_price is not None and sbar.low <= sl_price:
+                                exit_price, exit_reason = (
+                                    sl_price,
+                                    "stop_loss_same_day_ohlc",
+                                )
+                            elif sbar.close >= tp_price:
+                                exit_price, exit_reason = (
+                                    tp_price,
+                                    "take_profit_same_day_ohlc",
+                                )
+                        else:
+                            # OLHC: L -> H -> C occurs after entry
+                            if hit_sl_l:
+                                exit_price, exit_reason = (
+                                    sl_price,
+                                    "stop_loss_same_day_olhc",
+                                )
+                            elif hit_tp_h:
+                                exit_price, exit_reason = (
+                                    tp_price,
+                                    "take_profit_same_day_olhc",
+                                )
+
+                    if exit_price is not None and exit_reason is not None:
+                        proceeds, tn_x, tc_x, trade_seq = self._sell_stock(
+                            pos=pos,
+                            price=exit_price,
+                            day=day,
+                            reason=exit_reason,
+                            trades=trades,
+                            trade_seq=trade_seq,
+                            strategy_id=cfg.strategy_id,
+                        )
+                        freed_exit_cash += proceeds
+                        session_turnover += tn_x
+                        session_cost += tc_x
+                        same_day_rt_count += 1
+                        del positions[sym]
+
+            # 5. Carry-over positions: increment holding day & check intraday exits
+            for sym in sorted(positions):
+                if sym in filled_syms:
+                    continue
+                pos = positions[sym]
+                sbar = stock_bars[sym].get(day)
+                if not _is_valid_bar(sbar) or sbar is None:
+                    continue
+                pos.holding_sessions += 1
+                hit_tp = sbar.high >= pos.tp_price
+                hit_sl = pos.sl_price is not None and sbar.low <= pos.sl_price
+                exit_price = None
+                exit_reason = None
+                if cfg.intraday_path_mode == "ohlc":
+                    if hit_tp:
+                        exit_price, exit_reason = pos.tp_price, "take_profit_intraday"
+                    elif hit_sl:
+                        exit_price, exit_reason = pos.sl_price, "stop_loss_intraday"
+                elif cfg.intraday_path_mode == "olhc":
+                    if hit_sl:
+                        exit_price, exit_reason = pos.sl_price, "stop_loss_intraday"
+                    elif hit_tp:
+                        exit_price, exit_reason = pos.tp_price, "take_profit_intraday"
+                else:
+                    if hit_sl and hit_tp:
+                        exit_price, exit_reason = (
+                            pos.sl_price,
+                            "stop_loss_intraday_conflict",
+                        )
+                    elif hit_sl:
+                        exit_price, exit_reason = pos.sl_price, "stop_loss_intraday"
+                    elif hit_tp:
+                        exit_price, exit_reason = pos.tp_price, "take_profit_intraday"
+                if exit_price is not None and exit_reason is not None:
+                    proceeds, tn_x, tc_x, trade_seq = self._sell_stock(
+                        pos=pos,
+                        price=exit_price,
+                        day=day,
+                        reason=exit_reason,
+                        trades=trades,
+                        trade_seq=trade_seq,
+                        strategy_id=cfg.strategy_id,
+                    )
+                    freed_exit_cash += proceeds
+                    session_turnover += tn_x
+                    session_cost += tc_x
+                    del positions[sym]
+
+            # 6. At Close: time exit on holding day == max_holding_days
+            for sym in sorted(positions):
+                pos = positions[sym]
+                sbar = stock_bars[sym].get(day)
+                if not _is_valid_bar(sbar) or sbar is None:
+                    continue
+                if pos.holding_sessions >= cfg.max_holding_days:
+                    proceeds, tn_x, tc_x, trade_seq = self._sell_stock(
+                        pos=pos,
+                        price=sbar.close,
+                        day=day,
+                        reason="max_holding_close",
+                        trades=trades,
+                        trade_seq=trade_seq,
+                        strategy_id=cfg.strategy_id,
+                    )
+                    freed_exit_cash += proceeds
+                    session_turnover += tn_x
+                    session_cost += tc_x
+                    del positions[sym]
+
+            # 7. At Close: sweep freed exit cash and unspent F2 pre-funded cash to VOO
+            if cbar_valid and cbar is not None:
+                if freed_exit_cash > 1e-12:
+                    core_qty, rem_exit, tn_s, tc_s, trade_seq = self._buy_core(
+                        core_qty=core_qty,
+                        cash=freed_exit_cash,
+                        price=cbar.close,
+                        day=day,
+                        reason="sweep_exit_proceeds_to_core",
+                        apply_cost=True,
+                        trades=trades,
+                        trade_seq=trade_seq,
+                        strategy_id=cfg.strategy_id,
+                    )
+                    freed_exit_cash = rem_exit
+                    session_turnover += tn_s
+                    session_cost += tc_s
+
+                if cfg.funding_mode == "prefunded_f2" and f2_reserved_remaining > 1e-12:
+                    to_buy_back = min(entry_cash, f2_reserved_remaining)
+                    if to_buy_back > 1e-12:
+                        core_qty, rem_back, tn_b, tc_b, trade_seq = self._buy_core(
+                            core_qty=core_qty,
+                            cash=to_buy_back,
+                            price=cbar.close,
+                            day=day,
+                            reason="sweep_prefund_f2_close",
+                            apply_cost=True,
+                            trades=trades,
+                            trade_seq=trade_seq,
+                            strategy_id=cfg.strategy_id,
+                        )
+                        entry_cash = (entry_cash - to_buy_back) + rem_back
+                        if abs(entry_cash) < 1e-9:
+                            entry_cash = 0.0
+                        session_turnover += tn_b
+                        session_cost += tc_b
+                        if f2_sold_for_prefund and not filled_syms:
+                            f2_zero_fill_rt_cost = f2_open_sell_cost + tc_b
+
+            cash = entry_cash + freed_exit_cash
+            if abs(cash) < 1e-9:
+                cash = 0.0
+
+            # 8. At Close: ex-date dividends reinvested into Core ETF at Close (zero cost)
+            if cbar_valid and cbar is not None:
+                last_core_close = cbar.close
+                div_total = 0.0
+                if cfg.dividend_timing == "pre_trade_holdings":
+                    if cbar.dividend > 0.0 and pre_trade_core_qty > 0.0:
+                        div_total += pre_trade_core_qty * cbar.dividend
+                    for sym, qty in pre_trade_stock_qty.items():
+                        sbar = stock_bars[sym].get(day)
+                        if sbar is not None and sbar.dividend > 0.0:
+                            div_total += qty * sbar.dividend
+                else:
+                    if cbar.dividend > 0.0 and core_qty > 0.0:
+                        div_total += core_qty * cbar.dividend
+                    for sym, pos in positions.items():
+                        sbar = stock_bars[sym].get(day)
+                        if sbar is not None and sbar.dividend > 0.0:
+                            div_total += pos.quantity * sbar.dividend
+                if div_total > 0.0:
+                    core_qty, rem, _, _, trade_seq = self._buy_core(
+                        core_qty=core_qty,
+                        cash=div_total,
+                        price=cbar.close,
+                        day=day,
+                        reason="dividend_reinvest",
+                        apply_cost=False,
+                        trades=trades,
+                        trade_seq=trade_seq,
+                        strategy_id=cfg.strategy_id,
+                    )
+                    cash += rem
+
+            # 9. Mark to market at Close
+            core_val_px = (
+                cbar.close if cbar_valid and cbar is not None else last_core_close
+            )
+            core_val = core_qty * core_val_px if core_val_px is not None else 0.0
+            for sym in tickers:
+                sbar = stock_bars[sym].get(day)
+                if _is_valid_bar(sbar) and sbar is not None:
+                    last_stock_close[sym] = sbar.close
+            stock_val = sum(
+                pos.quantity * last_stock_close.get(sym, pos.entry_price)
+                for sym, pos in positions.items()
+            )
+            total_equity = cash + core_val + stock_val
+            w_core = core_val / total_equity if total_equity > 0 else 0.0
+            w_stocks = stock_val / total_equity if total_equity > 0 else 0.0
+            w_cash = cash / total_equity if total_equity > 0 else 0.0
+            prev_close_equity = total_equity
+            prev_close_w_stocks = w_stocks
+
+            # 10. Close-of-day intraday event reconciliation & ATH/episode update
+            ev_total = 0
+            ev_filled = 0
+            ev_already_held = 0
+            ev_rs_insufficient = 0
+            ev_touched_not_selected = 0
+            ev_gap_ambiguity = 0
+            ev_insufficient_funds = 0
+            ev_invalid_bar = 0
+            extra_vs_close = 0
+
+            for sym in tickers:
+                sbar = stock_bars[sym].get(day)
+                if sbar is None:
+                    continue
+                if not _is_valid_bar(sbar):
+                    ev_invalid_bar += 1
+                    continue
+                prev_ath = running_ath_close.get(sym)
+                if prev_ath is not None and not episode_triggered[sym]:
+                    limit_price = prev_ath * (1.0 - cfg.drawdown_threshold)
+                    if sbar.low <= limit_price:
+                        ev_total += 1
+                        if sbar.close > limit_price:
+                            extra_vs_close += 1
+                        if sym in held_at_open:
+                            ev_already_held += 1
+                        elif cfg.require_rs20_eligible and rs20_map[sym] is None:
+                            ev_rs_insufficient += 1
+                        elif sym not in preselected_set:
+                            ev_touched_not_selected += 1
+                        elif sym in filled_syms:
+                            ev_filled += 1
+                        elif sym in gap_ambiguity_syms:
+                            ev_gap_ambiguity += 1
+                        else:
+                            ev_insufficient_funds += 1
+                        episode_triggered[sym] = True
+                if prev_ath is None or sbar.close > prev_ath:
+                    running_ath_close[sym] = sbar.close
+                    episode_triggered[sym] = False
+
+            pos_states: dict[str, PositionState] = {
+                core_sym: PositionState(
+                    instrument=core_sym,
+                    quantity=core_qty,
+                    market_price=core_val_px,
+                    target_weight=max(0.0, 1.0 - w_stocks),
+                    actual_weight=w_core,
+                    entry_price=None,
+                    entry_date=None,
+                    holding_sessions=0,
+                )
+            }
+            for sym, pos in sorted(positions.items()):
+                px = last_stock_close.get(sym, pos.entry_price)
+                w_sym = (pos.quantity * px / total_equity) if total_equity > 0 else 0.0
+                pos_states[sym] = PositionState(
+                    instrument=sym,
+                    quantity=pos.quantity,
+                    market_price=px,
+                    target_weight=cfg.position_weight,
+                    actual_weight=w_sym,
+                    entry_price=pos.entry_price,
+                    entry_date=pos.entry_date,
+                    holding_sessions=pos.holding_sessions,
+                )
+
+            # PortfolioDecision MUST contain strictly pre-market T-1 decision state (FINAL-02).
+            dec_weights = {core_sym: pre_market_core_weight}
+            dec_reasons = {core_sym: "core_default"}
+            preselected_execution_outcomes: dict[str, str] = {}
+            for sym, _, _ in preselected:
+                dec_weights[sym] = cfg.position_weight
+                dec_reasons[sym] = "preselected_limit_order"
+                if sym in filled_syms:
+                    preselected_execution_outcomes[sym] = "intraday_filled"
+                elif sym in gap_ambiguity_syms:
+                    preselected_execution_outcomes[sym] = (
+                        "opening_gap_funding_ambiguity"
+                    )
+                elif sym in insufficient_funds_syms:
+                    preselected_execution_outcomes[sym] = "insufficient_funds"
+                elif sym in invalid_preselected_syms:
+                    preselected_execution_outcomes[sym] = "preselected_invalid_bar"
+                else:
+                    preselected_execution_outcomes[sym] = "preselected_no_touch"
+
+            decisions.append(
+                PortfolioDecision(
+                    decision_id=f"{cfg.strategy_id}:dec:{day.isoformat()}",
+                    portfolio_id=cfg.portfolio_id,
+                    strategy_id=cfg.strategy_id,
+                    decision_date=day,
+                    target_weights=dec_weights,
+                    reasons=dec_reasons,
+                )
+            )
+            gross_exp = w_core + w_stocks
+            snapshots.append(
+                PortfolioSnapshot(
+                    snapshot_id=f"{cfg.strategy_id}:{cfg.portfolio_id}:{day.isoformat()}",
+                    portfolio_id=cfg.portfolio_id,
+                    strategy_id=cfg.strategy_id,
+                    session_date=day,
+                    cash=cash,
+                    collateral_reserved=0.0,
+                    positions=pos_states,
+                    gross_exposure=gross_exp,
+                    net_exposure=gross_exp,
+                    total_equity=total_equity,
+                    turnover=session_turnover / total_equity
+                    if total_equity > 0
+                    else 0.0,
+                    transaction_cost=session_cost,
+                    currency=cfg.currency,
+                    max_gross_exposure=1.0,
+                    diagnostics={
+                        "stock_slot_count": len(positions),
+                        "stock_exposure": w_stocks,
+                        "voo_exposure": w_core,
+                        "cash_ratio": w_cash,
+                        "candidate_count": len(eligible),
+                        "selected_count": len(preselected),
+                        "decision_cutoff": "pre_market_t_minus_1_close",
+                        "preselected_limit_prices": preselected_limit_prices,
+                        "preselected_execution_outcomes": preselected_execution_outcomes,
+                        "intraday_events_total": ev_total,
+                        "intraday_events_filled": ev_filled,
+                        "intraday_events_already_held": ev_already_held,
+                        "intraday_events_rs_insufficient": ev_rs_insufficient,
+                        "intraday_events_touched_not_selected": ev_touched_not_selected,
+                        "opening_gap_funding_ambiguity": ev_gap_ambiguity,
+                        "intraday_events_insufficient_funds": ev_insufficient_funds,
+                        "invalid_bar_events": ev_invalid_bar,
+                        "extra_vs_close_signal_events": extra_vs_close,
+                        "preselected_no_touch": preselected_no_touch,
+                        "preselected_invalid_bar": preselected_invalid_bar,
+                        "tp_order_ambiguous_count": tp_order_ambiguous,
+                        "same_day_round_trip_count": same_day_rt_count,
+                        "daily_stock_entry_notional": daily_entry_notional,
+                        "f2_zero_fill_round_trip_cost": f2_zero_fill_rt_cost,
+                    },
+                )
+            )
+
+        return PortfolioResultBatch(
+            portfolio_id=cfg.portfolio_id,
+            strategy_id=cfg.strategy_id,
+            initial_capital=initial_capital,
+            currency=cfg.currency,
+            periods_per_year=cfg.periods_per_year,
+            decisions=tuple(decisions),
+            trades=tuple(trades),
+            snapshots=tuple(snapshots),
+            method_id="core_stock_rotation_intraday_v01",
+            variant_id=(
+                f"{cfg.funding_mode}_{cfg.intraday_path_mode}_voo{cfg.voo_funding_price}"
+                f"_dd{round(cfg.drawdown_threshold * 100)}"
+                f"_tp{round(cfg.take_profit_pct * 100)}"
+                f"_sl{'none' if cfg.stop_loss_pct is None else round(cfg.stop_loss_pct * 100)}"
+                f"_h{cfg.max_holding_days}"
+            ),
+            assumptions={
+                "core_symbol": core_sym,
+                "benchmark_symbol": cfg.benchmark_symbol,
+                "entry_mode": cfg.entry_mode,
+                "rs_timing": cfg.rs_timing,
+                "funding_mode": cfg.funding_mode,
+                "voo_funding_price": cfg.voo_funding_price,
+                "intraday_path_mode": cfg.intraday_path_mode,
+                "require_rs20_eligible": cfg.require_rs20_eligible,
+                "allow_partial_allocation": cfg.allow_partial_allocation,
+                "sizing_basis": cfg.sizing_basis,
+                "calendar_aligned_rs": cfg.calendar_aligned_rs,
+                "drawdown_threshold": cfg.drawdown_threshold,
+                "take_profit_pct": cfg.take_profit_pct,
+                "stop_loss_pct": cfg.stop_loss_pct,
+                "max_holding_days": cfg.max_holding_days,
+                "position_weight": cfg.position_weight,
+                "max_positions": cfg.max_positions,
                 "exit_sweep_timing": "exit_session_close_to_core",
                 "dividend_mode": "reinvest_at_close_zero_cost",
                 "apply_splits": False,

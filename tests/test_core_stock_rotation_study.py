@@ -639,3 +639,97 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
     assert r_x_tamper.returncode != 0
     err_text = r_x_tamper.stderr + r_x_tamper.stdout
     assert "Input bytes differ from the registered SHA-256" in err_text
+
+
+@pytest.mark.requirement("SP-078")
+def test_study_script_csr_id_v01_matrix_and_reproduction(tmp_path: Path) -> None:
+    import csv
+
+    repo_root = Path(__file__).resolve().parent.parent
+    script = repo_root / "scripts" / "core_stock_rotation_study.py"
+
+    # CLI must reject overridden period / capital / cost parameters under csr-id-v01
+    for bad_args in (
+        ["--start", "2024-01-02"],
+        ["--end", "2024-05-31"],
+        ["--initial-capital", "50000"],
+        ["--fee-bps", "1.0"],
+        ["--slippage-bps", "1.0"],
+        ["--universe", "U38"],
+    ):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--repo-root",
+                str(repo_root),
+                "--data-rights-confirmed",
+                "--study-mode",
+                "csr-id-v01",
+                *bad_args,
+                "--output-dir",
+                str(tmp_path / "should_fail"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode != 0, f"Expected failure for {bad_args}"
+
+    # Short-period test uses internal helper executed in locked framework venv
+    out1 = tmp_path / "csrid_run_1"
+    out2 = tmp_path / "csrid_run_2"
+    fw_dir = repo_root / "frameworks" / "selective-prediction"
+    for exec_id, out_d in (("csrid-repro-1", out1), ("csrid-repro-2", out2)):
+        py_code = (
+            "from datetime import date; from pathlib import Path; "
+            "from scripts.core_stock_rotation_study import _run_csr_id_v01_internal; "
+            f"_run_csr_id_v01_internal(repo_root=Path({str(repo_root)!r}), "
+            f"output_dir=Path({str(out_d)!r}), execution_id={exec_id!r}, "
+            "start=date(2024, 1, 2), end=date(2024, 5, 31))"
+        )
+        subprocess.run(
+            [
+                "uv",
+                "run",
+                "--locked",
+                "--project",
+                str(fw_dir),
+                "python",
+                "-c",
+                py_code,
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+    rows = list(csv.DictReader((out1 / "summary.csv").open()))
+    assert len(rows) == 61
+    assert rows[0]["run_id"] == "VOO_BH"
+    assert float(rows[0]["voo_funding_transfer_cost"]) == pytest.approx(0.0)
+    assert float(rows[0]["total_transaction_cost"]) > 0.0
+    by_id = {r["run_id"]: r for r in rows}
+    # B0 and B1 MUST report non-zero daily_entry_notional_total when trades occurred
+    if int(by_id["B0_E01_A"]["actual_entries"]) > 0:
+        assert float(by_id["B0_E01_A"]["daily_entry_notional_total"]) > 0.0
+    if int(by_id["B1_E01_A"]["actual_entries"]) > 0:
+        assert float(by_id["B1_E01_A"]["daily_entry_notional_total"]) > 0.0
+
+    diag = json.loads((out1 / "diagnostics.json").read_text())
+    assert len(diag["runs"]) == 60
+    for rid, d in diag["runs"].items():
+        if rid.startswith("ID_"):
+            assert d["total_intraday_drawdown_events"] == (
+                d["filled_events"]
+                + d["already_held_events"]
+                + d["rs_history_insufficient_events"]
+                + d["touched_not_selected_events"]
+                + d["opening_gap_funding_ambiguity_events"]
+                + d["insufficient_funds_events"]
+            )
+
+    h1 = json.loads((out1 / "canonical_hashes.json").read_text())
+    h2 = json.loads((out2 / "canonical_hashes.json").read_text())
+    assert h1 == h2

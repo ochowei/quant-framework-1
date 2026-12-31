@@ -58,3 +58,53 @@ Feature: Core ETF + Selective Stock Rotation V0.2 strategy and study execution
     Given verified snapshot inputs and a non-empty output directory or tampered member file
     When the core stock rotation study runner is invoked with invalid --universe, --experiments, missing rights confirmation, tampered digest, or non-empty --output-dir
     Then the runner exits nonzero without silently downgrading or modifying snapshots
+
+  @SP-077
+  Scenario: Intraday limit-touch pre-selects candidates from T-1 ATH and aligned RS20 without future leakage
+    Given a universe with T-1 running ATH closes and calendar-aligned SPY and equity Adj Close histories
+    When CoreStockRotationStrategy runs with intraday_limit_touch entry mode and conditional_f1 funding
+    Then thresholds and pre-selected candidates depend only on data through T-1
+    And only pre-selected candidates fill when Open or Low touches Limit while unselected touches still update episode state at close
+
+  @SP-077
+  Scenario: Same-day take-profit requires post-entry confirmation under conservative and hypothetical OHLC/OLHC paths
+    Given a pre-selected equity that fills intraday at Limit with High reaching take-profit and Close below take-profit
+    When CoreStockRotationStrategy evaluates same-day exits under conservative, ohlc, and olhc path modes
+    Then conservative and ohlc modes hold the position and conservative mode records tp_order_ambiguous_count
+    And olhc mode triggers take-profit on the post-entry L-to-H-to-C segment
+
+  @SP-077
+  Scenario: Pre-funded F2 mode reserves VOO cash at open, skips opening gaps conservatively, and tracks zero-fill round-trip cost
+    Given pre-selected candidates under prefunded_f2 funding where no intraday touch occurs on session T
+    When CoreStockRotationStrategy runs across session T
+    Then VOO is sold at open to reserve full target notional plus costs and unused cash is swept back to VOO at close
+    And f2_zero_fill_round_trip_cost records the resulting VOO round-trip transaction cost
+
+  @SP-078
+  Scenario: Study script executes CSR-ID V0.1 60-configuration matrix with reconciled diagnostics and deterministic hashes
+    Given verified snapshot inputs over a shared trading calendar
+    When the core stock rotation study runner executes with --study-mode csr-id-v01
+    Then all 60 pre-registered configurations plus VOO_BH are written to summary.csv
+    And diagnostics.json reports mutually exclusive reconciled intraday event counts and F2 zero-fill costs
+    And distinct execution IDs reproduce identical canonical_hashes.json without altering default v02 behavior
+
+  @SP-077
+  Scenario: Pre-trade dividend attribution, OHLC post-entry stop-loss, and F1 open-before-intraday priority are enforced
+    Given equities with ex-dividend entries, intraday limit-touch bars under ohlc path with stop-loss, and simultaneous open and intraday touches under conditional_f1
+    When CoreStockRotationStrategy runs with pre_trade_holdings dividends and intraday_limit_touch
+    Then shares acquired on the ex-dividend date do not receive that session's dividend
+    And intraday fills under ohlc trigger stop-loss when Low breaches stop-loss while ignoring pre-entry High take-profit
+    And conditional_f1 allocates cash to known opening-gap touches before intraday touches
+
+  @SP-078
+  Scenario: CLI csr-id-v01 rejects non-approved parameter overrides while internal helper supports short-period tests
+    Given the core stock rotation study runner with --study-mode csr-id-v01
+    When invoked via CLI with overridden --start, --end, --initial-capital, or cost parameters
+    Then the CLI exits nonzero without writing outputs
+
+  @SP-077
+  Scenario: Intraday PortfolioDecision contains only pre-market information while execution outcomes stay in snapshot diagnostics
+    Given a universe with pre-selected intraday candidates under conditional_f1
+    When CoreStockRotationStrategy emits PortfolioDecision and PortfolioSnapshot for session T
+    Then PortfolioDecision target_weights and reasons contain only pre-market T-1 information without intraday fill outcomes
+    And PortfolioSnapshot diagnostics records post-session execution outcomes and decision_cutoff separately
