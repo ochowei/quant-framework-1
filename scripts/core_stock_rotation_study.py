@@ -817,13 +817,608 @@ def run_study(args: argparse.Namespace) -> Path:
     return out_dir
 
 
+def _build_csr_id_v01_matrix() -> list[dict[str, Any]]:
+    """Build the fixed 60-configuration CSR-ID V0.1 exploratory matrix (D05)."""
+    exps = (
+        {"id": "E01", "dd": 0.10, "tp": 0.05, "sl": None, "hold": 10},
+        {"id": "E02", "dd": 0.15, "tp": 0.05, "sl": None, "hold": 10},
+        {"id": "E03", "dd": 0.20, "tp": 0.05, "sl": None, "hold": 10},
+    )
+    sizings = (
+        {"id": "A", "weight": 0.10, "max_pos": 4},
+        {"id": "B", "weight": 0.15, "max_pos": 3},
+    )
+    specs: list[dict[str, Any]] = []
+    # Primary 24 runs: B0, B1, ID-F1, ID-F2
+    for exp in exps:
+        for sz in sizings:
+            specs.append(
+                {
+                    "run_id": f"B0_{exp['id']}_{sz['id']}",
+                    "group": "primary",
+                    "variant": "B0",
+                    "exp": exp,
+                    "sizing": sz,
+                    "kwargs": {
+                        "entry_mode": "close_signal_next_open",
+                        "rs_timing": "signal_close",
+                        "funding_mode": "legacy_open",
+                        "voo_funding_price": "open",
+                        "intraday_path_mode": "conservative",
+                        "require_rs20_eligible": False,
+                        "allow_partial_allocation": True,
+                        "sizing_basis": "open_equity",
+                        "calendar_aligned_rs": False,
+                    },
+                }
+            )
+            specs.append(
+                {
+                    "run_id": f"B1_{exp['id']}_{sz['id']}",
+                    "group": "primary",
+                    "variant": "B1",
+                    "exp": exp,
+                    "sizing": sz,
+                    "kwargs": {
+                        "entry_mode": "close_signal_next_open",
+                        "rs_timing": "prior_close",
+                        "funding_mode": "legacy_open",
+                        "voo_funding_price": "open",
+                        "intraday_path_mode": "conservative",
+                        "require_rs20_eligible": False,
+                        "allow_partial_allocation": True,
+                        "sizing_basis": "open_equity",
+                        "calendar_aligned_rs": False,
+                    },
+                }
+            )
+            for label, fmode in (("ID_F1", "conditional_f1"), ("ID_F2", "prefunded_f2")):
+                specs.append(
+                    {
+                        "run_id": f"{label}_{exp['id']}_{sz['id']}",
+                        "group": "primary",
+                        "variant": label,
+                        "exp": exp,
+                        "sizing": sz,
+                        "kwargs": {
+                            "entry_mode": "intraday_limit_touch",
+                            "rs_timing": "prior_close",
+                            "funding_mode": fmode,
+                            "voo_funding_price": "open",
+                            "intraday_path_mode": "conservative",
+                            "require_rs20_eligible": True,
+                            "allow_partial_allocation": False,
+                            "sizing_basis": "prev_close_equity",
+                            "calendar_aligned_rs": True,
+                        },
+                    }
+                )
+    # Sensitivity A (12 runs): ID-F1 VOO funding price low / high
+    for exp in exps:
+        for sz in sizings:
+            for vpx in ("low", "high"):
+                specs.append(
+                    {
+                        "run_id": f"ID_F1_voo{vpx}_{exp['id']}_{sz['id']}",
+                        "group": "voo_price_sensitivity",
+                        "variant": f"ID_F1_voo{vpx}",
+                        "exp": exp,
+                        "sizing": sz,
+                        "kwargs": {
+                            "entry_mode": "intraday_limit_touch",
+                            "rs_timing": "prior_close",
+                            "funding_mode": "conditional_f1",
+                            "voo_funding_price": vpx,
+                            "intraday_path_mode": "conservative",
+                            "require_rs20_eligible": True,
+                            "allow_partial_allocation": False,
+                            "sizing_basis": "prev_close_equity",
+                            "calendar_aligned_rs": True,
+                        },
+                    }
+                )
+    # Sensitivity B (24 runs): ID-F1 and ID-F2 with ohlc / olhc paths
+    for exp in exps:
+        for sz in sizings:
+            for label, fmode in (("ID_F1", "conditional_f1"), ("ID_F2", "prefunded_f2")):
+                for pmode in ("ohlc", "olhc"):
+                    specs.append(
+                        {
+                            "run_id": f"{label}_{pmode}_{exp['id']}_{sz['id']}",
+                            "group": "path_sensitivity",
+                            "variant": f"{label}_{pmode}",
+                            "exp": exp,
+                            "sizing": sz,
+                            "kwargs": {
+                                "entry_mode": "intraday_limit_touch",
+                                "rs_timing": "prior_close",
+                                "funding_mode": fmode,
+                                "voo_funding_price": "open",
+                                "intraday_path_mode": pmode,
+                                "require_rs20_eligible": True,
+                                "allow_partial_allocation": False,
+                                "sizing_basis": "prev_close_equity",
+                                "calendar_aligned_rs": True,
+                            },
+                        }
+                    )
+    return specs
+
+
+def run_csr_id_v01_study(args: argparse.Namespace) -> Path:
+    """Execute the fixed 60-configuration CSR-ID V0.1 exploratory study (SP-078)."""
+    repo_root = args.repo_root.expanduser().resolve()
+    ds_dir = repo_root / "datasets" / "market-data-daily"
+    if args.universe != "U20":
+        raise SystemExit(
+            f"CSR-ID V0.1 is locked to universe U20; got '{args.universe}'"
+        )
+
+    out_dir = (
+        args.output_dir.expanduser().resolve()
+        if args.output_dir is not None
+        else repo_root / "outputs" / "local" / "core_stock_rotation" / args.execution_id
+    )
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise SystemExit(
+            f"Refusing to write into non-empty output directory: {out_dir}"
+        )
+
+    voo_manifest = ds_dir / "snapshots" / f"{VOO_SNAPSHOT}.yaml"
+    voo_csv = ds_dir / "files" / VOO_SNAPSHOT / "etfs" / "VOO.csv"
+    spy_manifest = ds_dir / "snapshots" / f"{SPY_SNAPSHOT}.yaml"
+    spy_csv = ds_dir / "files" / SPY_SNAPSHOT / "etfs" / "SPY.csv"
+
+    voo_bars, voo_prov = _load_daily_bars(voo_csv, voo_manifest, member=None)
+    spy_bars, spy_prov = _load_daily_bars(spy_csv, spy_manifest, member="etfs/SPY.csv")
+
+    universe_members = UNIVERSE_MEMBERS["U20"]
+    m_path = ds_dir / "snapshots" / f"{STOCKS_SNAPSHOT}.yaml"
+    m_sha, m_members = _load_manifest_info(m_path)
+    stock_bars: dict[str, dict[date, DailyBar]] = {}
+    stock_provs: dict[str, dict[str, Any]] = {}
+    stock_sources: dict[str, dict[str, str]] = {}
+
+    for sym, snap_id in sorted(universe_members, key=lambda item: item[0]):
+        member_rel = f"stocks/{sym}.csv"
+        if member_rel not in m_members:
+            raise SystemExit(
+                f"Member '{member_rel}' is not registered in manifest '{snap_id}'"
+            )
+        csv_path = ds_dir / "files" / snap_id / member_rel
+        if not csv_path.is_file():
+            raise SystemExit(f"Missing member CSV: {csv_path}")
+        bars, prov = _load_daily_bars(csv_path, m_path, member=member_rel)
+        stock_bars[sym] = bars
+        stock_provs[sym] = prov
+        stock_sources[sym] = {
+            "snapshot_id": snap_id,
+            "member": member_rel,
+            "manifest_path": f"datasets/market-data-daily/snapshots/{snap_id}.yaml",
+            "input_digest": prov["input_digest"],
+        }
+
+    common_dates = sorted(
+        d for d in voo_bars if d in spy_bars and args.start <= d <= args.end
+    )
+    if not common_dates:
+        raise SystemExit("No common trading dates in requested range.")
+    calendar = tuple(common_dates)
+    calendar_days = (calendar[-1] - calendar[0]).days
+    calendar_years = calendar_days / 365.25 if calendar_days > 0 else 0.0
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    evaluator = PortfolioEvaluator(risk_free_rate=0.0)
+
+    base_cfg = CoreRotationConfig(
+        drawdown_threshold=0.15,
+        take_profit_pct=0.05,
+        stop_loss_pct=None,
+        max_holding_days=10,
+        position_weight=0.10,
+        max_positions=4,
+        fee_bps=args.fee_bps,
+        sell_tax_bps=args.sell_tax_bps,
+        slippage_bps=args.slippage_bps,
+        min_fee=args.min_fee,
+        strategy_id="VOO_BH",
+        portfolio_id="csr_id_v01",
+    )
+    base_batch = CoreStockRotationStrategy(base_cfg).run_core_buy_and_hold(
+        calendar=calendar,
+        core_bars=voo_bars,
+        initial_capital=args.initial_capital,
+        strategy_id="VOO_BH",
+    )
+    base_metrics = {m.name: m.value for m in evaluator.evaluate(base_batch).items}
+    base_cagr = base_metrics["cagr"]
+    base_mdd = base_metrics["mdd"]
+    base_avg_voo = (
+        statistics.mean(s.diagnostics["voo_exposure"] for s in base_batch.snapshots)
+        if base_batch.snapshots
+        else 0.0
+    )
+    base_avg_cash = (
+        statistics.mean(
+            s.cash / s.total_equity if s.total_equity > 0 else 0.0
+            for s in base_batch.snapshots
+        )
+        if base_batch.snapshots
+        else 0.0
+    )
+
+    summary_rows: list[dict[str, Any]] = [
+        {
+            "run_id": "VOO_BH",
+            "group": "baseline",
+            "variant": "VOO_BH",
+            "experiment": "VOO_BH",
+            "sizing": "",
+            "position_weight": "",
+            "max_positions": "",
+            "cagr": f"{base_cagr:.8f}",
+            "delta_cagr_vs_voo_pp": "0.0000",
+            "delta_cagr_vs_b0_pp": "",
+            "mdd": f"{base_mdd:.8f}",
+            "delta_mdd_vs_voo_pp": "0.0000",
+            "annualized_volatility": f"{base_metrics['annualized_volatility']:.8f}",
+            "sharpe": f"{base_metrics['sharpe']:.6f}",
+            "actual_entries": 0,
+            "round_trip_trades": 0,
+            "annualized_entries": "0.0000",
+            "avg_holding_days": "",
+            "win_rate": "",
+            "total_transaction_cost": f"{base_metrics['total_transaction_cost']:.4f}",
+            "turnover": f"{base_metrics['turnover']:.6f}",
+            "avg_stock_exposure": "0.000000",
+            "avg_voo_exposure": f"{base_avg_voo:.6f}",
+            "avg_cash_ratio": f"{base_avg_cash:.6f}",
+            "slot_utilization": "0.000000",
+            "max_stock_exposure": "0.000000",
+            "daily_entry_notional_total": "0.0000",
+            "same_day_round_trip_count": 0,
+            "f2_zero_fill_round_trip_cost": "0.0000",
+            "exit_reasons_json": "{}",
+        }
+    ]
+
+    matrix = _build_csr_id_v01_matrix()
+    b0_cagr_by_key: dict[tuple[str, str], float] = {}
+    canonical_files: list[Path] = []
+    run_diagnostics: dict[str, dict[str, Any]] = {}
+
+    for item in matrix:
+        run_id = item["run_id"]
+        exp = item["exp"]
+        sz = item["sizing"]
+        cfg = CoreRotationConfig(
+            drawdown_threshold=exp["dd"],
+            take_profit_pct=exp["tp"],
+            stop_loss_pct=exp["sl"],
+            max_holding_days=exp["hold"],
+            position_weight=sz["weight"],
+            max_positions=sz["max_pos"],
+            fee_bps=args.fee_bps,
+            sell_tax_bps=args.sell_tax_bps,
+            slippage_bps=args.slippage_bps,
+            min_fee=args.min_fee,
+            strategy_id=run_id,
+            portfolio_id="csr_id_v01",
+            **item["kwargs"],
+        )
+        batch = CoreStockRotationStrategy(cfg).run(
+            calendar=calendar,
+            core_bars=voo_bars,
+            benchmark_bars=spy_bars,
+            stock_bars=stock_bars,
+            initial_capital=args.initial_capital,
+        )
+        metrics = {m.name: m.value for m in evaluator.evaluate(batch).items}
+        cagr = metrics["cagr"]
+        mdd = metrics["mdd"]
+        if item["variant"] == "B0":
+            b0_cagr_by_key[(exp["id"], sz["id"])] = cagr
+        b0_ref = b0_cagr_by_key.get((exp["id"], sz["id"]), cagr)
+
+        rt_trades = compute_round_trip_trades(batch, core_symbol="VOO")
+        trades_csv = out_dir / f"trades_{run_id}.csv"
+        trade_fields = [
+            "instrument",
+            "decision_date",
+            "entry_date",
+            "exit_date",
+            "holding_days",
+            "entry_price",
+            "exit_price",
+            "entry_notional",
+            "exit_notional",
+            "gross_pnl",
+            "net_pnl",
+            "gross_return",
+            "net_return",
+            "total_cost",
+            "exit_reason",
+        ]
+        _write_csv(
+            trades_csv,
+            [
+                {k: (f"{v:.6f}" if isinstance(v, float) else v) for k, v in tr.items()}
+                for tr in rt_trades
+            ],
+            trade_fields,
+        )
+        canonical_files.append(trades_csv)
+
+        entry_trades = [
+            t for t in batch.trades if t.instrument != "VOO" and t.side == "buy"
+        ]
+        actual_entries = len(entry_trades)
+        ann_entries = actual_entries / calendar_years if calendar_years > 0 else 0.0
+        win_rate = (
+            sum(1 for t in rt_trades if t["net_return"] > 0) / len(rt_trades)
+            if rt_trades
+            else 0.0
+        )
+        avg_hold = (
+            statistics.mean(t["holding_days"] for t in rt_trades) if rt_trades else 0.0
+        )
+        slot_util = (
+            statistics.mean(
+                s.diagnostics["stock_slot_count"] / cfg.max_positions
+                for s in batch.snapshots
+            )
+            if batch.snapshots
+            else 0.0
+        )
+        avg_stk_exp = (
+            statistics.mean(s.diagnostics["stock_exposure"] for s in batch.snapshots)
+            if batch.snapshots
+            else 0.0
+        )
+        max_stk_exp = (
+            max(s.diagnostics["stock_exposure"] for s in batch.snapshots)
+            if batch.snapshots
+            else 0.0
+        )
+        avg_voo_exp = (
+            statistics.mean(s.diagnostics["voo_exposure"] for s in batch.snapshots)
+            if batch.snapshots
+            else 0.0
+        )
+        avg_cash = (
+            statistics.mean(
+                s.cash / s.total_equity if s.total_equity > 0 else 0.0
+                for s in batch.snapshots
+            )
+            if batch.snapshots
+            else 0.0
+        )
+        reason_counts: dict[str, int] = defaultdict(int)
+        for t in rt_trades:
+            reason_counts[t["exit_reason"]] += 1
+
+        daily_entry_notional_total = sum(
+            s.diagnostics.get("daily_stock_entry_notional", 0.0)
+            for s in batch.snapshots
+        )
+        days_with_entry = len({t.execution_date for t in entry_trades})
+        same_day_rt_count = sum(
+            1 for t in rt_trades if t["entry_date"] == t["exit_date"]
+        )
+        f2_zero_fill_cost = sum(
+            s.diagnostics.get("f2_zero_fill_round_trip_cost", 0.0)
+            for s in batch.snapshots
+        )
+
+        summary_rows.append(
+            {
+                "run_id": run_id,
+                "group": item["group"],
+                "variant": item["variant"],
+                "experiment": exp["id"],
+                "sizing": sz["id"],
+                "position_weight": f"{sz['weight']:.2f}",
+                "max_positions": sz["max_pos"],
+                "cagr": f"{cagr:.8f}",
+                "delta_cagr_vs_voo_pp": f"{(cagr - base_cagr) * 100.0:.4f}",
+                "delta_cagr_vs_b0_pp": f"{(cagr - b0_ref) * 100.0:.4f}",
+                "mdd": f"{mdd:.8f}",
+                "delta_mdd_vs_voo_pp": f"{(mdd - base_mdd) * 100.0:.4f}",
+                "annualized_volatility": f"{metrics['annualized_volatility']:.8f}",
+                "sharpe": f"{metrics['sharpe']:.6f}",
+                "actual_entries": actual_entries,
+                "round_trip_trades": len(rt_trades),
+                "annualized_entries": f"{ann_entries:.4f}",
+                "avg_holding_days": f"{avg_hold:.4f}" if rt_trades else "",
+                "win_rate": f"{win_rate:.6f}" if rt_trades else "",
+                "total_transaction_cost": f"{metrics['total_transaction_cost']:.4f}",
+                "turnover": f"{metrics['turnover']:.6f}",
+                "avg_stock_exposure": f"{avg_stk_exp:.6f}",
+                "avg_voo_exposure": f"{avg_voo_exp:.6f}",
+                "avg_cash_ratio": f"{avg_cash:.6f}",
+                "slot_utilization": f"{slot_util:.6f}",
+                "max_stock_exposure": f"{max_stk_exp:.6f}",
+                "daily_entry_notional_total": f"{daily_entry_notional_total:.4f}",
+                "same_day_round_trip_count": same_day_rt_count,
+                "f2_zero_fill_round_trip_cost": f"{f2_zero_fill_cost:.4f}",
+                "exit_reasons_json": json.dumps(
+                    dict(sorted(reason_counts.items())), separators=(",", ":")
+                ),
+            }
+        )
+
+        run_diagnostics[run_id] = {
+            "group": item["group"],
+            "variant": item["variant"],
+            "experiment": exp["id"],
+            "sizing": sz["id"],
+            "actual_entries": actual_entries,
+            "round_trip_trades": len(rt_trades),
+            "unclosed_entries_at_end": actual_entries - len(rt_trades),
+            "annualized_entries": ann_entries,
+            "total_intraday_drawdown_events": sum(
+                s.diagnostics.get("intraday_events_total", 0) for s in batch.snapshots
+            ),
+            "filled_events": sum(
+                s.diagnostics.get("intraday_events_filled", 0) for s in batch.snapshots
+            ),
+            "already_held_events": sum(
+                s.diagnostics.get("intraday_events_already_held", 0)
+                for s in batch.snapshots
+            ),
+            "rs_history_insufficient_events": sum(
+                s.diagnostics.get("intraday_events_rs_insufficient", 0)
+                for s in batch.snapshots
+            ),
+            "touched_not_selected_events": sum(
+                s.diagnostics.get("intraday_events_touched_not_selected", 0)
+                for s in batch.snapshots
+            ),
+            "opening_gap_funding_ambiguity_events": sum(
+                s.diagnostics.get("opening_gap_funding_ambiguity", 0)
+                for s in batch.snapshots
+            ),
+            "insufficient_funds_events": sum(
+                s.diagnostics.get("intraday_events_insufficient_funds", 0)
+                for s in batch.snapshots
+            ),
+            "extra_vs_close_signal_events": sum(
+                s.diagnostics.get("extra_vs_close_signal_events", 0)
+                for s in batch.snapshots
+            ),
+            "preselected_no_touch": sum(
+                s.diagnostics.get("preselected_no_touch", 0) for s in batch.snapshots
+            ),
+            "tp_order_ambiguous_count": sum(
+                s.diagnostics.get("tp_order_ambiguous_count", 0)
+                for s in batch.snapshots
+            ),
+            "same_day_round_trip_count": same_day_rt_count,
+            "f2_zero_fill_round_trip_cost": f2_zero_fill_cost,
+            "f2_zero_fill_days": sum(
+                1
+                for s in batch.snapshots
+                if s.diagnostics.get("f2_zero_fill_round_trip_cost", 0.0) > 0.0
+            ),
+            "daily_stock_entry_notional_total": daily_entry_notional_total,
+            "days_with_stock_entry": days_with_entry,
+            "mean_daily_entry_notional_on_entry_days": (
+                daily_entry_notional_total / days_with_entry
+                if days_with_entry > 0
+                else 0.0
+            ),
+        }
+
+    summary_csv = out_dir / "summary.csv"
+    _write_csv(summary_csv, summary_rows, list(summary_rows[0].keys()))
+    canonical_files.append(summary_csv)
+
+    canonical_hashes = {
+        p.name: _sha256_file(p) for p in sorted(canonical_files, key=lambda x: x.name)
+    }
+    (out_dir / "canonical_hashes.json").write_text(
+        json.dumps(canonical_hashes, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    run_meta = {
+        "execution_id": args.execution_id,
+        "study_mode": "csr-id-v01",
+        "executed_at_utc": datetime.now(UTC).isoformat(),
+        "commit_sha": _git_head(repo_root),
+        "mode": "exploration",
+        "point_in_time": "unverified",
+        "period": {
+            "start": calendar[0].isoformat(),
+            "end": calendar[-1].isoformat(),
+            "sessions": len(calendar),
+            "calendar_days": calendar_days,
+            "calendar_years": calendar_years,
+        },
+        "parameters": {
+            "universe": "U20",
+            "matrix_count": len(matrix),
+            "initial_capital": args.initial_capital,
+            "fee_bps": args.fee_bps,
+            "sell_tax_bps": args.sell_tax_bps,
+            "slippage_bps": args.slippage_bps,
+            "min_fee": args.min_fee,
+            "core_symbol": "VOO",
+            "benchmark_symbol": "SPY",
+            "dividend_mode": "reinvest_at_close_zero_cost",
+            "apply_splits": False,
+        },
+        "snapshots": {
+            "VOO": voo_prov,
+            "SPY": spy_prov,
+            "stocks_manifest": STOCKS_SNAPSHOT,
+            "stocks_manifest_sha256": m_sha,
+            "stock_count": len(stock_provs),
+            "stock_sources": stock_sources,
+        },
+        "disclosures": {
+            **DISCLOSURES,
+            "limit_touch_fill": (
+                "Daily OHLC limit-touch fill approximation (Open<=Limit -> Open; "
+                "Open>Limit>=Low -> Limit) does not guarantee real market fills."
+            ),
+            "intraday_paths": (
+                "O->H->L->C and O->L->H->C are hypothetical paths only; they do not "
+                "represent actual intraday ordering or complete performance bounds."
+            ),
+            "funding_simulation": (
+                "F1/F2 cross-asset VOO funding models are simulation approximations "
+                "and do not establish live broker conditional-order or settlement feasibility."
+            ),
+        },
+    }
+    (out_dir / "run.json").write_text(
+        json.dumps(run_meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    (out_dir / "diagnostics.json").write_text(
+        json.dumps(
+            {
+                "execution_id": args.execution_id,
+                "study_mode": "csr-id-v01",
+                "period": {
+                    "start": calendar[0].isoformat(),
+                    "end": calendar[-1].isoformat(),
+                    "sessions": len(calendar),
+                    "calendar_days": calendar_days,
+                    "calendar_years": calendar_years,
+                },
+                "runs": run_diagnostics,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    checksums = {
+        p.name: _sha256_file(p)
+        for p in sorted(out_dir.iterdir(), key=lambda x: x.name)
+        if p.is_file() and p.name != "checksums.json"
+    }
+    (out_dir / "checksums.json").write_text(
+        json.dumps(checksums, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return out_dir
+
+
 def parse_args() -> argparse.Namespace:
     default_root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(
-        description="Core ETF + Selective Stock Rotation V0.2 study runner"
+        description="Core ETF + Selective Stock Rotation V0.2 / CSR-ID V0.1 study runner"
     )
     parser.add_argument("--repo-root", type=Path, default=default_root)
     parser.add_argument("--data-rights-confirmed", action="store_true")
+    parser.add_argument(
+        "--study-mode",
+        choices=("v02", "csr-id-v01"),
+        default="v02",
+    )
     parser.add_argument(
         "--universe",
         choices=tuple(UNIVERSE_MEMBERS.keys()),
@@ -886,7 +1481,10 @@ def main() -> None:
             *sys.argv[1:],
         ]
         raise SystemExit(subprocess.call(cmd))
-    out_dir = run_study(args)
+    if args.study_mode == "csr-id-v01":
+        out_dir = run_csr_id_v01_study(args)
+    else:
+        out_dir = run_study(args)
     print(f"Wrote study outputs to {out_dir}")
 
 
