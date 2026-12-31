@@ -623,5 +623,5 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
         check=False,
     )
     assert r_x_tamper.returncode != 0
-    err_text = (r_x_tamper.stderr + r_x_tamper.stdout).lower()
-    assert "hash" in err_text or "digest" in err_text or "mismatch" in err_text
+    err_text = r_x_tamper.stderr + r_x_tamper.stdout
+    assert "Input bytes differ from the registered SHA-256" in err_text

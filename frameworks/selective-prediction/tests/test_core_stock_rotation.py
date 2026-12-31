@@ -915,10 +915,8 @@ def when_fail_closed_invoked(bdd_fail_ctx: dict) -> None:
 @then("the runner exits nonzero without silently downgrading or modifying snapshots")
 def then_runner_exits_nonzero(bdd_fail_ctx: dict) -> None:
     assert all(p.returncode != 0 for p in bdd_fail_ctx["procs"])
-    err_text = (
-        bdd_fail_ctx["tamper_proc"].stderr + bdd_fail_ctx["tamper_proc"].stdout
-    ).lower()
-    assert "hash" in err_text or "digest" in err_text or "mismatch" in err_text
+    err_text = bdd_fail_ctx["tamper_proc"].stderr + bdd_fail_ctx["tamper_proc"].stdout
+    assert "Input bytes differ from the registered SHA-256" in err_text
     assert (bdd_fail_ctx["polluted"] / "existing.txt").read_text(
         encoding="utf-8"
     ) == "stale"
