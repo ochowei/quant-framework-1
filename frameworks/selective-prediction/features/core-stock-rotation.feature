@@ -101,3 +101,10 @@ Feature: Core ETF + Selective Stock Rotation V0.2 strategy and study execution
     Given the core stock rotation study runner with --study-mode csr-id-v01
     When invoked via CLI with overridden --start, --end, --initial-capital, or cost parameters
     Then the CLI exits nonzero without writing outputs
+
+  @SP-077
+  Scenario: Intraday PortfolioDecision contains only pre-market information while execution outcomes stay in snapshot diagnostics
+    Given a universe with pre-selected intraday candidates under conditional_f1
+    When CoreStockRotationStrategy emits PortfolioDecision and PortfolioSnapshot for session T
+    Then PortfolioDecision target_weights and reasons contain only pre-market T-1 information without intraday fill outcomes
+    And PortfolioSnapshot diagnostics records post-session execution outcomes and decision_cutoff separately
