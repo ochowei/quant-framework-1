@@ -861,4 +861,3 @@ def then_runner_exits_nonzero(bdd_fail_ctx: dict) -> None:
     assert (bdd_fail_ctx["polluted"] / "existing.txt").read_text(
         encoding="utf-8"
     ) == "stale"
-

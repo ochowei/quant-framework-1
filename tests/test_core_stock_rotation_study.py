@@ -255,8 +255,9 @@ def test_legacy_default_u20_canonical_hashes_and_diagnostics(tmp_path: Path) -> 
         ed = diag["experiments"][eid]
         assert ed["round_trip_trades"] == int(summary_by_exp[eid]["round_trip_trades"])
         assert ed["actual_entries"] >= ed["round_trip_trades"]
-        assert ed["actual_entries"] - ed["round_trip_trades"] == (
-            ed["unclosed_entries_at_end"]
+        assert (
+            ed["actual_entries"] - ed["round_trip_trades"]
+            == (ed["unclosed_entries_at_end"])
         )
         assert ed["annualized_entries"] is not None
         assert "total_candidates" in ed
@@ -271,7 +272,9 @@ def test_universe_sizes_nested_and_cross_snapshot_provenance(tmp_path: Path) -> 
     import csv
 
     mod = _load_runner_module()
-    assert hasattr(mod, "UNIVERSE_MEMBERS"), "single authoritative UNIVERSE_MEMBERS required"
+    assert hasattr(mod, "UNIVERSE_MEMBERS"), (
+        "single authoritative UNIVERSE_MEMBERS required"
+    )
     universes = mod.UNIVERSE_MEMBERS
     assert set(universes.keys()) == {"U20", "U38", "U56", "U85"}
     assert len(universes["U20"]) == 20
@@ -542,4 +545,3 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
         check=False,
     )
     assert r_miss.returncode != 0
-
