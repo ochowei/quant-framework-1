@@ -160,16 +160,22 @@ def _load_runner_module() -> object:
     return mod
 
 
-def _copy_minimal_dataset(dst_root: Path, repo_root: Path) -> Path:
+def _copy_minimal_dataset(
+    dst_root: Path, repo_root: Path, *, include_expansion: bool = False
+) -> Path:
     import shutil
 
-    src_ds = repo_root / "datasets" / "market-data-daily"
-    dst_ds = dst_root / "datasets" / "market-data-daily"
-    for snap in (
+    snaps = [
         "user-supplied-voo-20261208",
         "yahoo-finance-20261208",
         "yahoo-finance-us-equities-20261224",
-    ):
+    ]
+    if include_expansion:
+        snaps.append("yahoo-finance-u100-expansion-partial-20261231")
+
+    src_ds = repo_root / "datasets" / "market-data-daily"
+    dst_ds = dst_root / "datasets" / "market-data-daily"
+    for snap in snaps:
         (dst_ds / "snapshots").mkdir(parents=True, exist_ok=True)
         shutil.copy2(
             src_ds / "snapshots" / f"{snap}.yaml",
@@ -250,7 +256,24 @@ def test_legacy_default_u20_canonical_hashes_and_diagnostics(tmp_path: Path) -> 
     )
     assert set(diag["experiments"].keys()) == {"E01", "E02", "E03", "E04", "E05"}
     with (out_dir / "summary.csv").open(newline="", encoding="utf-8") as fh:
-        summary_by_exp = {row["experiment"]: row for row in csv.DictReader(fh)}
+        reader = csv.DictReader(fh)
+        required_summary_cols = {
+            "round_trip_trades",
+            "win_rate",
+            "avg_holding_days",
+            "avg_trade_return",
+            "total_transaction_cost",
+            "turnover",
+            "slot_utilization",
+            "avg_stock_exposure",
+            "max_stock_exposure",
+            "active_days",
+            "active_window_excess_twr",
+            "excess_ann_twr_pp",
+        }
+        assert reader.fieldnames is not None
+        assert required_summary_cols.issubset(set(reader.fieldnames))
+        summary_by_exp = {row["experiment"]: row for row in reader}
     for eid in ("E01", "E02", "E03", "E04", "E05"):
         ed = diag["experiments"][eid]
         assert ed["round_trip_trades"] == int(summary_by_exp[eid]["round_trip_trades"])
@@ -265,6 +288,26 @@ def test_legacy_default_u20_canonical_hashes_and_diagnostics(tmp_path: Path) -> 
         assert "discarded_slot_limit" in ed
         assert "slot_limited_days" in ed
         assert len(ed["per_stock"]) == 20
+        assert (
+            sum(v["actual_entries"] for v in ed["per_stock"].values())
+            == ed["actual_entries"]
+        )
+        assert (
+            sum(v["round_trip_trades"] for v in ed["per_stock"].values())
+            == ed["round_trip_trades"]
+        )
+        assert (
+            sum(v["unclosed_entries_at_end"] for v in ed["per_stock"].values())
+            == ed["unclosed_entries_at_end"]
+        )
+
+    # E01 in 2024-01-02..2024-06-28 genuinely holds 3 unclosed positions at period end
+    e01_diag = diag["experiments"]["E01"]
+    assert e01_diag["actual_entries"] == 20
+    assert e01_diag["round_trip_trades"] == 17
+    assert e01_diag["unclosed_entries_at_end"] == 3
+    for sym in ("AVGO", "MU", "QCOM"):
+        assert e01_diag["per_stock"][sym]["unclosed_entries_at_end"] == 1
 
 
 @pytest.mark.requirement("SP-076")
@@ -545,3 +588,40 @@ def test_fail_closed_rejections(tmp_path: Path) -> None:
         check=False,
     )
     assert r_miss.returncode != 0
+
+    # Cross-snapshot tampered expansion member CSV (BRK.B.csv in U38) must fail closed
+    x_tamper_root = tmp_path / "x_tamper_repo"
+    x_ds = _copy_minimal_dataset(x_tamper_root, repo_root, include_expansion=True)
+    brkb_csv = (
+        x_ds
+        / "files"
+        / "yahoo-finance-u100-expansion-partial-20261231"
+        / "stocks"
+        / "BRK.B.csv"
+    )
+    brkb_csv.write_text(brkb_csv.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    r_x_tamper = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--repo-root",
+            str(x_tamper_root),
+            "--data-rights-confirmed",
+            "--universe",
+            "U38",
+            "--experiments",
+            "E01",
+            "--start",
+            "2024-01-02",
+            "--end",
+            "2024-01-10",
+            "--output-dir",
+            str(tmp_path / "x_tamper_out"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_x_tamper.returncode != 0
+    err_text = (r_x_tamper.stderr + r_x_tamper.stdout).lower()
+    assert "hash" in err_text or "digest" in err_text or "mismatch" in err_text

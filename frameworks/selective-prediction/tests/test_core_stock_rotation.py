@@ -814,18 +814,50 @@ def then_distinct_exec_ids_reproduce_hashes(bdd_param_ctx: dict) -> None:
     target_fixture="bdd_fail_ctx",
 )
 def given_fail_closed_inputs(tmp_path: object) -> dict:
+    import shutil
     from pathlib import Path
 
-    polluted = Path(str(tmp_path)) / "polluted"
+    base = Path(str(tmp_path))
+    polluted = base / "polluted"
     polluted.mkdir()
     (polluted / "existing.txt").write_text("stale", encoding="utf-8")
-    return {"tmp_path": tmp_path, "polluted": polluted}
+
+    repo_root = Path(__file__).resolve().parents[3]
+    tamper_root = base / "tamper_repo"
+    src_ds = repo_root / "datasets" / "market-data-daily"
+    dst_ds = tamper_root / "datasets" / "market-data-daily"
+    for snap in (
+        "user-supplied-voo-20261208",
+        "yahoo-finance-20261208",
+        "yahoo-finance-us-equities-20261224",
+        "yahoo-finance-u100-expansion-partial-20261231",
+    ):
+        (dst_ds / "snapshots").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(
+            src_ds / "snapshots" / f"{snap}.yaml",
+            dst_ds / "snapshots" / f"{snap}.yaml",
+        )
+        shutil.copytree(src_ds / "files" / snap, dst_ds / "files" / snap)
+
+    brkb = (
+        dst_ds
+        / "files"
+        / "yahoo-finance-u100-expansion-partial-20261231"
+        / "stocks"
+        / "BRK.B.csv"
+    )
+    brkb.write_text(brkb.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    return {"tmp_path": tmp_path, "polluted": polluted, "tamper_root": tamper_root}
 
 
 @when(
     "the core stock rotation study runner is invoked with invalid --universe, --experiments, missing rights confirmation, tampered digest, or non-empty --output-dir"
 )
 def when_fail_closed_invoked(bdd_fail_ctx: dict) -> None:
+    import subprocess
+    import sys
+    from pathlib import Path
+
     p_univ, _ = _run_study_cli(
         bdd_fail_ctx["tmp_path"],
         ["--data-rights-confirmed", "--universe", "U99"],
@@ -852,12 +884,41 @@ def when_fail_closed_invoked(bdd_fail_ctx: dict) -> None:
         ],
         "polluted",
     )
-    bdd_fail_ctx["procs"] = [p_univ, p_exp, p_rights, p_pol]
+    repo_root = Path(__file__).resolve().parents[3]
+    script = repo_root / "scripts" / "core_stock_rotation_study.py"
+    p_tamper = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--repo-root",
+            str(bdd_fail_ctx["tamper_root"]),
+            "--data-rights-confirmed",
+            "--universe",
+            "U38",
+            "--experiments",
+            "E01",
+            "--start",
+            "2024-01-02",
+            "--end",
+            "2024-01-10",
+            "--output-dir",
+            str(Path(str(bdd_fail_ctx["tmp_path"])) / "fc_tamper"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    bdd_fail_ctx["procs"] = [p_univ, p_exp, p_rights, p_pol, p_tamper]
+    bdd_fail_ctx["tamper_proc"] = p_tamper
 
 
 @then("the runner exits nonzero without silently downgrading or modifying snapshots")
 def then_runner_exits_nonzero(bdd_fail_ctx: dict) -> None:
     assert all(p.returncode != 0 for p in bdd_fail_ctx["procs"])
+    err_text = (
+        bdd_fail_ctx["tamper_proc"].stderr + bdd_fail_ctx["tamper_proc"].stdout
+    ).lower()
+    assert "hash" in err_text or "digest" in err_text or "mismatch" in err_text
     assert (bdd_fail_ctx["polluted"] / "existing.txt").read_text(
         encoding="utf-8"
     ) == "stale"
