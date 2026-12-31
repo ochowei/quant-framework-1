@@ -1093,10 +1093,18 @@ def test_same_day_tp_conservative_vs_ohlc_vs_olhc() -> None:
     r_olhc = _run("olhc", stocks_amb)
     r_close = _run("conservative", stocks_cls)
 
-    sells_cons = [t for t in r_cons.trades if t.instrument == "AAA" and t.side == "sell"]
-    sells_ohlc = [t for t in r_ohlc.trades if t.instrument == "AAA" and t.side == "sell"]
-    sells_olhc = [t for t in r_olhc.trades if t.instrument == "AAA" and t.side == "sell"]
-    sells_cls = [t for t in r_close.trades if t.instrument == "AAA" and t.side == "sell"]
+    sells_cons = [
+        t for t in r_cons.trades if t.instrument == "AAA" and t.side == "sell"
+    ]
+    sells_ohlc = [
+        t for t in r_ohlc.trades if t.instrument == "AAA" and t.side == "sell"
+    ]
+    sells_olhc = [
+        t for t in r_olhc.trades if t.instrument == "AAA" and t.side == "sell"
+    ]
+    sells_cls = [
+        t for t in r_close.trades if t.instrument == "AAA" and t.side == "sell"
+    ]
 
     assert sells_cons[0].execution_date > days[22]
     assert r_cons.snapshots[22].diagnostics["tp_order_ambiguous_count"] == 1
@@ -1231,8 +1239,8 @@ def test_calendar_aligned_rs_and_b1_only_changes_rs_cutoff() -> None:
             drawdown_threshold=0.15, max_positions=1, rs_timing="prior_close"
         )
     ).run(calendar=tuple(days2), core_bars=voo2, benchmark_bars=spy2, stock_bars=st2)
-    b0_buy = [t for t in r_b0.trades if t.instrument != "VOO" and t.side == "buy"][0]
-    b1_buy = [t for t in r_b1.trades if t.instrument != "VOO" and t.side == "buy"][0]
+    b0_buy = next(t for t in r_b0.trades if t.instrument != "VOO" and t.side == "buy")
+    b1_buy = next(t for t in r_b1.trades if t.instrument != "VOO" and t.side == "buy")
     assert b0_buy.instrument == "BBB"
     assert b1_buy.instrument == "AAA"
     assert b0_buy.execution_date == days2[26]
@@ -1280,9 +1288,7 @@ def when_run_id_f1(bdd_id_ctx: dict) -> None:
 @then("thresholds and pre-selected candidates depend only on data through T-1")
 def then_t_minus_1_only(bdd_id_ctx: dict) -> None:
     buys = [
-        t
-        for t in bdd_id_ctx["res"].trades
-        if t.instrument != "VOO" and t.side == "buy"
+        t for t in bdd_id_ctx["res"].trades if t.instrument != "VOO" and t.side == "buy"
     ]
     assert len(buys) == 1 and buys[0].instrument == "AAA"
 
@@ -1475,9 +1481,7 @@ def then_60_configs_written(bdd_csrid_study_ctx: dict) -> None:
     import csv
 
     assert bdd_csrid_study_ctx["p1"].returncode == 0
-    rows = list(
-        csv.DictReader((bdd_csrid_study_ctx["out1"] / "summary.csv").open())
-    )
+    rows = list(csv.DictReader((bdd_csrid_study_ctx["out1"] / "summary.csv").open()))
     assert len(rows) == 61
     assert rows[0]["run_id"] == "VOO_BH"
 
@@ -1513,4 +1517,3 @@ def then_csrid_reproducible(bdd_csrid_study_ctx: dict) -> None:
     h1 = json.loads((bdd_csrid_study_ctx["out1"] / "canonical_hashes.json").read_text())
     h2 = json.loads((bdd_csrid_study_ctx["out2"] / "canonical_hashes.json").read_text())
     assert h1 == h2
-

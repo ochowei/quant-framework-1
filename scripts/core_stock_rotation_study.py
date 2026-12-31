@@ -872,7 +872,10 @@ def _build_csr_id_v01_matrix() -> list[dict[str, Any]]:
                     },
                 }
             )
-            for label, fmode in (("ID_F1", "conditional_f1"), ("ID_F2", "prefunded_f2")):
+            for label, fmode in (
+                ("ID_F1", "conditional_f1"),
+                ("ID_F2", "prefunded_f2"),
+            ):
                 specs.append(
                     {
                         "run_id": f"{label}_{exp['id']}_{sz['id']}",
@@ -920,7 +923,10 @@ def _build_csr_id_v01_matrix() -> list[dict[str, Any]]:
     # Sensitivity B (24 runs): ID-F1 and ID-F2 with ohlc / olhc paths
     for exp in exps:
         for sz in sizings:
-            for label, fmode in (("ID_F1", "conditional_f1"), ("ID_F2", "prefunded_f2")):
+            for label, fmode in (
+                ("ID_F1", "conditional_f1"),
+                ("ID_F2", "prefunded_f2"),
+            ):
                 for pmode in ("ohlc", "olhc"):
                     specs.append(
                         {

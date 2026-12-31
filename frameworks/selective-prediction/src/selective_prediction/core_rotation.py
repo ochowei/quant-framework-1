@@ -89,9 +89,7 @@ class CoreRotationConfig:
                 "Yahoo Finance OHLC is already split-adjusted; apply_splits must be False"
             )
         if self.entry_mode not in ("close_signal_next_open", "intraday_limit_touch"):
-            raise ContractValidationError(
-                f"Invalid entry_mode: {self.entry_mode!r}"
-            )
+            raise ContractValidationError(f"Invalid entry_mode: {self.entry_mode!r}")
         if self.rs_timing not in ("signal_close", "prior_close"):
             raise ContractValidationError(f"Invalid rs_timing: {self.rs_timing!r}")
         if self.funding_mode not in ("legacy_open", "conditional_f1", "prefunded_f2"):
@@ -171,9 +169,7 @@ def _is_valid_bar(bar: DailyBar | None) -> bool:
         return False
     if bar.low > min(bar.open, bar.close) + 1e-9:
         return False
-    if bar.high < bar.low - 1e-9:
-        return False
-    return True
+    return bar.high >= bar.low - 1e-9
 
 
 def _compute_calendar_aligned_return(
@@ -1282,7 +1278,12 @@ class CoreStockRotationStrategy:
             same_day_rt_count = 0
             daily_entry_notional = 0.0
 
-            if preselected and cbar_valid and cbar is not None and target_notional > 0.0:
+            if (
+                preselected
+                and cbar_valid
+                and cbar is not None
+                and target_notional > 0.0
+            ):
                 for sym, rs20, rs60 in preselected:
                     sbar = stock_bars[sym].get(day)
                     if not _is_valid_bar(sbar) or sbar is None:
@@ -1655,7 +1656,9 @@ class CoreStockRotationStrategy:
                     cash += rem
 
             # 9. Mark to market at Close
-            core_val_px = cbar.close if cbar_valid and cbar is not None else last_core_close
+            core_val_px = (
+                cbar.close if cbar_valid and cbar is not None else last_core_close
+            )
             core_val = core_qty * core_val_px if core_val_px is not None else 0.0
             for sym in tickers:
                 sbar = stock_bars[sym].get(day)
@@ -1844,4 +1847,3 @@ class CoreStockRotationStrategy:
                 "slippage_bps": cfg.slippage_bps,
             },
         )
-
