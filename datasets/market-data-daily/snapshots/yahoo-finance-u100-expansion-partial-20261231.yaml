@@ -1,0 +1,157 @@
+id: yahoo-finance-u100-expansion-partial-20261231
+source_id: yahoo-finance
+dataset_version: '1.3'
+acquired_at: '2026-12-31T04:19:14+00:00'
+coverage:
+  start: '2016-01-04'
+  end: '2026-12-07'
+hash_scope: manifest
+sha256: 09ae26d56c5c87bb97efc8148d98899582bd4b89b73e5dea6592199a4bd32799
+validation:
+  integrity: passed
+  point_in_time: unverified
+validation_evidence: 'PARTIAL U100 universe-expansion candidate snapshot (65 of 80 approved
+  expansion tickers; 15 remaining blocked/excluded pending data defect fixes, missing free
+  delisted history, or settlement semantics). Yahoo Finance via yfinance 1.9.0, requested
+  start=2016-01-01 through exclusive end=2026-12-08 (auto_adjust=False, actions=True).
+  All 65 members passed the five minimum sufficient conditions (historical identity, 2748/2748
+  NYSE sessions via pandas-market-calendars 5.7.3 with zero missing/duplicate/non-session
+  dates, OHLC bounds, nonempty finite fields, positive volumes, and exact dividend factor
+  agreement max_err=0.00000). Query aliases: BRK.B->BRK-B, CTL->LUMN, PCLN->BKNG (OCC #58460
+  25:1 split on 2026-04-06). HON includes 2026-06-29 HONA spin-off/reverse-split factor.
+  PCG includes post-Chapter-11 continuation. Under GOV-006 / DATA-008, the user explicitly
+  attested authorization for public preservation and redistribution of these 65 Yahoo Finance
+  files in ochowei/quant-framework-1 (Prompt ID QF-CSR-BC-CONT-8E4C7A21), following PR #69
+  precedent. Not included (15): DOW, DD, MON, LVLT, PX, FTR, AGN, UTX, APD, WBA, BMY, TWX,
+  APC, MDT, DHR. Existing U20/VOO/SPY snapshots are unchanged.'
+members:
+- path: stocks/AEP.csv
+  sha256: e988cb21c7ab43415f51e63b7a3b26241e7e0a2a0c41c2501bf615fbf298f853
+- path: stocks/AIG.csv
+  sha256: 47eb365839c1713798a8b88fe2331ecebd8c4142793c6d81107b6be4f59e2d2b
+- path: stocks/AMGN.csv
+  sha256: fcbb2e6c98ed0d2cf8b23552da7308da929e41fed03658bbe71c149e2d60e943
+- path: stocks/AXP.csv
+  sha256: 89681e7c84eec8e457ff422b09c89405cb623dd3b13393fa22bf9c357c6eb8f9
+- path: stocks/BA.csv
+  sha256: 43d898648e342cf9cef2a9121016fbb42cadea4c0c22f1da0069d356580a89d5
+- path: stocks/BAC.csv
+  sha256: 5066836ae05686a1375bdb98698c7dfb334e25e6166daa4ccc2a4d50de367b1f
+- path: stocks/BRK.B.csv
+  sha256: 95e3aaa9ca9e7b16dd57193b1ebde95c54cd3b14d40a211b333217cf6ae6da86
+- path: stocks/C.csv
+  sha256: 4e6054a601c60a4d93e2486d76527363983469a608bb81066994075f462cc8b2
+- path: stocks/CMCSA.csv
+  sha256: 53afd6c45b7699ee934485829dbf9c3a710c0ad9409eb0ca7727f74133f0f24b
+- path: stocks/COP.csv
+  sha256: 84c7227b36acf43e8080d6538547333265cdc9220fe4d37028ca626f9f500c1c
+- path: stocks/COST.csv
+  sha256: e8253357ffae53251122107fd737f5e67cb43fd762ccf80e8bbca39001363e05
+- path: stocks/CTL.csv
+  sha256: 87f23aa0865cce6377814d787599b0c0f3e747e0862238fd6056789a45061610
+- path: stocks/CVS.csv
+  sha256: 606d4a922475169ff80c9c7e6b18eebe0a333f5f20afed3600ee7b13197a7afc
+- path: stocks/CVX.csv
+  sha256: 9f2fee05884e3ae0b608b8f2e2d00085761f7901e3b23bc2eb656a443399ccfe
+- path: stocks/D.csv
+  sha256: 8c8402b8605c648fe5181b2bc51d7ea64b76523aca651810671a3dd95b027a79
+- path: stocks/DIS.csv
+  sha256: 3792ec236da7d5a760afc192d1ef312aee1810dd20b2ddb62ba405082afecfcf
+- path: stocks/DUK.csv
+  sha256: 2e0090915f324a37010326acbb527f1da7138ceb6ff746d638b8c0a4ddcdcbff
+- path: stocks/ECL.csv
+  sha256: 213beecbfda46ec4f18ee12fb4915848e6c0c6a5c3c324e275cbbf96d743ca4f
+- path: stocks/EOG.csv
+  sha256: 4245bd857d84159485e91a5ee58fb081b0eff108d88bc721936b1c24bf714df8
+- path: stocks/EXC.csv
+  sha256: 87b64be414d470e6e942bc79c4d96fe34d64dc492130519ec75b4d8c32b258d8
+- path: stocks/F.csv
+  sha256: eb0ab2360bb3bc5b85fedb685afb79bd1b4608caead1564c26f1a9b957a53db5
+- path: stocks/GE.csv
+  sha256: 46a2c2782debd5b83341800f1a84add110f8f5937e39835e918f765fda18c50c
+- path: stocks/GILD.csv
+  sha256: db3b07be9829cc389f17bb93cb775d1569c6d3bd36cd1491cc68a5677e8aec8f
+- path: stocks/GS.csv
+  sha256: 34eaedd8db3a480d97aa59a96c2da0d2f23935a5aee8d29cd96cbbaabe5b83f7
+- path: stocks/HAL.csv
+  sha256: c5ae2b8c1778b0bcc755c23c2d9e6b0fe49fa4489d2485a9996865c286af7bd1
+- path: stocks/HD.csv
+  sha256: 235b44bfb649a2ef927d0d1d615d1a53c7d7b228f3b3ac6e0d57797d80db8f8c
+- path: stocks/HON.csv
+  sha256: ea7be61d262a5ad270bab6fe70bf0c911249fb76fa47c34c0b8d212d36e92cf4
+- path: stocks/JNJ.csv
+  sha256: a95a0e3824c151f488703a948c0fa14413831c56e150684b669b0cf4b9001c2f
+- path: stocks/JPM.csv
+  sha256: 973cf2cf6ac2407eb6ada44b49f7e256f7d60727f2a25af4a3f1da211a83624b
+- path: stocks/KMI.csv
+  sha256: f5a471e8965f10c1cc5130cbfe9f816877cc6f56dc2c5d17e35c9d454c73c857
+- path: stocks/KO.csv
+  sha256: b746e0924b91d15c9d5fcbb99c276b8d13d73401380477b699e32a496578805f
+- path: stocks/LMT.csv
+  sha256: b4b48347a9429f2dd6d2a05068648c8e468a967f193ee93d28712b3b3f59e2ae
+- path: stocks/LOW.csv
+  sha256: 1fa92530019228f9ed7e2fbb5c155c4bbc78b73b53195c272b547c6ffb7c0f45
+- path: stocks/LYB.csv
+  sha256: 69732b10b43d97fe88ec0d2e21fce6511635e3b8811d076938b500b0fdc81859
+- path: stocks/MCD.csv
+  sha256: 245491ca817ad3bf4b8bd78a2f82d652942a17064e5b90b6ac840741baa6eb5a
+- path: stocks/MDLZ.csv
+  sha256: dd0c222411d2526ca4d5e241499fd2288480094a5f3ee54e309c7770f65b8ca2
+- path: stocks/MMM.csv
+  sha256: a2a719c340527de64ff89abde2a2a0a45ab7da9a136059aa675d77e4b1aa3c5c
+- path: stocks/MO.csv
+  sha256: 7d8a7c98d7236ab278cbac5963bc8a9d3b4d8a48391de4b56a9a2a5e1756c47e
+- path: stocks/MRK.csv
+  sha256: c7b0250ab288d320074c684115fa16f1bd2c9e9cecff47b1cbd71ea1d8f674d1
+- path: stocks/NEE.csv
+  sha256: 2e6a38b09fb0c254f13d91d3db7b10539be21841e5001cb03390742ab6d69993
+- path: stocks/NKE.csv
+  sha256: 11d18e8b1fc3690b8223e5c2155f47efeb8f8e17fd694418f9132fcd98a3918e
+- path: stocks/OXY.csv
+  sha256: 7c7cb3d9d3a3addf5727feef7f47e437143214da64114cb8c72d900a95e950c6
+- path: stocks/PCG.csv
+  sha256: ba350f9c95444705208dd87c5a4abc96de379ff1c978b2889ebec22a7117fcc3
+- path: stocks/PCLN.csv
+  sha256: 785ce4e3d024a910b284eb1e3278c644d186a9dcb06ba81436f7f165af64871f
+- path: stocks/PEP.csv
+  sha256: 61edc6b8b3114966d823cf9faf7690938ccbcbe4edb5bd1fa24df94af760f53d
+- path: stocks/PFE.csv
+  sha256: a16c447f1e937ee4c3db6c722b471052cab09f2f9fb5616dc6ddbafab2117e85
+- path: stocks/PG.csv
+  sha256: 2d5a87cbcffeb86af6fe124b0e185753e19d925a081dfd26db5373531d0dfc14
+- path: stocks/PM.csv
+  sha256: f2a7cdb198f0f629de1c257bd8dc407bb1e1675068804ac3ca863a279e3f8136
+- path: stocks/PPG.csv
+  sha256: 51480867e360ede69fb635cd910a5f7aa79e751b576955eef83650f5efc1789a
+- path: stocks/PPL.csv
+  sha256: 9140f808a71050d0504176d00c5fa2bc1f31a1fd462ae0deaa060f25c2974711
+- path: stocks/PSX.csv
+  sha256: 7903ae38375e6d5b7348b807723d2c488f1747875a5549a5ebea715b56050f20
+- path: stocks/SBUX.csv
+  sha256: 6af549b696ad0f630187e73aec4dd5f46d98ddb6d2c91fd1fc54c4a8251e43e3
+- path: stocks/SHW.csv
+  sha256: 60899f458de54a1b3463795287b1456b7260021ab77c1c95e0e44bf1df728939
+- path: stocks/SLB.csv
+  sha256: 89fcfc3d6e74c571a7c0ecfe3f94be98e82dcabbb3d20d6681e1a5bf6e2b9321
+- path: stocks/SO.csv
+  sha256: 14c740901c0d5679c82de2afd0222d0ca7e43ab0cee718b9866bb70526e8828b
+- path: stocks/SRE.csv
+  sha256: 9c7df7bf6595b64458b4218ce423c08c90b0373c181c64c810dd092a2fe4b8b2
+- path: stocks/T.csv
+  sha256: aea028311137c110fb3db8738c62eadcee0499801d69d13e338304b847173565
+- path: stocks/UNH.csv
+  sha256: 0bbf41390fe7058d28c1bab2707662b74f61e674fd07c6a9d61cce0404d2758c
+- path: stocks/UNP.csv
+  sha256: 6661c636f198cbaf9c3be2d8ba49fa27d65173b62823820f12c09f7de69c69c2
+- path: stocks/UPS.csv
+  sha256: 71c2428a8aa1b06a45bf37535dbae17c941feaf692a25b32554f083a6e9eea10
+- path: stocks/USB.csv
+  sha256: 7e54dcd96e94dc25103be52128ddb5c296ff81a5a45c0c12bdc832d6f2aec129
+- path: stocks/VZ.csv
+  sha256: 4c389694c2a212d796654d06488df50ef14e609d49d72c4d0e46a7644228c8a6
+- path: stocks/WFC.csv
+  sha256: e3cf33cd19b09fd020a12edc62ba11513462ced2c943f9277eece8830cb04c20
+- path: stocks/WMT.csv
+  sha256: a725b41dd94c37d90f0c618dd8eaa52d09e37f6bf904ae3093f320670d2a217f
+- path: stocks/XOM.csv
+  sha256: 79536ca08498fa7bf15401248e924a85f641fbd023b7c5938ef93b981082c9a3

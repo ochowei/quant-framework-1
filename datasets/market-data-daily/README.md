@@ -22,6 +22,7 @@ to `files/<snapshot-id>/`.
 | [Leveraged ETFs](snapshots/yahoo-finance-leveraged-etfs-20261211.yaml) | [`files/yahoo-finance-leveraged-etfs-20261211/etfs/`](files/yahoo-finance-leveraged-etfs-20261211/etfs/) |
 | [Taiwan ETFs (TWSE)](snapshots/twse-taiwan-etfs-20261215.yaml) | [`files/twse-taiwan-etfs-20261215/etfs/`](files/twse-taiwan-etfs-20261215/etfs/) |
 | [US stocks (Yahoo Finance)](snapshots/yahoo-finance-us-equities-20261224.yaml) | [`files/yahoo-finance-us-equities-20261224/stocks/`](files/yahoo-finance-us-equities-20261224/stocks/) |
+| [US stocks U100 expansion — PARTIAL (Yahoo Finance)](snapshots/yahoo-finance-u100-expansion-partial-20261231.yaml) | [`files/yahoo-finance-u100-expansion-partial-20261231/stocks/`](files/yahoo-finance-u100-expansion-partial-20261231/stocks/) |
 
 The earlier Git-tracked copies were migrated from the uploads after public
 redistribution was confirmed. Their 22 files match the SHA-256 values in their
@@ -88,3 +89,31 @@ Point-in-time availability and source revision behavior are unverified.
 The acquisition timestamp records retrieval only. The symbols form a
 present-day selection and carry survivorship bias, so this universe cannot
 support an unbiased historical stock-selection backtest.
+
+## Yahoo Finance U100 expansion — PARTIAL
+
+The snapshot [`yahoo-finance-u100-expansion-partial-20261231`](snapshots/yahoo-finance-u100-expansion-partial-20261231.yaml)
+contains 178,620 daily rows across **65 of the 80** approved U40/U60/U100
+expansion candidate tickers (`2,748` NYSE sessions per file from `2016-01-04`
+through `2026-12-07`, `20,716,734` bytes). It is explicitly marked **PARTIAL**:
+the remaining 15 candidates are **excluded** pending defect fixes, free
+delisted history recovery, or settlement semantics (`DOW`, `DD`, `MON`, `LVLT`,
+`PX`, `FTR`, `AGN`, `UTX`, `APD`, `WBA`, `BMY`, `TWX`, `APC`, `MDT`, `DHR`).
+Existing U20, VOO, and SPY snapshots remain unchanged.
+
+Yahoo Finance supplied the daily data via `yfinance 1.9.0`
+(`auto_adjust=False`, `actions=True`). Query aliases follow documented
+continuations: `BRK.B` → `BRK-B`, `CTL` → `LUMN`, and `PCLN` → `BKNG`
+(including the `2026-04-06` 25:1 split confirmed by OCC Info Memo #58460).
+Calendar checks via `pandas-market-calendars 5.7.3` found zero missing,
+duplicate, or non-session dates, zero NaNs, zero OHLC violations, zero
+zero-volume sessions, and exact dividend adjustment-factor agreement
+(`max_err = 0.00000`).
+
+Public preservation and redistribution of these 65 files in this repository
+is authorized by direct user attestation under `GOV-006` / `DATA-008`
+(`QF-CSR-BC-CONT-8E4C7A21`, following the PR #69 precedent). Point-in-time
+availability (`known_at` and revision behavior) remains `unverified`. Because
+15 approved expansion candidates remain excluded, neither U40, U60, nor U100
+is yet complete for unbiased expansion backtesting.
+
