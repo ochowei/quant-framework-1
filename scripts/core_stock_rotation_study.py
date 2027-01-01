@@ -1977,6 +1977,11 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Core ETF + Selective Stock Rotation V0.2 / CSR-ID V0.1 study runner"
     )
+    parser.add_argument(
+        "--list-universe",
+        choices=tuple(UNIVERSE_MEMBERS),
+        help="Print the canonical member ticker JSON list and exit without market-data access",
+    )
     parser.add_argument("--repo-root", type=Path, default=default_root)
     parser.add_argument("--data-rights-confirmed", action="store_true")
     parser.add_argument(
@@ -2005,6 +2010,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--execution-id", default=None)
     parser.add_argument("--output-dir", type=Path, default=None)
     args = parser.parse_args()
+    if args.list_universe:
+        print(
+            json.dumps([symbol for symbol, _ in UNIVERSE_MEMBERS[args.list_universe]])
+        )
+        parser.exit(0)
     if not args.data_rights_confirmed:
         parser.error("Confirm applicable data-use rights with --data-rights-confirmed")
     try:
