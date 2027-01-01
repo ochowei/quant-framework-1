@@ -1,0 +1,12 @@
+Feature: Rolling U85 paper simulation
+  @CSRPS-001 @CSRPS-002
+  Scenario: Run the fixed strategies on synthetic rolling daily bars
+    Given a complete synthetic U85 market window with drawdown events
+    When the rolling paper simulator processes that fixture
+    Then the fixed three strategies report recent fills and open positions without publishing raw bars
+
+  @CSRPS-002
+  Scenario: Manual paper simulation protects market data access
+    Given a rolling paper workflow request
+    When its dry-run and restricted execution modes are validated
+    Then dry run is safe and unauthorized or formal execution is rejected
