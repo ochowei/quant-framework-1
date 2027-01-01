@@ -16,3 +16,9 @@ Feature: Rolling U85 paper simulation
     Given a complete synthetic U85 market window with drawdown events
     When the rolling paper simulator processes that fixture
     Then the report contains independent strategy sections and reconciled final holdings
+
+  @CSRPS-004 @CSRPS-005
+  Scenario: Report net VOO-relative returns and a shared Buy and Hold baseline
+    Given a complete synthetic U85 market window with drawdown events
+    When the rolling paper simulator processes that fixture
+    Then closed trade comparisons and the shared VOO baseline reconcile to the same window

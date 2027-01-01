@@ -1556,6 +1556,167 @@ def _expected_cost_scenarios(req: ValidatedRequest) -> list[tuple[str, str]]:
     return scenarios
 
 
+def _verify_paper_comparisons(data, req, first, last):
+    """Reconcile report rows with verified ledgers without re-running the strategy."""
+    key_fields = ("strategy", "instrument", "entry_date", "exit_date")
+
+    def key(row):
+        return tuple(row[field] for field in key_fields)
+
+    def numeric(row, field):
+        value = float(row[field])
+        if not math.isfinite(value):
+            raise ValueError(f"non-finite VOO comparison field: {field}")
+        return value
+
+    def equal(a, b):
+        return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-7)
+
+    closed = {key(row): row for row in data["recent_closed_trades.csv"]}
+    trades = {key(row): row for row in data["recent_trade_relative.csv"]}
+    if (
+        len(closed) != len(data["recent_closed_trades.csv"])
+        or len(trades) != len(data["recent_trade_relative.csv"])
+        or set(closed) != set(trades)
+    ):
+        raise ValueError("relative trade comparison keys do not match closed trades")
+    buy_rate = (req.buy_fee_bps + req.slippage_bps) / 10000
+    sell_rate = (req.sell_fee_bps + req.sell_tax_bps + req.slippage_bps) / 10000
+    for trade_key, row in trades.items():
+        original = closed[trade_key]
+        a, b = (date.fromisoformat(row[k]) for k in ("entry_date", "exit_date"))
+        if (
+            not first <= a <= b <= last
+            or row["provider_symbol"] != original["provider_symbol"]
+            or row["method"] != "isolated_fully_voo_funded"
+        ):
+            raise ValueError("invalid relative trade identity or timing")
+        vals = {
+            k: numeric(row, k)
+            for k in row
+            if k
+            not in (
+                "strategy",
+                "instrument",
+                "provider_symbol",
+                "entry_date",
+                "exit_date",
+                "method",
+            )
+        }
+        entry = numeric(original, "entry_notional")
+        exit_notional = numeric(original, "exit_notional")
+        initial = vals["initial_voo_value"]
+        entry_price = vals["voo_entry_price"]
+        exit_price = vals["voo_exit_price"]
+        retention_factor = vals["voo_dividend_factor"]
+        exit_factor = vals["voo_exit_dividend_factor"]
+        repurchase = (exit_notional - vals["stock_sell_cost"]) / (1.0 + buy_rate)
+        if (
+            initial <= 0
+            or entry_price <= 0
+            or exit_price <= 0
+            or retention_factor < 1.0
+            or exit_factor < 1.0
+            or exit_factor > retention_factor + 1e-9
+            or vals["stock_dividend_cash"] < 0
+            or vals["stock_dividend_voo_shares_at_exit"] < 0
+            or (
+                vals["stock_dividend_cash"] == 0
+                and vals["stock_dividend_voo_shares_at_exit"] != 0
+            )
+        ):
+            raise ValueError("invalid relative trade funding or dividend values")
+        expected = {
+            "stock_net_return": numeric(original, "net_return"),
+            "stock_buy_cost": entry * buy_rate,
+            "stock_sell_cost": exit_notional * sell_rate,
+            "initial_voo_value": entry * (1.0 + buy_rate) / (1.0 - sell_rate),
+            "voo_sale_cost": initial * sell_rate,
+            "voo_buy_cost": repurchase * buy_rate,
+            "total_conversion_cost": (
+                numeric(original, "total_cost")
+                + vals["voo_sale_cost"]
+                + vals["voo_buy_cost"]
+            ),
+            "retained_voo_shares": initial / entry_price * retention_factor,
+            "rotated_voo_shares": (
+                repurchase / exit_price * exit_factor
+                + vals["stock_dividend_voo_shares_at_exit"]
+            ),
+            "delta_voo_shares": vals["rotated_voo_shares"]
+            - vals["retained_voo_shares"],
+            "hold_ending_value": vals["retained_voo_shares"] * exit_price,
+            "rotation_ending_value": vals["rotated_voo_shares"] * exit_price,
+            "net_rotation_return": vals["rotation_ending_value"] / initial - 1.0,
+            "voo_total_return": vals["hold_ending_value"] / initial - 1.0,
+            "net_excess_return": vals["net_rotation_return"] - vals["voo_total_return"],
+            "excess_pnl_usd": vals["delta_voo_shares"] * exit_price,
+        }
+        if any(not equal(vals[k], value) for k, value in expected.items()):
+            raise ValueError(
+                "relative trade cost, share or return reconciliation mismatch"
+            )
+
+    metrics = {row["strategy"]: row for row in data["metrics.csv"]}
+    comparisons = data["portfolio_comparison.csv"]
+    if len(comparisons) != len(metrics) or {
+        row["strategy"] for row in comparisons
+    } != set(metrics):
+        raise ValueError("incomplete portfolio VOO comparisons")
+    benchmark = None
+    for row in comparisons:
+        strat = row["strategy"]
+        metric = metrics[strat]
+        vals = {k: numeric(row, k) for k in row if k != "strategy"}
+        price = vals["voo_final_price"]
+        equity = vals["voo_final_equity"]
+        common = tuple(
+            vals[k]
+            for k in (
+                "voo_twr",
+                "voo_mdd",
+                "voo_final_equity",
+                "voo_final_price",
+                "voo_equivalent_shares",
+                "voo_total_cost",
+            )
+        )
+        if benchmark is None:
+            benchmark = common
+        if (
+            price <= 0
+            or equity <= 0
+            or not -1.0 <= vals["voo_mdd"] <= 0.0
+            or not all(equal(a, b) for a, b in zip(benchmark, common, strict=True))
+        ):
+            raise ValueError("inconsistent portfolio VOO baseline")
+        for holding in data["final_holdings.csv"]:
+            if (
+                holding["strategy"] == strat
+                and holding["instrument"] == "VOO"
+                and not equal(price, numeric(holding, "market_price"))
+            ):
+                raise ValueError("portfolio VOO final price mismatch with holdings")
+        expected = {
+            "strategy_twr": numeric(metric, "twr"),
+            "strategy_mdd": numeric(metric, "mdd"),
+            "strategy_final_equity": numeric(metric, "final_equity"),
+            "strategy_total_cost": numeric(metric, "total_transaction_cost"),
+            "voo_twr": equity / req.initial_capital - 1.0,
+            "voo_total_cost": req.initial_capital * buy_rate / (1.0 + buy_rate),
+            "excess_twr": vals["strategy_twr"] - vals["voo_twr"],
+            "mdd_difference": vals["strategy_mdd"] - vals["voo_mdd"],
+            "equity_difference": vals["strategy_final_equity"] - equity,
+            "strategy_voo_equivalent_shares": vals["strategy_final_equity"] / price,
+            "voo_equivalent_shares": equity / price,
+            "voo_equivalent_share_difference": vals["equity_difference"] / price,
+            "cost_difference": vals["strategy_total_cost"] - vals["voo_total_cost"],
+        }
+        if any(not equal(vals[k], value) for k, value in expected.items()):
+            raise ValueError("portfolio VOO comparison reconciliation mismatch")
+
+
 def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, Any]:
     fields = {
         "recent_trades.csv": {
@@ -1602,6 +1763,55 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
             "market_price",
             "actual_weight",
             "holding_sessions",
+        },
+        "recent_trade_relative.csv": {
+            "strategy",
+            "instrument",
+            "provider_symbol",
+            "entry_date",
+            "exit_date",
+            "method",
+            "stock_net_return",
+            "stock_dividend_cash",
+            "stock_dividend_voo_shares_at_exit",
+            "voo_entry_price",
+            "voo_exit_price",
+            "voo_dividend_factor",
+            "voo_exit_dividend_factor",
+            "initial_voo_value",
+            "stock_buy_cost",
+            "stock_sell_cost",
+            "voo_sale_cost",
+            "voo_buy_cost",
+            "total_conversion_cost",
+            "retained_voo_shares",
+            "rotated_voo_shares",
+            "delta_voo_shares",
+            "hold_ending_value",
+            "rotation_ending_value",
+            "net_rotation_return",
+            "voo_total_return",
+            "net_excess_return",
+            "excess_pnl_usd",
+        },
+        "portfolio_comparison.csv": {
+            "strategy",
+            "strategy_twr",
+            "voo_twr",
+            "excess_twr",
+            "strategy_mdd",
+            "voo_mdd",
+            "mdd_difference",
+            "strategy_final_equity",
+            "voo_final_equity",
+            "equity_difference",
+            "voo_final_price",
+            "strategy_voo_equivalent_shares",
+            "voo_equivalent_shares",
+            "voo_equivalent_share_difference",
+            "strategy_total_cost",
+            "voo_total_cost",
+            "cost_difference",
         },
         "final_holdings.csv": {
             "strategy",
@@ -1860,6 +2070,7 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
                     r["strategy"] == strategy for r in data[name]
                 ):
                     raise ValueError(f"{key} mismatch")
+        _verify_paper_comparisons(data, req, first, last)
     except (KeyError, TypeError, ValueError) as exc:
         raise OutputIntegrityError(f"Invalid paper simulation outputs: {exc}") from exc
     top = {
@@ -1872,7 +2083,7 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
     return {
         "study_id": req.study_id,
         "row_count": len(metrics),
-        "comparison_count": 0,
+        "comparison_count": len(data["portfolio_comparison.csv"]),
         "subruns": {
             m["strategy"]: {"recent_fill_count": int(m["recent_fill_count"])}
             for m in metrics
@@ -1888,6 +2099,15 @@ def _render_paper_summary(req, output_dir, verification, commit):
         row["strategy"]: row for row in _read_csv_rows(output_dir / "metrics.csv")
     }
     holdings = _read_csv_rows(output_dir / "final_holdings.csv")
+    comparisons = {
+        row["strategy"]: row
+        for row in _read_csv_rows(output_dir / "portfolio_comparison.csv")
+    }
+    benchmark = comparisons["S2"]
+    with (output_dir / "recent_trade_relative.csv").open(
+        newline="", encoding="utf-8"
+    ) as f:
+        relative = list(csv.DictReader(f))
     with (output_dir / "recent_trades.csv").open(newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     lines = [
@@ -1898,9 +2118,16 @@ def _render_paper_summary(req, output_dir, verification, commit):
         f"- Recent trade report: {run['report_start']} through {run['last_session']} (execution dates)",
         f"- Source: {run['provider']}; {run['member_count']} verified input members; raw market data not retained",
         *[f"- {item}" for item in run["limitations"]],
+        "",
+        "### VOO Buy & Hold baseline — same six-month window",
+        "",
+        "| TWR | MDD | Final equity (USD) | VOO-equivalent shares | Total costs (USD) |",
+        "| ---: | ---: | ---: | ---: | ---: |",
+        f"| {float(benchmark['voo_twr']):.2%} | {float(benchmark['voo_mdd']):.2%} | {float(benchmark['voo_final_equity']):,.2f} | {float(benchmark['voo_equivalent_shares']):.4f} | {float(benchmark['voo_total_cost']):,.2f} |",
     ]
     for strategy in ("S2", "S3", "S4"):
         m = metrics[strategy]
+        c = comparisons[strategy]
         lines.extend(
             [
                 "",
@@ -1909,6 +2136,12 @@ def _render_paper_summary(req, output_dir, verification, commit):
                 "| Six-month TWR | MDD | Final equity (USD) | Recent fills | Stock buys | Closed trips | Open stocks |",
                 "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
                 f"| {float(m['twr']):.2%} | {float(m['mdd']):.2%} | {float(m['final_equity']):,.2f} | {m['recent_fill_count']} | {m['recent_stock_entry_count']} | {m['recent_closed_trade_count']} | {m['open_stock_count']} |",
+                "",
+                "#### Relative to VOO Buy & Hold",
+                "",
+                "| TWR difference (pp) | MDD difference (pp) | Equity difference (USD) | Equivalent shares | Share difference | Cost difference (USD) |",
+                "| ---: | ---: | ---: | ---: | ---: | ---: |",
+                f"| {100 * float(c['excess_twr']):+.2f} | {100 * float(c['mdd_difference']):+.2f} | {float(c['equity_difference']):+,.2f} | {float(c['strategy_voo_equivalent_shares']):.4f} | {float(c['voo_equivalent_share_difference']):+.4f} | {float(c['cost_difference']):+,.2f} |",
                 "",
                 f"#### Final holdings — {run['last_session']} close (simulated)",
                 "",
@@ -1952,13 +2185,31 @@ def _render_paper_summary(req, output_dir, verification, commit):
             )
         if not strategy_rows:
             lines.extend(["", "No simulated fills in the recent reporting window."])
+        lines.extend(
+            [
+                "",
+                "#### VOO-relative closed trades (isolated, fully VOO-funded)",
+                "",
+                "| Symbol | Entry | Exit | Net stock return | Net rotation return | VOO total return | Net excess (pp) | Share difference | Stock dividends (USD) | Four-leg costs (USD) | Excess (USD) |",
+                "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        paired = [r for r in relative if r["strategy"] == strategy]
+        for row in paired:
+            lines.append(
+                f"| {row['provider_symbol']} | {row['entry_date']} | {row['exit_date']} | {float(row['stock_net_return']):.2%} | {float(row['net_rotation_return']):.2%} | {float(row['voo_total_return']):.2%} | {100 * float(row['net_excess_return']):+.2f} | {float(row['delta_voo_shares']):+.4f} | {float(row['stock_dividend_cash']):,.2f} | {float(row['total_conversion_cost']):,.2f} | {float(row['excess_pnl_usd']):+,.2f} |"
+            )
+        if not paired:
+            lines.extend(["", "No closed stock trades in the recent reporting window."])
     lines.extend(
         [
             "",
-            "Download the run artifact for complete trade/round-trip/open-position/final-holdings CSVs.",
+            "Download the run artifact for complete trade, holdings, VOO-relative and portfolio comparison CSVs.",
             "",
             f"- Trade CSV SHA-256: `{verification['output_files']['recent_trades.csv']['sha256']}`",
             f"- Holdings CSV SHA-256: `{verification['output_files']['final_holdings.csv']['sha256']}`",
+            f"- VOO-relative CSV SHA-256: `{verification['output_files']['recent_trade_relative.csv']['sha256']}`",
+            f"- Portfolio comparison CSV SHA-256: `{verification['output_files']['portfolio_comparison.csv']['sha256']}`",
             "- Historical simulation only; not a forward OOS test or live order.",
         ]
     )

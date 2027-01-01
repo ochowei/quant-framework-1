@@ -32,7 +32,16 @@ for symbol, provider in member_mapping().items():
                 price = 90.0
         if symbol == "MSFT" and i >= len(sessions) - 2:
             price = 84.0
-        records.append([price, price * 1.001, price * 0.999, price, price, 0.0, 0.0])
+        if symbol == "VOO" and i > first_recent + 1:
+            price = 108.0
+        dividend = 0.0
+        if symbol == "VOO" and i == first_recent - 1:
+            dividend = 1.0
+        elif symbol == "AAPL" and i == first_recent:
+            dividend = 0.5
+        records.append(
+            [price, price * 1.001, price * 0.999, price, price, dividend, 0.0]
+        )
     rows[provider] = pd.DataFrame(
         records,
         index=pd.DatetimeIndex(sessions),
