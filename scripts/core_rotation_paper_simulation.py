@@ -93,6 +93,19 @@ OPEN_FIELDS = (
     "actual_weight",
     "holding_sessions",
 )
+HOLDING_FIELDS = (
+    "strategy",
+    "valuation_date",
+    "instrument",
+    "provider_symbol",
+    "asset_type",
+    "quantity",
+    "market_price",
+    "market_value",
+    "actual_weight",
+    "entry_date",
+    "entry_price",
+)
 METRIC_FIELDS = (
     "strategy",
     "position_weight",
@@ -285,6 +298,7 @@ def simulate(
     output.mkdir(parents=True)
     mapping = member_mapping()
     metrics, fills, round_trips, open_positions = [], [], [], []
+    final_holdings = []
     for strategy, weight in WEIGHTS.items():
         cfg = CoreRotationConfig(
             strategy_id=strategy,
@@ -347,6 +361,47 @@ def simulate(
                     **asdict(position),
                 }
             )
+        final_snapshot = result.snapshots[-1]
+        equity = final_snapshot.total_equity
+        if not math.isfinite(equity) or equity <= 0.0:
+            raise ValueError(f"Invalid final equity: {strategy}")
+        for symbol, position in sorted(final_snapshot.positions.items()):
+            if position.quantity == 0:
+                continue
+            if position.quantity < 0 or position.market_price is None:
+                raise ValueError(
+                    f"Invalid final simulated position: {strategy} {symbol}"
+                )
+            final_holdings.append(
+                {
+                    "strategy": strategy,
+                    "valuation_date": final_snapshot.session_date,
+                    "instrument": symbol,
+                    "provider_symbol": mapping[symbol],
+                    "asset_type": "core" if symbol == "VOO" else "stock",
+                    "quantity": position.quantity,
+                    "market_price": position.market_price,
+                    "market_value": position.quantity * position.market_price,
+                    "actual_weight": position.actual_weight,
+                    "entry_date": position.entry_date,
+                    "entry_price": position.entry_price,
+                }
+            )
+        final_holdings.append(
+            {
+                "strategy": strategy,
+                "valuation_date": final_snapshot.session_date,
+                "instrument": "CASH",
+                "provider_symbol": "",
+                "asset_type": "cash",
+                "quantity": None,
+                "market_price": None,
+                "market_value": final_snapshot.cash,
+                "actual_weight": final_snapshot.cash / equity,
+                "entry_date": None,
+                "entry_price": None,
+            }
+        )
         values = {
             metric.name: metric.value
             for metric in PortfolioEvaluator().evaluate(result).items
@@ -373,6 +428,7 @@ def simulate(
     _write_csv(output / "recent_closed_trades.csv", ROUND_FIELDS, round_trips)
     _write_csv(output / "open_positions.csv", OPEN_FIELDS, open_positions)
     _write_csv(output / "metrics.csv", METRIC_FIELDS, metrics)
+    _write_csv(output / "final_holdings.csv", HOLDING_FIELDS, final_holdings)
     _write_json(
         output / "run.json",
         {
