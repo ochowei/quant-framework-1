@@ -369,7 +369,9 @@ def simulate(
             if position.quantity == 0:
                 continue
             if position.quantity < 0 or position.market_price is None:
-                raise ValueError(f"Invalid final simulated position: {strategy} {symbol}")
+                raise ValueError(
+                    f"Invalid final simulated position: {strategy} {symbol}"
+                )
             final_holdings.append(
                 {
                     "strategy": strategy,

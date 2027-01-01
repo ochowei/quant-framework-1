@@ -1798,7 +1798,9 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
                         value, quantity * price, rel_tol=1e-9, abs_tol=1e-6
                     )
                 ):
-                    raise ValueError("final holding value does not match quantity and price")
+                    raise ValueError(
+                        "final holding value does not match quantity and price"
+                    )
                 if holding["entry_date"] and not (
                     first <= date.fromisoformat(holding["entry_date"]) <= last
                 ):
@@ -1817,12 +1819,16 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
                             rel_tol=1e-9,
                             abs_tol=1e-8,
                         ):
-                            raise ValueError("final holding does not match open position")
+                            raise ValueError(
+                                "final holding does not match open position"
+                            )
                     if (
                         holding["entry_date"] != opened["entry_date"]
                         or holding["entry_price"] != opened["entry_price"]
                     ):
-                        raise ValueError("final holding entry does not match open position")
+                        raise ValueError(
+                            "final holding entry does not match open position"
+                        )
             if not math.isclose(
                 sum(float(r["market_value"]) for r in holdings),
                 equity,
@@ -1915,9 +1921,7 @@ def _render_paper_summary(req, output_dir, verification, commit):
                 continue
             symbol = holding["provider_symbol"] or holding["instrument"]
             shares = (
-                f"{float(holding['quantity']):,.4f}"
-                if holding["quantity"]
-                else "—"
+                f"{float(holding['quantity']):,.4f}" if holding["quantity"] else "—"
             )
             entry = (
                 f"{float(holding['entry_price']):,.4f}"
