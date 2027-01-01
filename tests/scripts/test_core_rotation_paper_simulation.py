@@ -41,6 +41,7 @@ def simulate_fixture(tmp_path):
             str(path),
         ],
         cwd=ROOT,
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -63,6 +64,56 @@ def assert_fixture(paper_output):
     assert any(r["instrument"] != "VOO" for r in rows)
     assert (paper_output / "open_positions.csv").is_file()
     assert not any(p.name.endswith("prices.csv") for p in paper_output.iterdir())
+    from dataclasses import replace
+
+    from tools import research_workflow as rew
+
+    raw = {
+        "study_id": "core_rotation_paper",
+        "profile": "u85",
+        "mode": "exploration",
+        "fixed_period": True,
+        "monthly_contribution": 0,
+        "buy_fee_bps": 5,
+        "sell_fee_bps": 5,
+        "slippage_bps": 5,
+        "sell_tax_bps": 0,
+        "data_rights_confirmed": True,
+        "publish_results_confirmed": True,
+    }
+    req = rew.validate_request(raw, repo_root=ROOT, execution_id=data["execution_id"])
+    req = replace(
+        req,
+        research_start=date.fromisoformat(data["request_start"]),
+        research_end=date(2026, 12, 7),
+        study_params={"as_of": data["as_of"]},
+    )
+    verified = rew.verify_study_outputs(req, paper_output)
+    assert verified["row_count"] == 3
+    summary = rew.render_study_summary(
+        req, paper_output, verified, repo_commit="fixture"
+    )
+    assert "Recent simulated fills" in summary and "MSFT" in summary
+    manifest_path = rew.write_workflow_manifest(
+        req, paper_output, verified, command=["fixture"], repo_root=ROOT, env={}
+    )
+    manifest = json.loads(manifest_path.read_text())
+    assert (
+        manifest["snapshots"] == [] and len(manifest["rolling_inputs"]["members"]) == 87
+    )
+    assert manifest["classification"] == "exploration"
+    manifest_path.unlink()
+    report = paper_output / "recent_trades.csv"
+    report.write_text(report.read_text() + "corruption\n")
+    with pytest.raises(rew.OutputIntegrityError, match="checksum mismatch"):
+        rew.verify_study_outputs(req, paper_output)
+    zero = paper_output.parent / "paper-zero"
+    zero_run = json.loads((zero / "run.json").read_text())
+    zero_req = replace(req, execution_id=zero_run["execution_id"])
+    zero_verification = rew.verify_study_outputs(zero_req, zero)
+    assert "No simulated fills" in rew.render_study_summary(
+        zero_req, zero, zero_verification
+    )
 
 
 @given("a rolling paper workflow request", target_fixture="paper_request")

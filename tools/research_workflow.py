@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import calendar as civil_calendar
 import csv
 import hashlib
 import json
@@ -19,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -126,6 +128,17 @@ def _execution_channel(env: Mapping[str, str]) -> str:
 
 
 STUDY_REGISTRY: dict[str, StudySpec] = {
+    "core_rotation_paper": StudySpec(
+        study_id="core_rotation_paper",
+        title="Core Rotation — U85 Rolling Paper Simulation",
+        script_module="scripts.core_rotation_paper_simulation",
+        asset="core_rotation_paper",
+        artifact_prefix="core-rotation-paper",
+        allowed_profiles=("u85",),
+        dividend_choices=("cash",),
+        allowed_param_keys=frozenset(),
+        uses_voo=True,
+    ),
     "three_state_regime": StudySpec(
         study_id="three_state_regime",
         title="Three-State Regime Study",
@@ -940,7 +953,41 @@ def validate_request(
     fixed_period = _parse_bool(
         common_val("fixed_period"), default=False, field="fixed_period"
     )
-    if study_id in ("confidence_pilot", "shmm_study", "vard_study", "two_stage_study"):
+    if study_id == "core_rotation_paper":
+        if mode not in ("dry_run", "exploration") or not fixed_period:
+            raise WorkflowValidationError(
+                "Rolling paper simulation requires fixed_period and dry_run or exploration"
+            )
+        if any(
+            _clean_str(common_val(key))
+            for key in (
+                "research_start",
+                "research_end",
+                "oos_start",
+                "end",
+                "calendar_path",
+                "calendar_sha256",
+            )
+        ):
+            raise WorkflowValidationError(
+                "Rolling paper simulation fixes the date window and calendar at execution"
+            )
+        as_of = datetime.now(UTC)
+        anchor = as_of.astimezone(ZoneInfo("America/New_York")).date()
+        year, month_zero = divmod(anchor.year * 12 + anchor.month - 1 - 6, 12)
+        month = month_zero + 1
+        research_start = date(
+            year, month, min(anchor.day, civil_calendar.monthrange(year, month)[1])
+        )
+        research_end = anchor
+        end = anchor
+        oos_start = None
+    elif study_id in (
+        "confidence_pilot",
+        "shmm_study",
+        "vard_study",
+        "two_stage_study",
+    ):
         research_start = _parse_optional_date(
             common_val("research_start"), "research_start"
         ) or date(2015, 1, 1)
@@ -1070,7 +1117,21 @@ def validate_request(
     if not ARTIFACT_PREFIX_RE.fullmatch(artifact_prefix):
         raise WorkflowValidationError(f"Invalid artifact_prefix {artifact_prefix!r}")
 
-    if spec.study_id == "confidence_pilot":
+    if spec.study_id == "core_rotation_paper":
+        if (
+            initial_capital,
+            monthly_contribution,
+            buy_fee_bps,
+            sell_fee_bps,
+            sell_tax_bps,
+            slippage_bps,
+            min_fee,
+        ) != (100000.0, 0.0, 5.0, 5.0, 0.0, 5.0, 0.0):
+            raise WorkflowValidationError(
+                "Rolling paper simulation requires the fixed capital, cash flow and cost model"
+            )
+        validated_study_params = {"as_of": as_of.isoformat()}
+    elif spec.study_id == "confidence_pilot":
 
         def _get_cp_param(key: str) -> Any:
             if key in raw and raw[key] not in (None, ""):
@@ -1153,6 +1214,30 @@ def build_script_command(
     """Build exact subprocess argv delegating execution to the target research Script."""
     root_resolved = repo_root.resolve()
     output_dir = root_resolved / "outputs" / "local" / req.spec.asset / req.execution_id
+    if req.study_id == "core_rotation_paper":
+        cmd = [
+            "uv",
+            "run",
+            "--locked",
+            "--project",
+            "frameworks/selective-prediction",
+            "--extra",
+            "paper-simulation",
+            "python",
+            "-m",
+            req.spec.script_module,
+            "--as-of",
+            req.study_params["as_of"],
+            "--execution-id",
+            req.execution_id,
+            "--output",
+            str(output_dir),
+        ]
+        if req.mode == "dry_run":
+            cmd.append("--dry-run")
+        else:
+            cmd.extend(["--data-rights-confirmed", "--publish-results-confirmed"])
+        return cmd, output_dir
     if req.study_id == "two_stage_study":
         sp = req.study_params
         cmd = [
@@ -1471,12 +1556,258 @@ def _expected_cost_scenarios(req: ValidatedRequest) -> list[tuple[str, str]]:
     return scenarios
 
 
+def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, Any]:
+    fields = {
+        "recent_trades.csv": {
+            "strategy",
+            "instrument",
+            "provider_symbol",
+            "decision_date",
+            "execution_date",
+            "side",
+            "quantity_delta",
+            "execution_price",
+            "notional",
+            "fee_amount",
+            "slippage_amount",
+            "tax_amount",
+            "reason",
+        },
+        "recent_closed_trades.csv": {
+            "strategy",
+            "instrument",
+            "provider_symbol",
+            "decision_date",
+            "entry_date",
+            "exit_date",
+            "holding_days",
+            "entry_price",
+            "exit_price",
+            "entry_notional",
+            "exit_notional",
+            "gross_pnl",
+            "net_pnl",
+            "gross_return",
+            "net_return",
+            "total_cost",
+            "exit_reason",
+        },
+        "open_positions.csv": {
+            "strategy",
+            "instrument",
+            "provider_symbol",
+            "entry_date",
+            "quantity",
+            "entry_price",
+            "market_price",
+            "actual_weight",
+            "holding_sessions",
+        },
+        "metrics.csv": {
+            "strategy",
+            "position_weight",
+            "final_equity",
+            "twr",
+            "cagr",
+            "mdd",
+            "total_transaction_cost",
+            "trade_count",
+            "recent_fill_count",
+            "recent_stock_entry_count",
+            "recent_closed_trade_count",
+            "open_stock_count",
+        },
+    }
+    files = set(fields) | {"run.json", "checksums.json"}
+    if {p.name for p in output_dir.iterdir()} != files or any(
+        not (output_dir / f).is_file() for f in files
+    ):
+        raise OutputIntegrityError("Unexpected or missing paper simulation outputs")
+    checks = _read_json(output_dir / "checksums.json")
+    if not isinstance(checks, dict) or set(checks) != files - {"checksums.json"}:
+        raise OutputIntegrityError("Paper simulation checksum coverage mismatch")
+    for f, digest in checks.items():
+        if not isinstance(digest, str) or _sha256_file(output_dir / f) != digest:
+            raise OutputIntegrityError(f"Paper simulation checksum mismatch: {f}")
+    run = _read_json(output_dir / "run.json")
+    weights = {"S2": 0.20, "S3": 0.15, "S4": 0.25}
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "scripts.core_stock_rotation_study",
+            "--list-universe",
+            "U85",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    members = {"VOO", "SPY"} | set(json.loads(proc.stdout))
+    mapping = {
+        sym: {"BRK.B": "BRK-B", "CTL": "LUMN", "PCLN": "BKNG"}.get(sym, sym)
+        for sym in members
+    }
+    try:
+        if (
+            run["execution_id"] != req.execution_id
+            or run["as_of"] != req.study_params["as_of"]
+            or run["classification"] != "rolling_historical_paper_simulation"
+            or run["strategies"] != weights
+            or set(run["members"]) != members
+            or run["member_count"] != 87
+            or run["request_start"] != req.research_start.isoformat()
+        ):
+            raise ValueError("run identity, dates, strategy or members mismatch")
+        first, last, report = (
+            date.fromisoformat(run[key])
+            for key in ("first_session", "last_session", "report_start")
+        )
+        if (
+            not (req.research_start <= first <= report <= last <= req.research_end)
+            or run["session_count"] < 61
+        ):
+            raise ValueError("invalid window")
+        if any(
+            row["rows"] != run["session_count"]
+            or row["provider_symbol"] != mapping[sym]
+            or not SHA256_RE.fullmatch(row["sha256"])
+            for sym, row in run["members"].items()
+        ):
+            raise ValueError("invalid member integrity")
+        if not SHA256_RE.fullmatch(run["calendar"]["sessions_sha256"]):
+            raise ValueError("invalid calendar hash")
+        data = {}
+        for name, expected_fields in fields.items():
+            with (output_dir / name).open(newline="", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                if set(reader.fieldnames or ()) != expected_fields:
+                    raise ValueError(f"invalid CSV schema: {name}")
+                data[name] = list(reader)
+        metrics = data["metrics.csv"]
+        if len(metrics) != 3 or {m["strategy"] for m in metrics} != set(weights):
+            raise ValueError("incomplete strategy metrics")
+        for name, date_field in (
+            ("recent_trades.csv", "execution_date"),
+            ("recent_closed_trades.csv", "exit_date"),
+            ("open_positions.csv", "entry_date"),
+        ):
+            for row in data[name]:
+                d = date.fromisoformat(row[date_field])
+                if (
+                    row["strategy"] not in weights
+                    or row["instrument"] not in mapping
+                    or row["instrument"] == "SPY"
+                    or row["provider_symbol"] != mapping[row["instrument"]]
+                    or not (first <= d <= last)
+                    or (name != "open_positions.csv" and d < report)
+                    or (
+                        name == "recent_trades.csv"
+                        and (
+                            row["side"] not in ("buy", "sell")
+                            or date.fromisoformat(row["decision_date"]) > d
+                        )
+                    )
+                ):
+                    raise ValueError(f"invalid reported row in {name}")
+        for metric in metrics:
+            strategy = metric["strategy"]
+            fills = [r for r in data["recent_trades.csv"] if r["strategy"] == strategy]
+            if float(metric["position_weight"]) != weights[strategy] or int(
+                metric["recent_fill_count"]
+            ) != len(fills):
+                raise ValueError("strategy weight or recent fill count mismatch")
+            if int(metric["recent_stock_entry_count"]) != sum(
+                r["instrument"] != "VOO" and r["side"] == "buy" for r in fills
+            ):
+                raise ValueError("recent stock entries mismatch")
+            for key, name in (
+                ("recent_closed_trade_count", "recent_closed_trades.csv"),
+                ("open_stock_count", "open_positions.csv"),
+            ):
+                if int(metric[key]) != sum(
+                    r["strategy"] == strategy for r in data[name]
+                ):
+                    raise ValueError(f"{key} mismatch")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise OutputIntegrityError(f"Invalid paper simulation outputs: {exc}") from exc
+    top = {
+        name: {
+            "sha256": _sha256_file(output_dir / name),
+            "size_bytes": (output_dir / name).stat().st_size,
+        }
+        for name in sorted(files)
+    }
+    return {
+        "study_id": req.study_id,
+        "row_count": len(metrics),
+        "comparison_count": 0,
+        "subruns": {
+            m["strategy"]: {"recent_fill_count": int(m["recent_fill_count"])}
+            for m in metrics
+        },
+        "total_output_files": len(top),
+        "output_files": top,
+    }
+
+
+def _render_paper_summary(req, output_dir, verification, commit):
+    run = _read_json(output_dir / "run.json")
+    metrics = _read_csv_rows(output_dir / "metrics.csv")
+    lines = [
+        "## U85 rolling paper simulation — S2 / S3 / S4",
+        "",
+        f"- Execution: `{req.execution_id}`; commit: `{commit or 'unknown'}`",
+        f"- Six-month replay: {run['first_session']} through {run['last_session']} ({run['session_count']} sessions)",
+        f"- Recent trade report: {run['report_start']} through {run['last_session']} (execution dates)",
+        f"- Source: {run['provider']}; {run['member_count']} verified input members; raw market data not retained",
+        *[f"- {item}" for item in run["limitations"]],
+        "",
+        "| Strategy | Weight | Six-month TWR | MDD | Final equity | Recent fills | Stock buys | Closed trips | Open stocks |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for m in metrics:
+        lines.append(
+            f"| {m['strategy']} | {float(m['position_weight']):.0%} | {float(m['twr']):.2%} | {float(m['mdd']):.2%} | {float(m['final_equity']):,.2f} | {m['recent_fill_count']} | {m['recent_stock_entry_count']} | {m['recent_closed_trade_count']} | {m['open_stock_count']} |"
+        )
+    lines.extend(
+        [
+            "",
+            "### Recent simulated fills (including VOO transfers)",
+            "",
+            "| Date | Strategy | Symbol | Side | Quantity | Simulated price | Reason |",
+            "| --- | --- | --- | --- | ---: | ---: | --- |",
+        ]
+    )
+    with (output_dir / "recent_trades.csv").open(newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    for row in rows:
+        lines.append(
+            f"| {row['execution_date']} | {row['strategy']} | {row['provider_symbol']} | {row['side']} | {float(row['quantity_delta']):.4f} | {float(row['execution_price']):.4f} | {row['reason']} |"
+        )
+    if not rows:
+        lines.extend(["", "No simulated fills in the recent reporting window."])
+    lines.extend(
+        [
+            "",
+            "Download the run artifact for complete trade/round-trip/open-position CSVs.",
+            "",
+            f"- Trade CSV SHA-256: `{verification['output_files']['recent_trades.csv']['sha256']}`",
+            "- Historical simulation only; not a forward OOS test or live order.",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 def verify_study_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, Any]:
     """Verify completeness, row consistency, and internal SHA-256 integrity of outputs."""
     if not output_dir.is_dir():
         raise OutputIntegrityError(f"Study output directory missing: {output_dir}")
 
     subruns: dict[str, Any] = {}
+    if req.study_id == "core_rotation_paper":
+        return _verify_paper_outputs(req, output_dir)
     if req.study_id == "two_stage_study":
         required_files = (
             "predictions.csv",
@@ -1911,6 +2242,8 @@ def _collect_snapshot_provenance(
     req: ValidatedRequest, repo_root: Path
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
+    if req.study_id == "core_rotation_paper":
+        return records
     if req.study_id == "confidence_pilot":
         manifest_path = (
             repo_root
@@ -2234,6 +2567,17 @@ def write_workflow_manifest(
         "output_files": verification["output_files"],
         "limitations": limitations,
     }
+    if req.study_id == "core_rotation_paper":
+        run = _read_json(output_dir / "run.json")
+        manifest_payload["rolling_inputs"] = {
+            "manifest": "run.json",
+            "manifest_sha256": _sha256_file(output_dir / "run.json"),
+            "provider": run["provider"],
+            "provider_version": run["provider_version"],
+            "members": run["members"],
+            "calendar": run["calendar"],
+        }
+        manifest_payload["limitations"] = list(run["limitations"])
     manifest_path = output_dir / "workflow_manifest.json"
     with manifest_path.open("x", encoding="utf-8") as handle:
         json.dump(manifest_payload, handle, indent=2, allow_nan=False)
@@ -2886,7 +3230,9 @@ def render_study_summary(
 ) -> str:
     """Render Markdown execution summary strictly from verified study outputs."""
     commit = repo_commit or (manifest.get("repository_commit") if manifest else None)
-    if req.study_id == "three_state_regime":
+    if req.study_id == "core_rotation_paper":
+        summary = _render_paper_summary(req, output_dir, verification, commit)
+    elif req.study_id == "three_state_regime":
         summary = _render_three_state_summary(req, output_dir, verification, commit)
     elif req.study_id == "static_rebalancing":
         summary = _render_static_summary(req, output_dir, verification, commit)

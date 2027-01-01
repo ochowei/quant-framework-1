@@ -1,0 +1,43 @@
+name: Core Rotation — U85 Rolling Paper Simulation
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Dry run (no data) or exploratory six-month historical paper simulation"
+        type: choice
+        options:
+          - dry_run
+          - exploration
+        default: dry_run
+      data_rights_confirmed:
+        description: "I verified my rights to retrieve and use fresh Yahoo Finance data"
+        type: boolean
+        default: false
+      publish_results_confirmed:
+        description: "I verified rights to publish derived reports and logs on this public repository"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    uses: ./.github/workflows/reusable-research-study.yml
+    with:
+      study_id: core_rotation_paper
+      profile: u85
+      mode: ${{ inputs.mode }}
+      data_rights_confirmed: ${{ inputs.data_rights_confirmed }}
+      publish_results_confirmed: ${{ inputs.publish_results_confirmed }}
+      fixed_period: true
+      initial_capital: "100000"
+      monthly_contribution: "0"
+      buy_fee_bps: "5"
+      sell_fee_bps: "5"
+      sell_tax_bps: "0"
+      slippage_bps: "5"
+      dividend_mode: cash
+      retention_days: 30
+      artifact_prefix: core-rotation-paper

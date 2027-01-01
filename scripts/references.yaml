@@ -140,3 +140,12 @@ core_stock_rotation_study.py:
     locator: https://finance.yahoo.com/quote/VOO/history/
     type: documentation
     relation: data-source-documentation
+core_rotation_paper_simulation.py:
+  - title: yfinance download API
+    locator: https://ranaroussi.github.io/yfinance/reference/api/yfinance.download.html
+    type: documentation
+    relation: data-source-documentation
+  - title: yfinance data rights notice
+    locator: https://github.com/ranaroussi/yfinance
+    type: documentation
+    relation: data-source-documentation
