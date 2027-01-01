@@ -262,7 +262,9 @@ def assert_final_holdings(paper_output):
         assert cash["quantity"] == cash["market_price"] == ""
         assert "Recent simulated fills" in section and "Final holdings" in section
         assert "| VOO |" in section and "| MSFT |" in section and "| CASH |" in section
-        assert all(f"| {other} |" not in section for other in {"S2", "S3", "S4"} - {strategy})
+        assert all(
+            f"| {other} |" not in section for other in {"S2", "S3", "S4"} - {strategy}
+        )
 
     zero = paper_output.parent / "paper-zero"
     zero_req = replace(req, execution_id="zero-fixture")
@@ -282,7 +284,9 @@ def assert_final_holdings(paper_output):
         writer.writerows(holdings)
     checks_path = paper_output / "checksums.json"
     checks = json.loads(checks_path.read_text())
-    checks["final_holdings.csv"] = hashlib.sha256(holdings_path.read_bytes()).hexdigest()
+    checks["final_holdings.csv"] = hashlib.sha256(
+        holdings_path.read_bytes()
+    ).hexdigest()
     checks_path.write_text(json.dumps(checks))
     with pytest.raises(rew.OutputIntegrityError, match="holding"):
         rew.verify_study_outputs(req, paper_output)

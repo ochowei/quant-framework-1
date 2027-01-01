@@ -1603,6 +1603,19 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
             "actual_weight",
             "holding_sessions",
         },
+        "final_holdings.csv": {
+            "strategy",
+            "valuation_date",
+            "instrument",
+            "provider_symbol",
+            "asset_type",
+            "quantity",
+            "market_price",
+            "market_value",
+            "actual_weight",
+            "entry_date",
+            "entry_price",
+        },
         "metrics.csv": {
             "strategy",
             "position_weight",
@@ -1711,6 +1724,117 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
                     )
                 ):
                     raise ValueError(f"invalid reported row in {name}")
+        holding_rows = data["final_holdings.csv"]
+        holding_keys = {(r["strategy"], r["instrument"]) for r in holding_rows}
+        if len(holding_keys) != len(holding_rows) or {
+            r["strategy"] for r in holding_rows
+        } != set(weights):
+            raise ValueError("duplicate or missing final holdings")
+        for metric in metrics:
+            strategy = metric["strategy"]
+            holdings = [r for r in holding_rows if r["strategy"] == strategy]
+            equity = float(metric["final_equity"])
+            if not math.isfinite(equity) or equity <= 0.0:
+                raise ValueError("invalid final holdings equity")
+            cash_rows = [r for r in holdings if r["instrument"] == "CASH"]
+            if len(cash_rows) != 1:
+                raise ValueError("exactly one cash holding is required")
+            open_stocks = {
+                r["instrument"]: r
+                for r in data["open_positions.csv"]
+                if r["strategy"] == strategy
+            }
+            if {
+                r["instrument"]
+                for r in holdings
+                if r["instrument"] not in ("VOO", "CASH")
+            } != set(open_stocks):
+                raise ValueError("final stock holdings do not match open positions")
+            for holding in holdings:
+                symbol = holding["instrument"]
+                value = float(holding["market_value"])
+                weight = float(holding["actual_weight"])
+                if (
+                    date.fromisoformat(holding["valuation_date"]) != last
+                    or not math.isfinite(value)
+                    or not math.isfinite(weight)
+                    or not math.isclose(
+                        weight, value / equity, rel_tol=1e-9, abs_tol=1e-8
+                    )
+                ):
+                    raise ValueError("invalid final holding valuation or weight")
+                if symbol == "CASH":
+                    if (
+                        holding["asset_type"] != "cash"
+                        or value < -1e-6
+                        or any(
+                            holding[k]
+                            for k in (
+                                "provider_symbol",
+                                "quantity",
+                                "market_price",
+                                "entry_date",
+                                "entry_price",
+                            )
+                        )
+                    ):
+                        raise ValueError("invalid cash holding")
+                    continue
+                if (
+                    symbol not in mapping
+                    or symbol == "SPY"
+                    or holding["provider_symbol"] != mapping[symbol]
+                    or holding["asset_type"] != ("core" if symbol == "VOO" else "stock")
+                ):
+                    raise ValueError("invalid final holding instrument")
+                quantity = float(holding["quantity"])
+                price = float(holding["market_price"])
+                if (
+                    not math.isfinite(quantity)
+                    or not math.isfinite(price)
+                    or quantity <= 0
+                    or price <= 0
+                    or not math.isclose(
+                        value, quantity * price, rel_tol=1e-9, abs_tol=1e-6
+                    )
+                ):
+                    raise ValueError("final holding value does not match quantity and price")
+                if holding["entry_date"] and not (
+                    first <= date.fromisoformat(holding["entry_date"]) <= last
+                ):
+                    raise ValueError("invalid final holding entry date")
+                if holding["entry_price"] and (
+                    not math.isfinite(float(holding["entry_price"]))
+                    or float(holding["entry_price"]) <= 0
+                ):
+                    raise ValueError("invalid final holding entry price")
+                if symbol in open_stocks:
+                    opened = open_stocks[symbol]
+                    for field in ("quantity", "market_price", "actual_weight"):
+                        if not math.isclose(
+                            float(holding[field]),
+                            float(opened[field]),
+                            rel_tol=1e-9,
+                            abs_tol=1e-8,
+                        ):
+                            raise ValueError("final holding does not match open position")
+                    if (
+                        holding["entry_date"] != opened["entry_date"]
+                        or holding["entry_price"] != opened["entry_price"]
+                    ):
+                        raise ValueError("final holding entry does not match open position")
+            if not math.isclose(
+                sum(float(r["market_value"]) for r in holdings),
+                equity,
+                rel_tol=1e-9,
+                abs_tol=1e-6,
+            ) or not math.isclose(
+                sum(float(r["actual_weight"]) for r in holdings),
+                1.0,
+                rel_tol=1e-9,
+                abs_tol=1e-8,
+            ):
+                raise ValueError("final holdings do not reconcile to final equity")
         for metric in metrics:
             strategy = metric["strategy"]
             fills = [r for r in data["recent_trades.csv"] if r["strategy"] == strategy]
@@ -1754,7 +1878,12 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
 
 def _render_paper_summary(req, output_dir, verification, commit):
     run = _read_json(output_dir / "run.json")
-    metrics = _read_csv_rows(output_dir / "metrics.csv")
+    metrics = {
+        row["strategy"]: row for row in _read_csv_rows(output_dir / "metrics.csv")
+    }
+    holdings = _read_csv_rows(output_dir / "final_holdings.csv")
+    with (output_dir / "recent_trades.csv").open(newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
     lines = [
         "## U85 rolling paper simulation — S2 / S3 / S4",
         "",
@@ -1763,37 +1892,69 @@ def _render_paper_summary(req, output_dir, verification, commit):
         f"- Recent trade report: {run['report_start']} through {run['last_session']} (execution dates)",
         f"- Source: {run['provider']}; {run['member_count']} verified input members; raw market data not retained",
         *[f"- {item}" for item in run["limitations"]],
-        "",
-        "| Strategy | Weight | Six-month TWR | MDD | Final equity | Recent fills | Stock buys | Closed trips | Open stocks |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for m in metrics:
-        lines.append(
-            f"| {m['strategy']} | {float(m['position_weight']):.0%} | {float(m['twr']):.2%} | {float(m['mdd']):.2%} | {float(m['final_equity']):,.2f} | {m['recent_fill_count']} | {m['recent_stock_entry_count']} | {m['recent_closed_trade_count']} | {m['open_stock_count']} |"
+    for strategy in ("S2", "S3", "S4"):
+        m = metrics[strategy]
+        lines.extend(
+            [
+                "",
+                f"### {strategy} — {float(m['position_weight']):.0%} × 3",
+                "",
+                "| Six-month TWR | MDD | Final equity (USD) | Recent fills | Stock buys | Closed trips | Open stocks |",
+                "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+                f"| {float(m['twr']):.2%} | {float(m['mdd']):.2%} | {float(m['final_equity']):,.2f} | {m['recent_fill_count']} | {m['recent_stock_entry_count']} | {m['recent_closed_trade_count']} | {m['open_stock_count']} |",
+                "",
+                f"#### Final holdings — {run['last_session']} close (simulated)",
+                "",
+                "| Symbol | Asset | Shares | Entry date | Entry price (USD) | Last price (USD) | Value (USD) | Weight |",
+                "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |",
+            ]
         )
+        for holding in holdings:
+            if holding["strategy"] != strategy:
+                continue
+            symbol = holding["provider_symbol"] or holding["instrument"]
+            shares = (
+                f"{float(holding['quantity']):,.4f}"
+                if holding["quantity"]
+                else "—"
+            )
+            entry = (
+                f"{float(holding['entry_price']):,.4f}"
+                if holding["entry_price"]
+                else "—"
+            )
+            price = (
+                f"{float(holding['market_price']):,.4f}"
+                if holding["market_price"]
+                else "—"
+            )
+            lines.append(
+                f"| {symbol} | {holding['asset_type']} | {shares} | {holding['entry_date'] or '—'} | {entry} | {price} | {float(holding['market_value']):,.2f} | {float(holding['actual_weight']):.2%} |"
+            )
+        lines.extend(
+            [
+                "",
+                "#### Recent simulated fills (including VOO transfers)",
+                "",
+                "| Date | Symbol | Side | Quantity | Simulated price (USD) | Reason |",
+                "| --- | --- | --- | ---: | ---: | --- |",
+            ]
+        )
+        strategy_rows = [r for r in rows if r["strategy"] == strategy]
+        for row in strategy_rows:
+            lines.append(
+                f"| {row['execution_date']} | {row['provider_symbol']} | {row['side']} | {float(row['quantity_delta']):.4f} | {float(row['execution_price']):.4f} | {row['reason']} |"
+            )
+        if not strategy_rows:
+            lines.extend(["", "No simulated fills in the recent reporting window."])
     lines.extend(
         [
             "",
-            "### Recent simulated fills (including VOO transfers)",
-            "",
-            "| Date | Strategy | Symbol | Side | Quantity | Simulated price | Reason |",
-            "| --- | --- | --- | --- | ---: | ---: | --- |",
-        ]
-    )
-    with (output_dir / "recent_trades.csv").open(newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
-    for row in rows:
-        lines.append(
-            f"| {row['execution_date']} | {row['strategy']} | {row['provider_symbol']} | {row['side']} | {float(row['quantity_delta']):.4f} | {float(row['execution_price']):.4f} | {row['reason']} |"
-        )
-    if not rows:
-        lines.extend(["", "No simulated fills in the recent reporting window."])
-    lines.extend(
-        [
-            "",
-            "Download the run artifact for complete trade/round-trip/open-position CSVs.",
+            "Download the run artifact for complete trade/round-trip/open-position/final-holdings CSVs.",
             "",
             f"- Trade CSV SHA-256: `{verification['output_files']['recent_trades.csv']['sha256']}`",
+            f"- Holdings CSV SHA-256: `{verification['output_files']['final_holdings.csv']['sha256']}`",
             "- Historical simulation only; not a forward OOS test or live order.",
         ]
     )
