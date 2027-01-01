@@ -290,3 +290,106 @@ def assert_final_holdings(paper_output):
     checks_path.write_text(json.dumps(checks))
     with pytest.raises(rew.OutputIntegrityError, match="holding"):
         rew.verify_study_outputs(req, paper_output)
+
+
+@then(
+    "closed trade comparisons and the shared VOO baseline reconcile to the same window"
+)
+def assert_voo_comparisons(paper_output):
+    import hashlib
+    from dataclasses import replace
+
+    from tools import research_workflow as rew
+
+    data = json.loads((paper_output / "run.json").read_text())
+    raw = {
+        "study_id": "core_rotation_paper",
+        "profile": "u85",
+        "mode": "exploration",
+        "fixed_period": True,
+        "monthly_contribution": 0,
+        "buy_fee_bps": 5,
+        "sell_fee_bps": 5,
+        "slippage_bps": 5,
+        "sell_tax_bps": 0,
+        "data_rights_confirmed": True,
+        "publish_results_confirmed": True,
+    }
+    req = replace(
+        rew.validate_request(raw, repo_root=ROOT, execution_id=data["execution_id"]),
+        research_start=date.fromisoformat(data["request_start"]),
+        research_end=date(2026, 12, 7),
+        study_params={"as_of": data["as_of"]},
+    )
+    exact = paper_output / "recent_trade_relative.csv"
+    portfolio = paper_output / "portfolio_comparison.csv"
+    assert exact.is_file() and portfolio.is_file(), "VOO comparisons missing"
+    relative = list(csv.DictReader(exact.open()))
+    comparisons = list(csv.DictReader(portfolio.open()))
+    closed = list(csv.DictReader((paper_output / "recent_closed_trades.csv").open()))
+    assert len(relative) == len(closed) == 3
+    assert len(comparisons) == 3
+    baseline_equity = 100000 / 1.001 / 100 * 1.01 * 108
+    for row in comparisons:
+        assert float(row["voo_final_equity"]) == pytest.approx(baseline_equity)
+        assert float(row["voo_twr"]) == pytest.approx(baseline_equity / 100000 - 1)
+        assert float(row["equity_difference"]) == pytest.approx(
+            float(row["strategy_final_equity"]) - baseline_equity
+        )
+        assert float(row["voo_equivalent_share_difference"]) == pytest.approx(
+            float(row["equity_difference"]) / 108
+        )
+    for row, trade in zip(relative, closed, strict=True):
+        assert row["strategy"] == trade["strategy"]
+        assert row["instrument"] == "AAPL"
+        assert row["entry_date"] < data["report_start"] <= row["exit_date"]
+        entry = float(trade["entry_notional"])
+        exit_amount = float(trade["exit_notional"])
+        initial = entry * 1.001 / 0.999
+        # VOO dividends during the holding interval augment retained shares;
+        # AAPL dividends at its holding-session close buy VOO at 100, without fees.
+        retained = initial / 100 * 1.01
+        rotated = exit_amount * 0.999 / 1.001 / 108 + entry / 84 * 0.5 / 100
+        alpha = (rotated - retained) * 108 / initial
+        assert float(row["voo_total_return"]) == pytest.approx(0.0908)
+        assert float(row["stock_dividend_cash"]) == pytest.approx(entry / 84 * 0.5)
+        assert float(row["initial_voo_value"]) == pytest.approx(initial)
+        assert float(row["net_excess_return"]) == pytest.approx(alpha)
+        assert float(row["delta_voo_shares"]) == pytest.approx(rotated - retained)
+        assert float(row["total_conversion_cost"]) > float(trade["total_cost"])
+        assert float(trade["net_return"]) > 0 > float(row["net_excess_return"])
+
+    verified = rew.verify_study_outputs(req, paper_output)
+    assert {"recent_trade_relative.csv", "portfolio_comparison.csv"} <= set(
+        verified["output_files"]
+    )
+    summary = rew.render_study_summary(req, paper_output, verified)
+    assert "VOO Buy & Hold" in summary
+    assert summary.count("VOO-relative closed trades") == 3
+
+    zero = paper_output.parent / "paper-zero"
+    zero_req = replace(req, execution_id="zero-fixture")
+    assert not list(csv.DictReader((zero / "recent_trade_relative.csv").open()))
+    assert all(
+        float(row["excess_twr"]) == pytest.approx(0.0)
+        for row in csv.DictReader((zero / "portfolio_comparison.csv").open())
+    )
+    zero_verified = rew.verify_study_outputs(zero_req, zero)
+    assert (
+        rew.render_study_summary(zero_req, zero, zero_verified).count(
+            "No closed stock trades"
+        )
+        == 3
+    )
+
+    relative[0]["net_excess_return"] = "0.5"
+    with exact.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(relative[0]))
+        writer.writeheader()
+        writer.writerows(relative)
+    checks_path = paper_output / "checksums.json"
+    checks = json.loads(checks_path.read_text())
+    checks[exact.name] = hashlib.sha256(exact.read_bytes()).hexdigest()
+    checks_path.write_text(json.dumps(checks))
+    with pytest.raises(rew.OutputIntegrityError, match="relative"):
+        rew.verify_study_outputs(req, paper_output)
