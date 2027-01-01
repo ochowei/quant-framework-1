@@ -1,4 +1,4 @@
-"""Rolling U85 paper simulation (CSRPS-001/002), never a live trading client.
+"""Rolling U85 paper simulation (CSRPS-001–005), never a live trading client.
 
 Run through the manual REW caller or:
   uv run --locked --project frameworks/selective-prediction --extra paper-simulation
@@ -47,6 +47,62 @@ LIMITATIONS = (
         "Yahoo data may revise; normalized in-memory input hashes are recorded but "
         "raw prices are not retained or redistributed."
     ),
+    (
+        "Closed-trade VOO-relative returns assume isolated full VOO funding; "
+        "they are not additive actual portfolio PnL attribution. "
+        "Terminal VOO-equivalent shares are marked equity divided by VOO Close, "
+        "not necessarily the number of ETF shares held."
+    ),
+)
+RELATIVE_METHOD = "isolated_fully_voo_funded"
+RELATIVE_FIELDS = (
+    "strategy",
+    "instrument",
+    "provider_symbol",
+    "entry_date",
+    "exit_date",
+    "method",
+    "stock_net_return",
+    "stock_dividend_cash",
+    "stock_dividend_voo_shares_at_exit",
+    "voo_entry_price",
+    "voo_exit_price",
+    "voo_dividend_factor",
+    "voo_exit_dividend_factor",
+    "initial_voo_value",
+    "stock_buy_cost",
+    "stock_sell_cost",
+    "voo_sale_cost",
+    "voo_buy_cost",
+    "total_conversion_cost",
+    "retained_voo_shares",
+    "rotated_voo_shares",
+    "delta_voo_shares",
+    "hold_ending_value",
+    "rotation_ending_value",
+    "net_rotation_return",
+    "voo_total_return",
+    "net_excess_return",
+    "excess_pnl_usd",
+)
+COMPARISON_FIELDS = (
+    "strategy",
+    "strategy_twr",
+    "voo_twr",
+    "excess_twr",
+    "strategy_mdd",
+    "voo_mdd",
+    "mdd_difference",
+    "strategy_final_equity",
+    "voo_final_equity",
+    "equity_difference",
+    "voo_final_price",
+    "strategy_voo_equivalent_shares",
+    "voo_equivalent_shares",
+    "voo_equivalent_share_difference",
+    "strategy_total_cost",
+    "voo_total_cost",
+    "cost_difference",
 )
 TRADE_FIELDS = (
     "strategy",
@@ -276,6 +332,118 @@ def _write_json(path, value):
         handle.write("\n")
 
 
+def _relative_trade(row, *, strategy, provider_symbol, bars, sessions, cost):
+    """Isolated, fully VOO-funded closed trade vs continuing to hold VOO."""
+    entry = date.fromisoformat(row["entry_date"])
+    exit_day = date.fromisoformat(row["exit_date"])
+    if entry not in sessions or exit_day not in sessions or entry > exit_day:
+        raise ValueError("Relative trade dates are outside the valid calendar")
+    if cost.min_fee != 0.0:
+        raise ValueError(
+            "Isolated VOO funding assumes the fixed zero-minimum cost model"
+        )
+    voo = bars["VOO"]
+    stock = bars[row["instrument"]]
+    entry_notional = row["entry_notional"]
+    exit_notional = row["exit_notional"]
+    stock_buy_cost = sum(cost.compute_trade_costs(entry_notional, "buy"))
+    stock_sell_cost = sum(cost.compute_trade_costs(exit_notional, "sell"))
+    if not math.isclose(
+        stock_buy_cost + stock_sell_cost, row["total_cost"], rel_tol=1e-9, abs_tol=1e-8
+    ):
+        raise ValueError("Closed trade cost does not match the fixed execution model")
+    sell_rate = (cost.sell_fee_bps + cost.sell_tax_bps + cost.slippage_bps) / 10000
+    initial = (entry_notional + stock_buy_cost) / (1.0 - sell_rate)
+    voo_sale_cost = sum(cost.compute_trade_costs(initial, "sell"))
+    exit_net = exit_notional - stock_sell_cost
+    repurchase = cost.max_affordable_buy_notional(exit_net)
+    voo_buy_cost = sum(cost.compute_trade_costs(repurchase, "buy"))
+    entry_price = voo[entry].open
+    exit_price = voo[exit_day].close
+    interval = [d for d in sessions if entry <= d <= exit_day]
+
+    def dividend_factor(days):
+        return math.prod(1.0 + voo[d].dividend / voo[d].close for d in days)
+
+    retained_factor = dividend_factor(interval)
+    exit_factor = dividend_factor([exit_day])
+    retained = initial / entry_price * retained_factor
+    stock_qty = entry_notional / row["entry_price"]
+    stock_dividend_cash = 0.0
+    stock_dividend_shares = 0.0
+    for d in interval[:-1]:
+        cash = stock_qty * stock[d].dividend
+        stock_dividend_cash += cash
+        stock_dividend_shares += (
+            cash
+            / voo[d].close
+            * dividend_factor([later for later in interval if later > d])
+        )
+    rotated = repurchase / exit_price * exit_factor + stock_dividend_shares
+    hold_end = retained * exit_price
+    rotation_end = rotated * exit_price
+    return {
+        "strategy": strategy,
+        "instrument": row["instrument"],
+        "provider_symbol": provider_symbol,
+        "entry_date": row["entry_date"],
+        "exit_date": row["exit_date"],
+        "method": RELATIVE_METHOD,
+        "stock_net_return": row["net_return"],
+        "stock_dividend_cash": stock_dividend_cash,
+        "stock_dividend_voo_shares_at_exit": stock_dividend_shares,
+        "voo_entry_price": entry_price,
+        "voo_exit_price": exit_price,
+        "voo_dividend_factor": retained_factor,
+        "voo_exit_dividend_factor": exit_factor,
+        "initial_voo_value": initial,
+        "stock_buy_cost": stock_buy_cost,
+        "stock_sell_cost": stock_sell_cost,
+        "voo_sale_cost": voo_sale_cost,
+        "voo_buy_cost": voo_buy_cost,
+        "total_conversion_cost": (
+            stock_buy_cost + stock_sell_cost + voo_sale_cost + voo_buy_cost
+        ),
+        "retained_voo_shares": retained,
+        "rotated_voo_shares": rotated,
+        "delta_voo_shares": rotated - retained,
+        "hold_ending_value": hold_end,
+        "rotation_ending_value": rotation_end,
+        "net_rotation_return": rotation_end / initial - 1.0,
+        "voo_total_return": hold_end / initial - 1.0,
+        "net_excess_return": (rotation_end - hold_end) / initial,
+        "excess_pnl_usd": rotation_end - hold_end,
+    }
+
+
+def _portfolio_comparison(strategy, values, baseline_values, final_price):
+    """Report existing evaluator values and simple matched differences."""
+    strategy_equity = values["final_equity"]
+    baseline_equity = baseline_values["final_equity"]
+    equity_diff = strategy_equity - baseline_equity
+    return {
+        "strategy": strategy,
+        "strategy_twr": values["twr"],
+        "voo_twr": baseline_values["twr"],
+        "excess_twr": values["twr"] - baseline_values["twr"],
+        "strategy_mdd": values["mdd"],
+        "voo_mdd": baseline_values["mdd"],
+        "mdd_difference": values["mdd"] - baseline_values["mdd"],
+        "strategy_final_equity": strategy_equity,
+        "voo_final_equity": baseline_equity,
+        "equity_difference": equity_diff,
+        "voo_final_price": final_price,
+        "strategy_voo_equivalent_shares": strategy_equity / final_price,
+        "voo_equivalent_shares": baseline_equity / final_price,
+        "voo_equivalent_share_difference": equity_diff / final_price,
+        "strategy_total_cost": values["total_transaction_cost"],
+        "voo_total_cost": baseline_values["total_transaction_cost"],
+        "cost_difference": (
+            values["total_transaction_cost"] - baseline_values["total_transaction_cost"]
+        ),
+    }
+
+
 def simulate(
     bars, *, as_of, start, report, sessions, provider_version, output, execution_id
 ):
@@ -299,6 +467,8 @@ def simulate(
     mapping = member_mapping()
     metrics, fills, round_trips, open_positions = [], [], [], []
     final_holdings = []
+    relative_trades, comparisons = [], []
+    baseline_values = None
     for strategy, weight in WEIGHTS.items():
         cfg = CoreRotationConfig(
             strategy_id=strategy,
@@ -315,6 +485,17 @@ def simulate(
             min_fee=0.0,
             close_signal_policy="dd_once_window10",
         )
+        if baseline_values is None:
+            baseline = CoreStockRotationStrategy(cfg).run_core_buy_and_hold(
+                calendar=sessions,
+                core_bars=bars["VOO"],
+                initial_capital=100_000.0,
+                strategy_id="VOO_BH",
+            )
+            baseline_values = {
+                metric.name: metric.value
+                for metric in PortfolioEvaluator().evaluate(baseline).items
+            }
         result = CoreStockRotationStrategy(cfg).run(
             calendar=sessions,
             core_bars=bars["VOO"],
@@ -347,6 +528,16 @@ def simulate(
                     "provider_symbol": mapping[row["instrument"]],
                     **row,
                 }
+            )
+            relative_trades.append(
+                _relative_trade(
+                    row,
+                    strategy=strategy,
+                    provider_symbol=mapping[row["instrument"]],
+                    bars=bars,
+                    sessions=sessions,
+                    cost=cfg.cost_config(),
+                )
             )
         active = [
             position
@@ -406,6 +597,11 @@ def simulate(
             metric.name: metric.value
             for metric in PortfolioEvaluator().evaluate(result).items
         }
+        comparisons.append(
+            _portfolio_comparison(
+                strategy, values, baseline_values, bars["VOO"][sessions[-1]].close
+            )
+        )
         metrics.append(
             {
                 "strategy": strategy,
@@ -424,6 +620,11 @@ def simulate(
     round_trips.sort(
         key=lambda row: (row["exit_date"], row["strategy"], row["instrument"])
     )
+    relative_trades.sort(
+        key=lambda row: (row["exit_date"], row["strategy"], row["instrument"])
+    )
+    _write_csv(output / "recent_trade_relative.csv", RELATIVE_FIELDS, relative_trades)
+    _write_csv(output / "portfolio_comparison.csv", COMPARISON_FIELDS, comparisons)
     _write_csv(output / "recent_trades.csv", TRADE_FIELDS, fills)
     _write_csv(output / "recent_closed_trades.csv", ROUND_FIELDS, round_trips)
     _write_csv(output / "open_positions.csv", OPEN_FIELDS, open_positions)
