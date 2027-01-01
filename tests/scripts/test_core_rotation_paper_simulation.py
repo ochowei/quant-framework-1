@@ -204,3 +204,85 @@ def test_workflow_caller():
         == inputs["publish_results_confirmed"]["default"]
         == "false"
     )
+
+
+@then("the report contains independent strategy sections and reconciled final holdings")
+def assert_final_holdings(paper_output):
+    import hashlib
+    import re
+    from dataclasses import replace
+
+    from tools import research_workflow as rew
+
+    run = json.loads((paper_output / "run.json").read_text())
+    req = rew.validate_request(
+        {
+            "study_id": "core_rotation_paper",
+            "profile": "u85",
+            "mode": "exploration",
+            "fixed_period": True,
+            "monthly_contribution": 0,
+            "buy_fee_bps": 5,
+            "sell_fee_bps": 5,
+            "slippage_bps": 5,
+            "sell_tax_bps": 0,
+            "data_rights_confirmed": True,
+            "publish_results_confirmed": True,
+        },
+        repo_root=ROOT,
+        execution_id=run["execution_id"],
+    )
+    req = replace(
+        req,
+        research_start=date.fromisoformat(run["request_start"]),
+        research_end=date(2026, 12, 7),
+        study_params={"as_of": run["as_of"]},
+    )
+    holdings_path = paper_output / "final_holdings.csv"
+    assert holdings_path.is_file(), "Complete final holdings report is missing"
+    holdings = list(csv.DictReader(holdings_path.open()))
+    metrics = {
+        row["strategy"]: row
+        for row in csv.DictReader((paper_output / "metrics.csv").open())
+    }
+    verified = rew.verify_study_outputs(req, paper_output)
+    assert "final_holdings.csv" in verified["output_files"]
+    summary = rew.render_study_summary(req, paper_output, verified)
+    sections = re.split(r"(?m)^### (S[234]) — .*\n", summary)
+    assert sections[1::2] == ["S2", "S3", "S4"]
+    for strategy, section in zip(sections[1::2], sections[2::2], strict=True):
+        rows = [row for row in holdings if row["strategy"] == strategy]
+        assert {row["instrument"] for row in rows} == {"VOO", "MSFT", "CASH"}
+        assert {row["valuation_date"] for row in rows} == {run["last_session"]}
+        assert sum(float(row["market_value"]) for row in rows) == pytest.approx(
+            float(metrics[strategy]["final_equity"])
+        )
+        assert sum(float(row["actual_weight"]) for row in rows) == pytest.approx(1)
+        cash = next(row for row in rows if row["instrument"] == "CASH")
+        assert cash["quantity"] == cash["market_price"] == ""
+        assert "Recent simulated fills" in section and "Final holdings" in section
+        assert "| VOO |" in section and "| MSFT |" in section and "| CASH |" in section
+        assert all(f"| {other} |" not in section for other in {"S2", "S3", "S4"} - {strategy})
+
+    zero = paper_output.parent / "paper-zero"
+    zero_req = replace(req, execution_id="zero-fixture")
+    zero_verification = rew.verify_study_outputs(zero_req, zero)
+    zero_summary = rew.render_study_summary(zero_req, zero, zero_verification)
+    zero_positions = list(csv.DictReader((zero / "final_holdings.csv").open()))
+    assert len(zero_positions) == 6
+    assert {row["instrument"] for row in zero_positions} == {"VOO", "CASH"}
+    assert zero_summary.count("No simulated fills") == 3
+    assert zero_summary.count("Final holdings") == 3
+
+    # A modified but re-hashed position must still fail economic reconciliation.
+    holdings[0]["market_value"] = str(float(holdings[0]["market_value"]) + 100)
+    with holdings_path.open("w", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(holdings[0]))
+        writer.writeheader()
+        writer.writerows(holdings)
+    checks_path = paper_output / "checksums.json"
+    checks = json.loads(checks_path.read_text())
+    checks["final_holdings.csv"] = hashlib.sha256(holdings_path.read_bytes()).hexdigest()
+    checks_path.write_text(json.dumps(checks))
+    with pytest.raises(rew.OutputIntegrityError, match="holding"):
+        rew.verify_study_outputs(req, paper_output)
