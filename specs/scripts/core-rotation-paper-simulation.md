@@ -1,6 +1,6 @@
 # Core rotation rolling paper simulation
 
-Spec category: Asset (Script)
+Spec category: Asset
 
 ## Objective
 
