@@ -1,10 +1,11 @@
-"""Rolling U85 paper simulation (CSRPS-001–005), never a live trading client.
+"""Rolling U85 paper simulation (CSRPS-001–007), never a live trading client.
 
 Run through the manual REW caller or:
   uv run --locked --project frameworks/selective-prediction --extra paper-simulation
     python -m scripts.core_rotation_paper_simulation --as-of <UTC ISO instant>
     --execution-id <id> --output outputs/local/core_rotation_paper/<id>
     --data-rights-confirmed --publish-results-confirmed
+  V2: pass --strategy-version v2 and use outputs/local/core_rotation_paper_v2/<id>.
 
 Fresh yfinance daily inputs are held in memory; trade reports are derived
 simulation output and require separate publication rights. A rolling six-month
@@ -28,6 +29,17 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 WEIGHTS = {"S2": 0.20, "S3": 0.15, "S4": 0.25}
+V2_WEIGHTS = {f"{strategy}-V2": weight for strategy, weight in WEIGHTS.items()}
+V2_PARAMETERS = {
+    "strategy_version": "v2",
+    "drawdown_price": "stock_voo_ratio_running_ath",
+    "ranking": "absolute_drawdown_desc_ticker_asc",
+    "exit_timing": "close_signal_next_open",
+    "dividend_timing": "none",
+    "price_basis": "vendor_adjusted_open_close_price_only",
+    "signal_lock_sessions": 10,
+}
+
 ALIASES = {"BRK.B": "BRK-B", "CTL": "LUMN", "PCLN": "BKNG"}
 CLASSIFICATION = "rolling_historical_paper_simulation"
 LIMITATIONS = (
@@ -54,7 +66,16 @@ LIMITATIONS = (
         "not necessarily the number of ETF shares held."
     ),
 )
+V2_LIMITATIONS = (
+    "Six-month left-truncated relative and absolute running ATH; starts with fresh VOO, not the historical continuous portfolio or a forward holdout.",
+    LIMITATIONS[1],
+    "Price-only: no cash dividends or dividend reinvestment; vendor-adjusted Open/Close units are not exact broker share accounting. No additional split multiplication.",
+    "All entries and exits use the next legal Open after close decisions; price gaps can differ from TP/SL thresholds. Open positions and final pending orders are not forced closed.",
+    LIMITATIONS[3],
+    LIMITATIONS[4],
+)
 RELATIVE_METHOD = "isolated_fully_voo_funded"
+V2_RELATIVE_METHOD = "isolated_fully_voo_funded_price_only_open"
 RELATIVE_FIELDS = (
     "strategy",
     "instrument",
@@ -332,7 +353,9 @@ def _write_json(path, value):
         handle.write("\n")
 
 
-def _relative_trade(row, *, strategy, provider_symbol, bars, sessions, cost):
+def _relative_trade(
+    row, *, strategy, provider_symbol, bars, sessions, cost, strategy_version="v1"
+):
     """Isolated, fully VOO-funded closed trade vs continuing to hold VOO."""
     entry = date.fromisoformat(row["entry_date"])
     exit_day = date.fromisoformat(row["exit_date"])
@@ -359,11 +382,15 @@ def _relative_trade(row, *, strategy, provider_symbol, bars, sessions, cost):
     repurchase = cost.max_affordable_buy_notional(exit_net)
     voo_buy_cost = sum(cost.compute_trade_costs(repurchase, "buy"))
     entry_price = voo[entry].open
-    exit_price = voo[exit_day].close
+    exit_price = voo[exit_day].open if strategy_version == "v2" else voo[exit_day].close
     interval = [d for d in sessions if entry <= d <= exit_day]
 
     def dividend_factor(days):
-        return math.prod(1.0 + voo[d].dividend / voo[d].close for d in days)
+        return (
+            1.0
+            if strategy_version == "v2"
+            else math.prod(1.0 + voo[d].dividend / voo[d].close for d in days)
+        )
 
     retained_factor = dividend_factor(interval)
     exit_factor = dividend_factor([exit_day])
@@ -371,7 +398,7 @@ def _relative_trade(row, *, strategy, provider_symbol, bars, sessions, cost):
     stock_qty = entry_notional / row["entry_price"]
     stock_dividend_cash = 0.0
     stock_dividend_shares = 0.0
-    for d in interval[:-1]:
+    for d in () if strategy_version == "v2" else interval[:-1]:
         cash = stock_qty * stock[d].dividend
         stock_dividend_cash += cash
         stock_dividend_shares += (
@@ -388,7 +415,7 @@ def _relative_trade(row, *, strategy, provider_symbol, bars, sessions, cost):
         "provider_symbol": provider_symbol,
         "entry_date": row["entry_date"],
         "exit_date": row["exit_date"],
-        "method": RELATIVE_METHOD,
+        "method": V2_RELATIVE_METHOD if strategy_version == "v2" else RELATIVE_METHOD,
         "stock_net_return": row["net_return"],
         "stock_dividend_cash": stock_dividend_cash,
         "stock_dividend_voo_shares_at_exit": stock_dividend_shares,
@@ -444,8 +471,241 @@ def _portfolio_comparison(strategy, values, baseline_values, final_price):
     }
 
 
+def _run_v2(bars, sessions, strategy, weight):
+    """Fixed E05 replay on the validated complete rolling calendar.
+
+    This opt-in implementation uses the existing portfolio contracts and cost
+    calculator. All events are causal, and the original intraday engine is not
+    changed. Weight zero gives the price-only matched VOO control.
+    """
+    from selective_prediction.portfolio_contracts import (
+        PortfolioDecision,
+        PortfolioResultBatch,
+        PortfolioSnapshot,
+        PortfolioTrade,
+        PositionState,
+    )
+    from selective_prediction.portfolio_strategy import InstrumentCostConfig
+
+    eps = 1e-12
+    cost = InstrumentCostConfig(buy_fee_bps=5, sell_fee_bps=5, slippage_bps=5)
+    rate = 0.001
+    cash = 100_000.0
+    voo_qty = 0.0
+    stocks = sorted(set(bars) - {"VOO", "SPY"})
+    relative_peak, absolute_peak, fired, last_signal = {}, {}, set(), {}
+    positions = {}
+    pending = {}
+    locked = []
+    trades, snapshots, decisions = [], [], []
+    for i, day in enumerate(sessions):
+        voo = bars["VOO"][day]
+        day_cost, turnover = 0.0, 0.0
+
+        def fill(symbol, side, qty, decision, reason, *, day=day):
+            nonlocal cash, day_cost, turnover
+            if qty <= eps:
+                return
+            price = bars[symbol][day].open
+            notional = qty * price
+            fee, tax, slip = cost.compute_trade_costs(notional, side)
+            total = fee + tax + slip
+            cash += notional - total if side == "sell" else -notional - total
+            if cash < -1e-7:
+                raise ValueError("V2 attempted to spend unavailable cash")
+            if abs(cash) < 1e-8:
+                cash = 0.0
+            day_cost += total
+            turnover += notional
+            trades.append(
+                PortfolioTrade(
+                    trade_id=f"{strategy}:{len(trades) + 1}:{symbol}:{day.isoformat()}",
+                    portfolio_id=strategy,
+                    strategy_id=strategy,
+                    instrument=symbol,
+                    decision_date=decision,
+                    execution_date=day,
+                    side=side,
+                    quantity_delta=qty if side == "buy" else -qty,
+                    execution_price=price,
+                    notional=notional,
+                    fee_amount=fee,
+                    slippage_amount=slip,
+                    tax_amount=tax,
+                    reason=reason,
+                )
+            )
+
+        sold = set()
+        for symbol, (decision, reason) in sorted(
+            pending.items(), key=lambda item: (item[1][0], item[0])
+        ):
+            pos = positions.pop(symbol)
+            fill(symbol, "sell", pos["quantity"], decision, reason)
+            sold.add(symbol)
+        pending.clear()
+        open_equity = (
+            cash
+            + voo_qty * voo.open
+            + sum(p["quantity"] * bars[s][day].open for s, p in positions.items())
+        )
+        for symbol, decision in locked:
+            if symbol in positions or symbol in sold or len(positions) >= 3:
+                continue
+            price = bars[symbol][day].open
+            budget = min(
+                open_equity * weight,
+                (cash + voo_qty * voo.open * (1 - rate)) / (1 + rate),
+            )
+            if budget <= eps:
+                continue
+            required = budget * (1 + rate)
+            if required > cash:
+                qty = min(voo_qty, (required - cash) / (voo.open * (1 - rate)))
+                fill("VOO", "sell", qty, decision, "voo_funding")
+                voo_qty = max(0.0, voo_qty - qty)
+            qty = min(budget, cash / (1 + rate)) / price
+            if qty <= eps:
+                continue
+            fill(symbol, "buy", qty, decision, "relative_drawdown_entry")
+            positions[symbol] = {
+                "quantity": qty,
+                "entry_price": price,
+                "entry_date": day,
+                "holding_sessions": 0,
+            }
+        locked = []
+        if cash > eps:
+            qty = cash / (voo.open * (1 + rate))
+            fill(
+                "VOO",
+                "buy",
+                qty,
+                day if i == 0 else sessions[i - 1],
+                "initial_core_allocation" if i == 0 else "return_to_core",
+            )
+            voo_qty += qty
+
+        candidates = []
+        for symbol in stocks if weight else ():
+            price = bars[symbol][day].close
+            ratio = price / voo.close
+            if symbol not in relative_peak or ratio > relative_peak[symbol]:
+                relative_peak[symbol] = ratio
+                fired.discard(symbol)
+            absolute_peak[symbol] = max(price, absolute_peak.get(symbol, price))
+            rel_dd = 1 - ratio / relative_peak[symbol]
+            if rel_dd + eps >= 0.15 and symbol not in fired:
+                fired.add(symbol)
+                if i - last_signal.get(symbol, -100000) >= 10:
+                    last_signal[symbol] = i
+                    if symbol not in positions:
+                        candidates.append((1 - price / absolute_peak[symbol], symbol))
+        for symbol, pos in sorted(positions.items()):
+            pos["holding_sessions"] += 1
+            absolute_return = bars[symbol][day].close / pos["entry_price"] - 1
+            if absolute_return <= -0.08 + eps:
+                pending[symbol] = (day, "stop_loss")
+            elif absolute_return + eps >= 0.05:
+                pending[symbol] = (day, "take_profit")
+            elif pos["holding_sessions"] >= 20:
+                pending[symbol] = (day, "holding_expiry")
+
+        # Post-exit proceeds at the next open can release already-known slots.
+        slots = 3 - len(positions) + len(pending)
+        locked = [
+            (s, day)
+            for _, s in sorted(candidates, key=lambda row: (-row[0], row[1]))[:slots]
+        ]
+        stock_value = sum(
+            p["quantity"] * bars[s][day].close for s, p in positions.items()
+        )
+        nav = cash + voo_qty * voo.close + stock_value
+        states = {
+            s: PositionState(
+                instrument=s,
+                market_price=bars[s][day].close,
+                target_weight=weight,
+                actual_weight=p["quantity"] * bars[s][day].close / nav,
+                **p,
+            )
+            for s, p in positions.items()
+        }
+        if voo_qty > 0:
+            states["VOO"] = PositionState(
+                instrument="VOO",
+                quantity=voo_qty,
+                market_price=voo.close,
+                target_weight=max(0.0, 1 - weight * len(positions)),
+                actual_weight=voo_qty * voo.close / nav,
+            )
+        targets = {s: weight for s, _ in locked}
+        targets["VOO"] = max(
+            0.0, 1 - weight * (len(positions) - len(pending) + len(locked))
+        )
+        reasons = {s: "relative_drawdown_selected" for s, _ in locked}
+        reasons["VOO"] = "core_default"
+        decisions.append(
+            PortfolioDecision(
+                decision_id=f"{strategy}:decision:{day}",
+                portfolio_id=strategy,
+                strategy_id=strategy,
+                decision_date=day,
+                target_weights=targets,
+                reasons=reasons,
+            )
+        )
+        exposure = (stock_value + voo_qty * voo.close) / nav
+        snapshots.append(
+            PortfolioSnapshot(
+                snapshot_id=f"{strategy}:snapshot:{day}",
+                portfolio_id=strategy,
+                strategy_id=strategy,
+                session_date=day,
+                cash=cash,
+                collateral_reserved=0.0,
+                positions=states,
+                gross_exposure=exposure,
+                net_exposure=exposure,
+                total_equity=nav,
+                turnover=turnover / nav,
+                transaction_cost=day_cost,
+                currency="USD",
+                diagnostics={
+                    "stock_slot_count": len(positions),
+                    "stock_exposure": stock_value / nav,
+                    "candidate_count": len(candidates),
+                    "selected_count": len(locked),
+                    "pending_exit_count": len(pending),
+                },
+            )
+        )
+    return PortfolioResultBatch(
+        portfolio_id=strategy,
+        strategy_id=strategy,
+        initial_capital=100_000.0,
+        currency="USD",
+        periods_per_year=252,
+        decisions=tuple(decisions),
+        trades=tuple(trades),
+        snapshots=tuple(snapshots),
+        method_id="core_rotation_relative_v2",
+        variant_id="dr15_k2_ta5_sa8_ha20",
+        assumptions=V2_PARAMETERS,
+    )
+
+
 def simulate(
-    bars, *, as_of, start, report, sessions, provider_version, output, execution_id
+    bars,
+    *,
+    as_of,
+    start,
+    report,
+    sessions,
+    provider_version,
+    output,
+    execution_id,
+    strategy_version="v1",
 ):
     """Replay all three configurations on one validated, continuous input window."""
     import pandas_market_calendars as mcal
@@ -460,6 +720,10 @@ def simulate(
         raise ValueError(
             "Fixture or provider window does not match the completed NYSE calendar"
         )
+    if strategy_version not in ("v1", "v2"):
+        raise ValueError("Unsupported paper simulation strategy version")
+    v2 = strategy_version == "v2"
+    weights = V2_WEIGHTS if v2 else WEIGHTS
     sources = validate_inputs(bars, sessions)
     if output.exists():
         raise ValueError("Output already exists; use a new execution ID")
@@ -469,7 +733,7 @@ def simulate(
     final_holdings = []
     relative_trades, comparisons = [], []
     baseline_values = None
-    for strategy, weight in WEIGHTS.items():
+    for strategy, weight in weights.items():
         cfg = CoreRotationConfig(
             strategy_id=strategy,
             portfolio_id=strategy,
@@ -486,22 +750,32 @@ def simulate(
             close_signal_policy="dd_once_window10",
         )
         if baseline_values is None:
-            baseline = CoreStockRotationStrategy(cfg).run_core_buy_and_hold(
-                calendar=sessions,
-                core_bars=bars["VOO"],
-                initial_capital=100_000.0,
-                strategy_id="VOO_BH",
+            baseline = (
+                _run_v2(bars, sessions, "VOO_BH", 0.0)
+                if v2
+                else CoreStockRotationStrategy(cfg).run_core_buy_and_hold(
+                    calendar=sessions,
+                    core_bars=bars["VOO"],
+                    initial_capital=100_000.0,
+                    strategy_id="VOO_BH",
+                )
             )
             baseline_values = {
                 metric.name: metric.value
                 for metric in PortfolioEvaluator().evaluate(baseline).items
             }
-        result = CoreStockRotationStrategy(cfg).run(
-            calendar=sessions,
-            core_bars=bars["VOO"],
-            benchmark_bars=bars["SPY"],
-            stock_bars={sym: bars[sym] for sym in mapping if sym not in ("VOO", "SPY")},
-            initial_capital=100_000.0,
+        result = (
+            _run_v2(bars, sessions, strategy, weight)
+            if v2
+            else CoreStockRotationStrategy(cfg).run(
+                calendar=sessions,
+                core_bars=bars["VOO"],
+                benchmark_bars=bars["SPY"],
+                stock_bars={
+                    sym: bars[sym] for sym in mapping if sym not in ("VOO", "SPY")
+                },
+                initial_capital=100_000.0,
+            )
         )
         recent = [
             trade
@@ -537,6 +811,7 @@ def simulate(
                     bars=bars,
                     sessions=sessions,
                     cost=cfg.cost_config(),
+                    strategy_version=strategy_version,
                 )
             )
         active = [
@@ -653,7 +928,7 @@ def simulate(
             "provider_version": provider_version,
             "member_count": len(sources),
             "members": sources,
-            "strategies": WEIGHTS,
+            "strategies": weights,
             "parameters": {
                 "universe": "U85",
                 "drawdown_threshold": 0.15,
@@ -667,8 +942,9 @@ def simulate(
                 "initial_capital": 100000,
                 "apply_splits": False,
                 "dividend_timing": "eod_positions",
+                **(V2_PARAMETERS if v2 else {}),
             },
-            "limitations": LIMITATIONS,
+            "limitations": V2_LIMITATIONS if v2 else LIMITATIONS,
         },
     )
     _write_json(
@@ -686,6 +962,7 @@ def main(argv=None) -> int:
     parser.add_argument("--as-of", required=True, type=datetime.fromisoformat)
     parser.add_argument("--execution-id", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--strategy-version", choices=("v1", "v2"), default="v1")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--data-rights-confirmed", action="store_true")
     parser.add_argument("--publish-results-confirmed", action="store_true")
@@ -694,14 +971,26 @@ def main(argv=None) -> int:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", args.execution_id):
             raise ValueError("Invalid execution ID")
         expected = (
-            Path.cwd() / "outputs" / "local" / "core_rotation_paper" / args.execution_id
+            Path.cwd()
+            / "outputs"
+            / "local"
+            / (
+                "core_rotation_paper_v2"
+                if args.strategy_version == "v2"
+                else "core_rotation_paper"
+            )
+            / args.execution_id
         )
         if args.output.resolve() != expected.resolve():
             raise ValueError("Output must use the isolated REW execution directory")
         if args.as_of.tzinfo is None:
             raise ValueError("as_of must include a timezone")
         if args.dry_run:
-            print("Dry run: fixed S2/S3/S4; no market requests or outputs.")
+            print(
+                "Dry run: fixed S2-V2/S3-V2/S4-V2; no market requests or outputs."
+                if args.strategy_version == "v2"
+                else "Dry run: fixed S2/S3/S4; no market requests or outputs."
+            )
             return 0
         if not (args.data_rights_confirmed and args.publish_results_confirmed):
             raise ValueError("Both data-use and publication rights must be confirmed")
@@ -717,6 +1006,7 @@ def main(argv=None) -> int:
             provider_version=version,
             output=args.output,
             execution_id=args.execution_id,
+            strategy_version=args.strategy_version,
         )
         return 0
     except (ValueError, OSError) as exc:
