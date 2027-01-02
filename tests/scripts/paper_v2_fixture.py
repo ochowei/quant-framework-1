@@ -155,6 +155,9 @@ def main(output):
         execution_id="v2-fixture",
         strategy_version="v2",
     )
+    closed = list(csv.DictReader((output / "recent_closed_trades.csv").open()))
+    expiry = [r for r in closed if r["instrument"] == "AMZN"]
+    assert len(expiry) == 3 and all(int(r["holding_days"]) == 20 for r in expiry)
     rows = list(csv.DictReader((output / "recent_trade_relative.csv").open()))
     assert len(rows) == 9 and all(
         float(r["stock_dividend_cash"]) == 0 and float(r["voo_dividend_factor"]) == 1
