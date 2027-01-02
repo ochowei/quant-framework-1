@@ -139,6 +139,17 @@ STUDY_REGISTRY: dict[str, StudySpec] = {
         allowed_param_keys=frozenset(),
         uses_voo=True,
     ),
+    "core_rotation_paper_v2": StudySpec(
+        study_id="core_rotation_paper_v2",
+        title="Core Rotation — SR-2 U85 V2 Rolling Paper Simulation",
+        script_module="scripts.core_rotation_paper_simulation",
+        asset="core_rotation_paper_v2",
+        artifact_prefix="core-rotation-paper-v2",
+        allowed_profiles=("u85",),
+        dividend_choices=("none",),
+        allowed_param_keys=frozenset(),
+        uses_voo=True,
+    ),
     "three_state_regime": StudySpec(
         study_id="three_state_regime",
         title="Three-State Regime Study",
@@ -953,7 +964,7 @@ def validate_request(
     fixed_period = _parse_bool(
         common_val("fixed_period"), default=False, field="fixed_period"
     )
-    if study_id == "core_rotation_paper":
+    if study_id in ("core_rotation_paper", "core_rotation_paper_v2"):
         if mode not in ("dry_run", "exploration") or not fixed_period:
             raise WorkflowValidationError(
                 "Rolling paper simulation requires fixed_period and dry_run or exploration"
@@ -1117,7 +1128,7 @@ def validate_request(
     if not ARTIFACT_PREFIX_RE.fullmatch(artifact_prefix):
         raise WorkflowValidationError(f"Invalid artifact_prefix {artifact_prefix!r}")
 
-    if spec.study_id == "core_rotation_paper":
+    if spec.study_id in ("core_rotation_paper", "core_rotation_paper_v2"):
         if (
             initial_capital,
             monthly_contribution,
@@ -1214,7 +1225,7 @@ def build_script_command(
     """Build exact subprocess argv delegating execution to the target research Script."""
     root_resolved = repo_root.resolve()
     output_dir = root_resolved / "outputs" / "local" / req.spec.asset / req.execution_id
-    if req.study_id == "core_rotation_paper":
+    if req.study_id in ("core_rotation_paper", "core_rotation_paper_v2"):
         cmd = [
             "uv",
             "run",
@@ -1233,6 +1244,8 @@ def build_script_command(
             "--output",
             str(output_dir),
         ]
+        if req.study_id == "core_rotation_paper_v2":
+            cmd.extend(["--strategy-version", "v2"])
         if req.mode == "dry_run":
             cmd.append("--dry-run")
         else:
@@ -1572,6 +1585,7 @@ def _verify_paper_comparisons(data, req, first, last):
     def equal(a, b):
         return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-7)
 
+    v2 = req.study_id == "core_rotation_paper_v2"
     closed = {key(row): row for row in data["recent_closed_trades.csv"]}
     trades = {key(row): row for row in data["recent_trade_relative.csv"]}
     if (
@@ -1588,7 +1602,12 @@ def _verify_paper_comparisons(data, req, first, last):
         if (
             not first <= a <= b <= last
             or row["provider_symbol"] != original["provider_symbol"]
-            or row["method"] != "isolated_fully_voo_funded"
+            or row["method"]
+            != (
+                "isolated_fully_voo_funded_price_only_open"
+                if v2
+                else "isolated_fully_voo_funded"
+            )
         ):
             raise ValueError("invalid relative trade identity or timing")
         vals = {
@@ -1627,6 +1646,13 @@ def _verify_paper_comparisons(data, req, first, last):
             )
         ):
             raise ValueError("invalid relative trade funding or dividend values")
+        if v2 and (
+            retention_factor != 1.0
+            or exit_factor != 1.0
+            or vals["stock_dividend_cash"] != 0.0
+            or vals["stock_dividend_voo_shares_at_exit"] != 0.0
+        ):
+            raise ValueError("V2 report must be strictly price-only")
         expected = {
             "stock_net_return": numeric(original, "net_return"),
             "stock_buy_cost": entry * buy_rate,
@@ -1854,6 +1880,9 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
             raise OutputIntegrityError(f"Paper simulation checksum mismatch: {f}")
     run = _read_json(output_dir / "run.json")
     weights = {"S2": 0.20, "S3": 0.15, "S4": 0.25}
+    v2 = req.study_id == "core_rotation_paper_v2"
+    if v2:
+        weights = {f"{key}-V2": weight for key, weight in weights.items()}
     proc = subprocess.run(
         [
             sys.executable,
@@ -1883,6 +1912,29 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
             or run["request_start"] != req.research_start.isoformat()
         ):
             raise ValueError("run identity, dates, strategy or members mismatch")
+        if v2:
+            expected_parameters = {
+                "universe": "U85",
+                "drawdown_threshold": 0.15,
+                "take_profit_pct": 0.05,
+                "stop_loss_pct": 0.08,
+                "max_holding_days": 20,
+                "max_positions": 3,
+                "close_signal_policy": "dd_once_window10",
+                "fee_bps": 5,
+                "slippage_bps": 5,
+                "initial_capital": 100000,
+                "apply_splits": False,
+                "strategy_version": "v2",
+                "drawdown_price": "stock_voo_ratio_running_ath",
+                "ranking": "absolute_drawdown_desc_ticker_asc",
+                "exit_timing": "close_signal_next_open",
+                "dividend_timing": "none",
+                "price_basis": "vendor_adjusted_open_close_price_only",
+                "signal_lock_sessions": 10,
+            }
+            if run["parameters"] != expected_parameters:
+                raise ValueError("incorrect fixed V2 strategy/accounting parameters")
         first, last, report = (
             date.fromisoformat(run[key])
             for key in ("first_session", "last_session", "report_start")
@@ -1942,6 +1994,8 @@ def _verify_paper_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, 
             raise ValueError("duplicate or missing final holdings")
         for metric in metrics:
             strategy = metric["strategy"]
+            if v2 and float(metric["position_weight"]) != weights[strategy]:
+                raise ValueError("V2 weight mismatch")
             holdings = [r for r in holding_rows if r["strategy"] == strategy]
             equity = float(metric["final_equity"])
             if not math.isfinite(equity) or equity <= 0.0:
@@ -2103,7 +2157,9 @@ def _render_paper_summary(req, output_dir, verification, commit):
         row["strategy"]: row
         for row in _read_csv_rows(output_dir / "portfolio_comparison.csv")
     }
-    benchmark = comparisons["S2"]
+    v2 = req.study_id == "core_rotation_paper_v2"
+    strategies = ("S2-V2", "S3-V2", "S4-V2") if v2 else ("S2", "S3", "S4")
+    benchmark = comparisons[strategies[0]]
     with (output_dir / "recent_trade_relative.csv").open(
         newline="", encoding="utf-8"
     ) as f:
@@ -2111,7 +2167,9 @@ def _render_paper_summary(req, output_dir, verification, commit):
     with (output_dir / "recent_trades.csv").open(newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     lines = [
-        "## U85 rolling paper simulation — S2 / S3 / S4",
+        "## U85 rolling paper simulation — S2-V2 / S3-V2 / S4-V2 (price-only)"
+        if v2
+        else "## U85 rolling paper simulation — S2 / S3 / S4",
         "",
         f"- Execution: `{req.execution_id}`; commit: `{commit or 'unknown'}`",
         f"- Six-month replay: {run['first_session']} through {run['last_session']} ({run['session_count']} sessions)",
@@ -2125,7 +2183,7 @@ def _render_paper_summary(req, output_dir, verification, commit):
         "| ---: | ---: | ---: | ---: | ---: |",
         f"| {float(benchmark['voo_twr']):.2%} | {float(benchmark['voo_mdd']):.2%} | {float(benchmark['voo_final_equity']):,.2f} | {float(benchmark['voo_equivalent_shares']):.4f} | {float(benchmark['voo_total_cost']):,.2f} |",
     ]
-    for strategy in ("S2", "S3", "S4"):
+    for strategy in strategies:
         m = metrics[strategy]
         c = comparisons[strategy]
         lines.extend(
@@ -2222,7 +2280,7 @@ def verify_study_outputs(req: ValidatedRequest, output_dir: Path) -> dict[str, A
         raise OutputIntegrityError(f"Study output directory missing: {output_dir}")
 
     subruns: dict[str, Any] = {}
-    if req.study_id == "core_rotation_paper":
+    if req.study_id in ("core_rotation_paper", "core_rotation_paper_v2"):
         return _verify_paper_outputs(req, output_dir)
     if req.study_id == "two_stage_study":
         required_files = (
@@ -2658,7 +2716,7 @@ def _collect_snapshot_provenance(
     req: ValidatedRequest, repo_root: Path
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
-    if req.study_id == "core_rotation_paper":
+    if req.study_id in ("core_rotation_paper", "core_rotation_paper_v2"):
         return records
     if req.study_id == "confidence_pilot":
         manifest_path = (
@@ -2983,7 +3041,7 @@ def write_workflow_manifest(
         "output_files": verification["output_files"],
         "limitations": limitations,
     }
-    if req.study_id == "core_rotation_paper":
+    if req.study_id in ("core_rotation_paper", "core_rotation_paper_v2"):
         run = _read_json(output_dir / "run.json")
         manifest_payload["rolling_inputs"] = {
             "manifest": "run.json",
@@ -3646,7 +3704,7 @@ def render_study_summary(
 ) -> str:
     """Render Markdown execution summary strictly from verified study outputs."""
     commit = repo_commit or (manifest.get("repository_commit") if manifest else None)
-    if req.study_id == "core_rotation_paper":
+    if req.study_id in ("core_rotation_paper", "core_rotation_paper_v2"):
         summary = _render_paper_summary(req, output_dir, verification, commit)
     elif req.study_id == "three_state_regime":
         summary = _render_three_state_summary(req, output_dir, verification, commit)

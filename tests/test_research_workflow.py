@@ -1337,6 +1337,7 @@ def test_workflow_topology_permissions_and_three_state_compatibility():
         "vard-study.yml",
         "two-stage-study.yml",
         "core-rotation-paper-study.yml",
+        "core-rotation-paper-v2-study.yml",
     }
     actual_files = {p.name for p in workflows_dir.glob("*.yml")}
     assert actual_files == expected_files
@@ -1376,6 +1377,7 @@ def test_workflow_topology_permissions_and_three_state_compatibility():
         "vard-study.yml",
         "two-stage-study.yml",
         "core-rotation-paper-study.yml",
+        "core-rotation-paper-v2-study.yml",
     )
     for fname in study_callers:
         wf = _load_workflow_yaml(fname)

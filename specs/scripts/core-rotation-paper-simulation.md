@@ -4,11 +4,11 @@ Spec category: Asset
 
 ## Objective
 
-Provide a repeatable manual, historical paper simulation of the three fixed U85 position-size alternatives using fresh daily Yahoo Finance data.
+Provide a repeatable manual, historical paper simulation of the three fixed U85 position-size alternatives using fresh daily Yahoo Finance data, with an independently dispatched relative-drawdown V2 candidate family.
 
 ## Scope
 
-The `scripts/core_rotation_paper_simulation.py` entry point and its registered REW caller. No live trading, orders, broker integration, scheduled run, historical Snapshot changes, or formal Result registration.
+The `scripts/core_rotation_paper_simulation.py` entry point and its two independent registered REW callers. CSRPS-001–005 govern the original profile; CSRPS-006–007 specialize the separate V2 profile while reusing its data validation, report schemas and safe dispatch. No live trading, orders, broker integration, scheduled run, historical Snapshot changes, or formal Result registration.
 
 ## Requirements
 
@@ -32,6 +32,16 @@ For each stock round trip exiting in the recent reporting window, the Script MUS
 
 Replay 100% VOO Buy & Hold using the existing CoreStockRotationStrategy baseline and PortfolioEvaluator, with the very same data window, initial equity, cost model and dividend treatment as S2–S4; no stock allocation or external cash flows. Report each strategy and the common baseline's TWR, MDD, final equity, cumulative costs, and terminal VOO-equivalent shares (total equity divided by common final VOO Close, not necessarily actual ETF shares). Report differences as strategy minus benchmark in percentage points, USD and VOO-equivalent shares as appropriate. The additional checksum-covered `portfolio_comparison.csv` MUST contain exactly S2/S3/S4 with a consistent baseline and verified reconciliation to existing metrics and final holdings. Render the common benchmark and each strategy comparison from verified outputs; preserve previous CSV schemas, holdings summary, trade logic and rights gates, and do not infer live or out-of-sample superiority.
 
+### CSRPS-006 — Separate V2 price-only relative-drawdown replay
+
+The V2 caller MUST run the same rolling input and three-month reporting windows, source and coverage validation, costs, U85 aliases, USD 100,000 initial equity and slot limits in CSRPS-001/002. It MUST name the strategies S2-V2 (20%), S3-V2 (15%), S4-V2 (25%), and MUST NOT modify the original caller, parameters, execution or reporting semantics. V2 uses split-adjusted Open/Close as consistent price units without using Adj Close for decisions, cash dividends, dividend reinvestments or additional split multipliers; retain the provider adjustment and PIT limitations. For each stock at close, derive relative ratio stock Close / VOO Close and its causal running maximum from the first window observation. Accept the first relative drawdown >=15% in each strict new ratio-ATH epoch, subject to a ten-session accepted-signal lockout (the first crossing consumes the epoch even in lockout). Rearm only on a strictly higher relative ratio; sale or price recovery alone does not rearm. Rank accepted, not-held stocks by absolute price drawdown from their own running maximum descending then canonical ticker ascending. Lock the ordered candidates at close using three slots minus current stocks plus already determined exits; no re-ranking or substitute orders at the next open.
+
+Execute previously determined exits before entry at the next valid Open; release actual sell proceeds immediately, determine a single post-exit/pre-entry open-equity sizing base, then buy in locked order using available cash and necessary VOO sales with costs. Reuse sale proceeds and invest residual cash in VOO at the same lawful Open; no artificial round trips, margin, overspending, re-entry of a stock sold earlier that open, or forced liquidation. Use the fixed absolute gross stock return thresholds −8% SL and +5% TP, or 20 valid holding close observations (entry day is day one), in that priority; determine at T Close and execute at T+1 Open, not intraday High/Low, limit prices or same close. Because the rolling input contract requires complete valid daily bars, missing data blocks the entire replay rather than inventing a fill. Positions and pending orders at the last close remain unfilled/marked. Only actual fills incur proportional fee and slippage. The matched VOO baseline MUST use the same price-only and cost convention.
+
+### CSRPS-007 — V2 dispatch, verified reporting and preservation of original behavior
+
+Register a distinct manual-only caller and REW study ID with isolated V2 asset/output path and fixed price-only dividend mode, separate rights gates, dry-run without data/output, and no formal research. Reuse the report file schemas, separate recent fills, cross-cutoff round trips, final holdings (including cash), and shared benchmark from CSRPS-002–005. V2 isolated round-trip comparison MUST use VOO entry and exit Open on the actual stock fill dates, four proportional costs and no dividends (zero cash/shares, unit dividend factors); identify the method distinctly from the original dividend-inclusive diagnostic. No diagnostic sum is actual portfolio profit. V2 closed-trade holding_days MUST count actual held close observations (entry inclusive, exit at next Open exclusive), so a scheduled HA20 exit reports twenty held days. The original inclusive-session reporting remains unchanged. Validate V2 strategy identifiers, fixed variant identity/accounting parameters and checksum/schema/cost/share/equity reconciliation against the requested V2 study before rendering its independent sections, with price-only, left-truncated window, fresh portfolio, pending timing, and no live/OOS claims. V2 metadata MUST explicitly identify relative ratio ATH, absolute DD ranking and T-close/next-Open exits, zero dividends and no duplicate split adjustments. Do not accept V1 output as V2 or vice versa.
+
 ## Acceptance Criteria
 
 - CSRPS-001: Method: gherkin — Verify a six-month fixture with all mapped symbols, causal replay using the fixed three configurations and incomplete-bar rejection.
@@ -43,9 +53,14 @@ Replay 100% VOO Buy & Hold using the existing CoreStockRotationStrategy baseline
 - CSRPS-004: Method: gherkin — Verify an actual simulated profitable stock that underperforms dividend-inclusive VOO after four costs, cross-cutoff closure, zero trades, and checksum/reconciliation failure.
 - CSRPS-005: Method: gherkin — Verify the shared baseline for all three strategies against independently calculated prices/dividends/costs and equivalence for zero stock trades.
 
+- CSRPS-006: Method: gherkin — Verify relative-only entry, strict rearm/cooldown, deterministic absolute ranking, T-close/next-open exits with gap and day-count cases, shared cash, no dividend/split multiplication and price-only VOO baseline on synthetic inputs.
+- CSRPS-006: Method: pytest — Exercise causal selection and accounting edge cases, no look-ahead, and V1 isolation.
+- CSRPS-007: Method: gherkin — Verify both rights gates, no-data dry-run, isolated V2 dispatch, three strategy sections, VOO comparison, holdings and tamper rejection.
+- CSRPS-007: Method: pytest — Verify the independent manual caller, registered command, fixed variant metadata and wrong-profile/output rejection.
+
 ## Dependencies
 
-SP-075, SP-076 (U85 mapping), SP-079, ASSET-016–023 and REW-001–007. Yahoo Finance data rights remain operator attestations; yfinance software license does not grant data rights.
+SP-075, SP-076 (U85 mapping), SP-079, portfolio result contracts and PortfolioEvaluator, ASSET-016–023 and REW-001–007. Yahoo Finance data rights remain operator attestations; yfinance software license does not grant data rights.
 
 ## Non-goals
 
