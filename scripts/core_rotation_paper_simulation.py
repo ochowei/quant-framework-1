@@ -796,6 +796,10 @@ def simulate(
             if date.fromisoformat(row["exit_date"]) >= report
         ]
         for row in closed:
+            if v2:
+                # The original pairing helper includes the exit session. V2
+                # exits at Open, so that session is not a held-close observation.
+                row = {**row, "holding_days": row["holding_days"] - 1}
             round_trips.append(
                 {
                     "strategy": strategy,
